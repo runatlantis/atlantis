@@ -282,6 +282,11 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 	if result.HasErrors() {
 		return
 	}
+	// Never automerge on the strength of an apply that ran no projects.
+	if len(result.ProjectResults) == 0 {
+		ctx.Log.Info("not automerging because the apply did not run any projects")
+		return
+	}
 	if err := pullStatusFreshnessError(currentPull, pullStatus.Pull, "recorded apply status"); err != nil {
 		ctx.Log.Warn("not automerging because %s", err)
 		return
