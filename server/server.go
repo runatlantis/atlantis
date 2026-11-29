@@ -41,6 +41,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/drift"
 	"github.com/runatlantis/atlantis/server/core/redis"
 	"github.com/runatlantis/atlantis/server/core/terraform/tfclient"
+	"github.com/runatlantis/atlantis/server/core/terragrunt"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/metrics"
 	"github.com/runatlantis/atlantis/server/scheduled"
@@ -480,6 +481,24 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	// installed on our CI system where the unit tests run.
 	if err != nil && flag.Lookup("test.v") == nil {
 		return nil, fmt.Errorf("initializing %s: %w", userConfig.DefaultTFDistribution, err)
+	}
+
+	var terragruntBinary *terragrunt.Binary
+	if userConfig.EnableTerragrunt {
+		terragruntBinary, err = terragrunt.NewBinary(userConfig.TerragruntVersion, binDir, userConfig.TerragruntDownloadURL, userConfig.TFDownload)
+		if err != nil {
+			return nil, fmt.Errorf("initializing terragrunt: %w", err)
+		}
+		if terraformClient != nil {
+			terraformClient.EnableTerragrunt(terragruntBinary)
+		}
+		// Resolve it now, like the default Terraform version, so that a missing
+		// binary or a failed download shows in the logs at startup.
+		go func() {
+			if _, err := terragruntBinary.Path(logger); err != nil {
+				logger.Err("resolving terragrunt: %s", err)
+			}
+		}()
 	}
 	markdownRenderer := events.NewMarkdownRenderer(
 		gitlabClient.SupportsCommonMark(),

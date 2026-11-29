@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/runatlantis/atlantis/server"
+	"github.com/runatlantis/atlantis/server/core/terragrunt"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/vcs/bitbucketcloud"
 	"github.com/runatlantis/atlantis/server/i18n"
@@ -83,6 +84,7 @@ const (
 	EnableDiffMarkdownFormat         = "enable-diff-markdown-format"
 	EnablePolicyChecksFlag           = "enable-policy-checks"
 	EnableRegExpCmdFlag              = "enable-regexp-cmd"
+	EnableTerragruntFlag             = "enable-terragrunt"
 	EnableProfilingAPI               = "enable-profiling-api"
 	ExecutableName                   = "executable-name"
 	ExperimentsFlag                  = "experiments"
@@ -154,6 +156,8 @@ const (
 	TFDownloadUsernameFlag           = "tf-download-username"
 	TFDownloadPasswordFlag           = "tf-download-password"
 	TFDownloadTokenFlag              = "tf-download-token" // #nosec G101 -- CLI flag name, not a credential
+	TerragruntDownloadURLFlag        = "terragrunt-download-url"
+	TerragruntVersionFlag            = "terragrunt-version"
 	UseTFPluginCache                 = "use-tf-plugin-cache"
 	VarFileAllowlistFlag             = "var-file-allowlist"
 	VCSStatusName                    = "vcs-status-name"
@@ -204,6 +208,7 @@ const (
 	DefaultRedisInsecureSkipVerify      = false
 	DefaultTFDistribution               = TFDistributionTerraform
 	DefaultTFDownloadURL                = server.DefaultTFDownloadURL
+	DefaultTerragruntDownloadURL        = terragrunt.DefaultDownloadURL
 	DefaultTFDownload                   = true
 	DefaultTFEHostname                  = "app.terraform.io"
 	DefaultVCSStatusName                = "atlantis"
@@ -489,6 +494,14 @@ var stringFlags = map[string]stringFlag{
 		description:  "Base URL to download Terraform versions from.",
 		defaultValue: DefaultTFDownloadURL,
 	},
+	TerragruntDownloadURLFlag: {
+		description:  "Base URL to download Terragrunt release binaries from. Atlantis fetches <url>/v<version>/terragrunt_<os>_<arch> and <url>/v<version>/SHA256SUMS.",
+		defaultValue: DefaultTerragruntDownloadURL,
+	},
+	TerragruntVersionFlag: {
+		description: "Terragrunt version that Atlantis downloads and runs when --" + EnableTerragruntFlag + " is set, e.g. 1.2.2." +
+			" If not set, Atlantis runs the terragrunt binary found on its PATH.",
+	},
 	TFDownloadUsernameFlag: {
 		description: "Username for HTTP basic auth when downloading Terraform from a custom --tf-download-url mirror.",
 	},
@@ -594,6 +607,11 @@ var boolFlags = map[string]boolFlag{
 	},
 	EnableRegExpCmdFlag: {
 		description:  "Enable Atlantis to use regular expressions on plan/apply commands when \"-p\" flag is passed with it.",
+		defaultValue: false,
+	},
+	EnableTerragruntFlag: {
+		description: "Run the built-in init, plan, apply, import, state rm and show steps through Terragrunt in project directories that contain a terragrunt.hcl," +
+			" and autoplan Terragrunt units when files they read change. Directories without a terragrunt.hcl keep running plain Terraform/OpenTofu.",
 		defaultValue: false,
 	},
 	EnableProfilingAPI: {
@@ -1085,6 +1103,9 @@ func (s *ServerCmd) setDefaults(c *server.UserConfig, v *viper.Viper) {
 	if c.TFDownloadURL == "" {
 		c.TFDownloadURL = DefaultTFDownloadURL
 	}
+	if c.TerragruntDownloadURL == "" {
+		c.TerragruntDownloadURL = DefaultTerragruntDownloadURL
+	}
 	if c.VCSStatusName == "" {
 		c.VCSStatusName = DefaultVCSStatusName
 	}
@@ -1111,6 +1132,9 @@ func (s *ServerCmd) validate(userConfig server.UserConfig) error {
 		return err
 	}
 	if err := userConfig.ValidateTFDownloadMirror(); err != nil {
+		return err
+	}
+	if err := userConfig.ValidateTerragrunt(); err != nil {
 		return err
 	}
 	userConfig.LogLevel = strings.ToLower(userConfig.LogLevel)

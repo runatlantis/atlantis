@@ -728,6 +728,36 @@ It's not supposed to be used with `--disable-apply-all`.
 The command `atlantis apply -p .*` will bypass the restriction and run apply on every project.
 :::
 
+### `--enable-terragrunt`
+
+```bash
+atlantis server --enable-terragrunt
+# or
+ATLANTIS_ENABLE_TERRAGRUNT=true
+```
+
+Run [Terragrunt](https://terragrunt.gruntwork.io) units without a custom workflow. Defaults to `false`.
+See [Terragrunt](terragrunt.md) for details.
+
+When enabled, in every project directory that contains a `terragrunt.hcl`:
+
+* The built-in `init`, `plan`, `apply`, `import`, `state_rm` and `show` steps run as
+  `terragrunt run -- <command>`, with Terragrunt pointed at the Terraform or OpenTofu binary Atlantis
+  selected for the project. Directories without a `terragrunt.hcl` keep running Terraform or OpenTofu directly.
+* Autoplan also plans a unit when a file it reads changes, such as an included `root.hcl`, a file read with
+  `read_terragrunt_config()`, or a local module in its `terraform.source`. Atlantis asks
+  `terragrunt find --json --reading` which files each unit reads.
+
+Atlantis runs the `terragrunt` binary on its `PATH`, or downloads the one set with
+[`--terragrunt-version`](#terragrunt-version).
+
+::: warning SECURITY WARNING
+Finding which files units read evaluates every unit's HCL in the pull request, including functions such as
+`run_cmd()`, with the Atlantis server's credentials. This happens during autoplan, the same trust boundary as
+`terraform plan` running pull request code, but it covers every unit in the repository, not only the
+changed ones.
+:::
+
 ### `--executable-name`
 
 ```bash
@@ -1639,6 +1669,42 @@ ATLANTIS_STATS_NAMESPACE="myatlantis"
 ```
 
 Namespace for emitting stats/metrics. See [stats](stats.md) section.
+
+### `--terragrunt-download-url`
+
+```bash
+atlantis server --terragrunt-download-url="https://mirror.example.com/terragrunt"
+# or
+ATLANTIS_TERRAGRUNT_DOWNLOAD_URL="https://mirror.example.com/terragrunt"
+```
+
+Defaults to `https://github.com/gruntwork-io/terragrunt/releases/download`. Base URL that
+[`--terragrunt-version`](#terragrunt-version) downloads from, for example a mirror in an airgapped
+environment. Atlantis fetches `<url>/v<version>/terragrunt_<os>_<arch>` and `<url>/v<version>/SHA256SUMS`,
+the same layout as a Terragrunt GitHub release.
+
+### `--terragrunt-version`
+
+```bash
+atlantis server --enable-terragrunt --terragrunt-version="1.2.2"
+# or
+ATLANTIS_TERRAGRUNT_VERSION="1.2.2"
+```
+
+Terragrunt version that Atlantis downloads and runs when [`--enable-terragrunt`](#enable-terragrunt) is set.
+Atlantis downloads it once into its data directory and checks it against the release's `SHA256SUMS`
+before first use. It uses a `terragrunt<version>` binary already on its `PATH` instead, if there is one.
+
+If not set, Atlantis runs the `terragrunt` binary found on its `PATH`, for example one added to a custom
+image. Downloads respect [`--tf-download`](#tf-download): with downloads disabled, the binary must already
+be on the `PATH` or in the data directory.
+
+Requires `--enable-terragrunt`.
+
+::: warning
+The checksum file comes from the same place as the binary, so it guards against a corrupted or truncated
+download, not against a compromised release. Atlantis does not verify the release signatures.
+:::
 
 ### `--tf-distribution`
 
