@@ -195,3 +195,28 @@ func TestUserConfig_ToLogLevel(t *testing.T) {
 		})
 	}
 }
+
+func TestUserConfig_ValidateTerragrunt(t *testing.T) {
+	cases := []struct {
+		name    string
+		cfg     server.UserConfig
+		wantErr string
+	}{
+		{name: "disabled", cfg: server.UserConfig{}},
+		{name: "enabled, binary from PATH", cfg: server.UserConfig{EnableTerragrunt: true}},
+		{name: "pinned version", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntVersion: "1.2.2", TerragruntDownloadURL: "https://mirror.example.com/terragrunt"}},
+		{name: "version without enable", cfg: server.UserConfig{TerragruntVersion: "1.2.2"}, wantErr: "--terragrunt-version requires --enable-terragrunt"},
+		{name: "invalid version", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntVersion: "latest"}, wantErr: `invalid --terragrunt-version "latest"`},
+		{name: "download url without scheme", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntDownloadURL: "mirror.example.com"}, wantErr: "must be an http or https URL"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.cfg.ValidateTerragrunt()
+			if c.wantErr == "" {
+				Ok(t, err)
+				return
+			}
+			ErrContains(t, c.wantErr, err)
+		})
+	}
+}

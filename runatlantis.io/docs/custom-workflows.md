@@ -311,6 +311,12 @@ generating the `cdk.tf.json` Terraform files.
 
 ### Terragrunt
 
+::: tip
+Atlantis can run Terragrunt units with its built-in steps: see [Terragrunt](terragrunt.md) and
+`--enable-terragrunt`. The custom workflow below is still useful when you need full control over
+the commands.
+:::
+
 Atlantis supports running custom commands in place of the default Atlantis
 commands. We can use this functionality to enable
 [Terragrunt](https://github.com/gruntwork-io/terragrunt).
