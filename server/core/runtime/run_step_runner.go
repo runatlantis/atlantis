@@ -26,7 +26,11 @@ type RunStepRunner struct {
 	DefaultTFDistribution terraform.Distribution
 	DefaultTFVersion      *version.Version
 	// TerraformBinDir is the directory where Atlantis downloads Terraform binaries.
-	TerraformBinDir         string
+	TerraformBinDir string
+	// TerraformPluginCacheDir is the shared provider cache that built-in steps
+	// use. When set, run steps get it as TF_PLUGIN_CACHE_DIR too, unless the
+	// Atlantis process environment already sets that variable.
+	TerraformPluginCacheDir string
 	ProjectCmdOutputHandler jobs.ProjectCommandOutputHandler
 }
 
@@ -58,7 +62,13 @@ func (r *RunStepRunner) Run(
 		return "", err
 	}
 
-	baseEnvVars := os.Environ()
+	var baseEnvVars []string
+	if r.TerraformPluginCacheDir != "" {
+		// Placed before the process environment, as for built-in steps, so
+		// that an operator's own TF_PLUGIN_CACHE_DIR still wins.
+		baseEnvVars = append(baseEnvVars, fmt.Sprintf("TF_PLUGIN_CACHE_DIR=%s", r.TerraformPluginCacheDir))
+	}
+	baseEnvVars = append(baseEnvVars, os.Environ()...)
 	customEnvVars := map[string]string{
 		"ATLANTIS_TERRAFORM_DISTRIBUTION": tfDistribution.BinName(),
 		"ATLANTIS_TERRAFORM_VERSION":      tfVersion.String(),

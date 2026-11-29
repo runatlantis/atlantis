@@ -672,6 +672,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		TerraformBinDir:         terraformBinDir,
 		ProjectCmdOutputHandler: projectCmdOutputHandler,
 	}
+	if userConfig.UseTFPluginCache {
+		runStepRunner.TerraformPluginCacheDir = cacheDir
+	}
 	drainer := &events.Drainer{}
 	statusController := &controllers.StatusController{
 		Logger:          logger,
