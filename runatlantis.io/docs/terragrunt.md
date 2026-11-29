@@ -51,6 +51,49 @@ With [`--use-tf-plugin-cache`](server-configuration.md#use-tf-plugin-cache) (the
 inside `.terragrunt-cache` uses the shared provider cache, so each unit does not download its
 providers again.
 
+## Autoplanning
+
+Units share configuration: an included `root.hcl`, files read with `read_terragrunt_config()`, a
+`terraform.source` module. A change to one of those files changes every unit that reads it, although
+the file is not in the unit's directory.
+
+With `--enable-terragrunt`, Atlantis asks Terragrunt which files each unit reads before it decides
+what to plan:
+
+```bash
+terragrunt find --json --reading
+```
+
+It then also plans a unit when the pull request changes:
+
+* a file the unit reads, such as `root.hcl`, an `account.hcl` or an `_envcommon` file it includes;
+* any file in a local module of its `terraform.source`, or in a local module that module calls;
+* any file in a local module that the unit's own `.tf` files call.
+
+This works with [autodiscover](repo-level-atlantis-yaml.md#autodiscovery-config) and with projects
+listed in `atlantis.yaml`, on top of their `when_modified` patterns, and it also decides whether a
+unit is affected for the [`undiverged`](command-requirements.md#undiverged) requirement. No generated
+`atlantis.yaml` is needed.
+
+Atlantis runs `terragrunt find` only when the repository has a `terragrunt.hcl`, and reuses the
+result while the clone stays at the same commit. If Terragrunt cannot parse a unit, for example
+because a shared file has a syntax error, the command fails with Terragrunt's message instead of
+planning fewer units.
+
+With [`--skip-clone-no-changes`](server-configuration.md#skip-clone-no-changes), Atlantis always
+clones a repository when Terragrunt support is on, because which files units read is only known from
+the files themselves.
+
+::: warning SECURITY WARNING
+`terragrunt find --reading` evaluates the HCL of every unit in the pull request, including functions
+such as `run_cmd()`, with the Atlantis server's credentials. It runs while Atlantis works out which
+projects a command covers, so before [`plan_requirements`](command-requirements.md) such as
+`approved` are checked, and it covers every unit in the repository, not only the changed ones. A
+pre-workflow hook that generates `atlantis.yaml` from Terragrunt configuration has the same
+exposure. Only enable it for repositories whose pull request authors you trust to run code on the
+Atlantis server.
+:::
+
 ## Getting the terragrunt binary
 
 * With [`--terragrunt-version`](server-configuration.md#terragrunt-version), Atlantis downloads that
