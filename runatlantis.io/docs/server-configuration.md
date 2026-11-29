@@ -741,10 +741,10 @@ See [Terragrunt](terragrunt.md) for details.
 
 When enabled, in every project directory that contains a `terragrunt.hcl`:
 
-* The built-in `init`, `plan`, `apply`, `import`, `state_rm` and `show` steps run as
+- The built-in `init`, `plan`, `apply`, `import`, `state_rm` and `show` steps run as
   `terragrunt run -- <command>`, with Terragrunt pointed at the Terraform or OpenTofu binary Atlantis
   selected for the project. Directories without a `terragrunt.hcl` keep running Terraform or OpenTofu directly.
-* Autoplan also plans a unit when a file it reads changes, such as an included `root.hcl`, a file read with
+- Autoplan also plans a unit when a file it reads changes, such as an included `root.hcl`, a file read with
   `read_terragrunt_config()`, or a local module in its `terraform.source`. Atlantis asks
   `terragrunt find --json --reading` which files each unit reads.
 
@@ -752,10 +752,11 @@ Atlantis runs the `terragrunt` binary on its `PATH`, or downloads the one set wi
 [`--terragrunt-version`](#terragrunt-version).
 
 ::: warning SECURITY WARNING
-Finding which files units read evaluates every unit's HCL in the pull request, including functions such as
-`run_cmd()`, with the Atlantis server's credentials. This happens during autoplan, the same trust boundary as
-`terraform plan` running pull request code, but it covers every unit in the repository, not only the
-changed ones.
+Finding which files units read evaluates the HCL of every unit in the pull request, including functions such as
+`run_cmd()`, with the Atlantis server's credentials. It runs while Atlantis works out which projects a command
+covers, so before `plan_requirements` such as `approved` are checked, like a pre-workflow hook that generates
+`atlantis.yaml` from Terragrunt configuration. Only enable it for repositories whose pull request authors you
+trust to run code on the Atlantis server. See [Terragrunt](terragrunt.md#autoplanning).
 :::
 
 ### `--executable-name`

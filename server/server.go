@@ -483,8 +483,10 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		return nil, fmt.Errorf("initializing %s: %w", userConfig.DefaultTFDistribution, err)
 	}
 
-	var terragruntBinary *terragrunt.Binary
+	// Stays a nil interface when Terragrunt support is off.
+	var terragruntUnitFinder events.TerragruntUnitFinder
 	if userConfig.EnableTerragrunt {
+		var terragruntBinary *terragrunt.Binary
 		terragruntBinary, err = terragrunt.NewBinary(userConfig.TerragruntVersion, binDir, userConfig.TerragruntDownloadURL, userConfig.TFDownload)
 		if err != nil {
 			return nil, fmt.Errorf("initializing terragrunt: %w", err)
@@ -492,6 +494,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		if terraformClient != nil {
 			terraformClient.EnableTerragrunt(terragruntBinary)
 		}
+		terragruntUnitFinder = &terragrunt.Finder{Binary: terragruntBinary}
 		// Resolve it now, like the default Terraform version, so that a missing
 		// binary or a failed download shows in the logs at startup.
 		go func() {
@@ -800,6 +803,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		terraformClient,
 		planStore,
 		userConfig.SharePlanDir,
+		terragruntUnitFinder,
 	)
 
 	showStepRunner, err := runtime.NewShowStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion)
@@ -828,6 +832,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			userConfig.AutoplanModulesFromProjects,
 			userConfig.AutoplanFileList,
 			userConfig.AutoDiscoverModeFlag,
+			terragruntUnitFinder,
 		),
 	}
 
