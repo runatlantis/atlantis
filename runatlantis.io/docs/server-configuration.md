@@ -1671,6 +1671,42 @@ ATLANTIS_STATS_NAMESPACE="myatlantis"
 
 Namespace for emitting stats/metrics. See [stats](stats.md) section.
 
+### `--terragrunt-download-password`
+
+```bash
+atlantis server --terragrunt-download-password="my-password"
+# or
+ATLANTIS_TERRAGRUNT_DOWNLOAD_PASSWORD="my-password"
+```
+
+Password for HTTP basic auth when downloading Terragrunt from a custom
+[`--terragrunt-download-url`](#terragrunt-download-url) mirror. Used with
+[`--terragrunt-download-username`](#terragrunt-download-username).
+
+::: warning SECURITY WARNING
+Setting sensitive credentials via command line flags is insecure. Credentials could be exposed via
+shell history or process listings. Set this via the `ATLANTIS_TERRAGRUNT_DOWNLOAD_PASSWORD` environment
+variable instead.
+:::
+
+### `--terragrunt-download-token`
+
+```bash
+atlantis server --terragrunt-download-token="my-token"
+# or
+ATLANTIS_TERRAGRUNT_DOWNLOAD_TOKEN="my-token"
+```
+
+Bearer token for authenticating against a custom [`--terragrunt-download-url`](#terragrunt-download-url)
+mirror. Takes precedence over `--terragrunt-download-username`/`--terragrunt-download-password` when both
+are set.
+
+::: warning SECURITY WARNING
+Setting sensitive credentials via command line flags is insecure. Credentials could be exposed via
+shell history or process listings. Set this via the `ATLANTIS_TERRAGRUNT_DOWNLOAD_TOKEN` environment
+variable instead.
+:::
+
 ### `--terragrunt-download-url`
 
 ```bash
@@ -1683,6 +1719,24 @@ Defaults to `https://github.com/gruntwork-io/terragrunt/releases/download`. Base
 [`--terragrunt-version`](#terragrunt-version) downloads from, for example a mirror in an airgapped
 environment. Atlantis fetches `<url>/v<version>/terragrunt_<os>_<arch>` and `<url>/v<version>/SHA256SUMS`,
 the same layout as a Terragrunt GitHub release.
+
+A mirror that requires authentication takes [`--terragrunt-download-token`](#terragrunt-download-token), or
+[`--terragrunt-download-username`](#terragrunt-download-username) and
+[`--terragrunt-download-password`](#terragrunt-download-password). Atlantis sends them only to the mirror's
+scheme, host and port, including on retries, and drops them when a redirect leads elsewhere. They require a
+custom URL, so they are never sent to `github.com`.
+
+### `--terragrunt-download-username`
+
+```bash
+atlantis server --terragrunt-download-username="my-username"
+# or
+ATLANTIS_TERRAGRUNT_DOWNLOAD_USERNAME="my-username"
+```
+
+Username for HTTP basic auth when downloading Terragrunt from a custom
+[`--terragrunt-download-url`](#terragrunt-download-url) mirror. Used with
+[`--terragrunt-download-password`](#terragrunt-download-password).
 
 ### `--terragrunt-version`
 

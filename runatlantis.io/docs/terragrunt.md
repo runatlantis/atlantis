@@ -98,7 +98,11 @@ Atlantis server.
 
 * With [`--terragrunt-version`](server-configuration.md#terragrunt-version), Atlantis downloads that
   release once into its data directory and checks it against the release's `SHA256SUMS`. Use
-  [`--terragrunt-download-url`](server-configuration.md#terragrunt-download-url) for a mirror.
+  [`--terragrunt-download-url`](server-configuration.md#terragrunt-download-url) for a mirror, with
+  [`--terragrunt-download-token`](server-configuration.md#terragrunt-download-token) or
+  [`--terragrunt-download-username`](server-configuration.md#terragrunt-download-username) and
+  [`--terragrunt-download-password`](server-configuration.md#terragrunt-download-password) if it
+  requires authentication.
 * Without it, Atlantis runs the `terragrunt` binary on its `PATH`, for example one added to a
   [custom image](deployment.md#customization).
 

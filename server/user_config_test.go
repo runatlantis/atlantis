@@ -208,6 +208,11 @@ func TestUserConfig_ValidateTerragrunt(t *testing.T) {
 		{name: "version without enable", cfg: server.UserConfig{TerragruntVersion: "1.2.2"}, wantErr: "--terragrunt-version requires --enable-terragrunt"},
 		{name: "invalid version", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntVersion: "latest"}, wantErr: `invalid --terragrunt-version "latest"`},
 		{name: "download url without scheme", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntDownloadURL: "mirror.example.com"}, wantErr: "must be an http or https URL"},
+		{name: "mirror token", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntDownloadURL: "https://mirror.example.com/terragrunt", TerragruntDownloadToken: "t"}},
+		{name: "mirror basic auth", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntDownloadURL: "https://mirror.example.com/terragrunt", TerragruntDownloadUsername: "u", TerragruntDownloadPassword: "p"}},
+		{name: "credentials without mirror", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntDownloadToken: "t"}, wantErr: "a custom --terragrunt-download-url is required"},
+		{name: "credentials for the public host", cfg: server.UserConfig{EnableTerragrunt: true, TerragruntDownloadURL: "https://GitHub.com./gruntwork-io/terragrunt/releases/download", TerragruntDownloadUsername: "u"}, wantErr: "a custom --terragrunt-download-url is required"},
+		{name: "credentials without enable", cfg: server.UserConfig{TerragruntDownloadURL: "https://mirror.example.com", TerragruntDownloadPassword: "p"}, wantErr: "terragrunt mirror credentials require --enable-terragrunt"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -491,6 +491,11 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		if err != nil {
 			return nil, fmt.Errorf("initializing terragrunt: %w", err)
 		}
+		terragruntBinary.UseMirrorAuth(terraform.APIAuth{
+			Username:    userConfig.TerragruntDownloadUsername,
+			Password:    userConfig.TerragruntDownloadPassword,
+			BearerToken: userConfig.TerragruntDownloadToken,
+		})
 		if terraformClient != nil {
 			terraformClient.EnableTerragrunt(terragruntBinary)
 		}

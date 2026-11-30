@@ -156,7 +156,10 @@ const (
 	TFDownloadUsernameFlag           = "tf-download-username"
 	TFDownloadPasswordFlag           = "tf-download-password"
 	TFDownloadTokenFlag              = "tf-download-token" // #nosec G101 -- CLI flag name, not a credential
+	TerragruntDownloadPasswordFlag   = "terragrunt-download-password"
+	TerragruntDownloadTokenFlag      = "terragrunt-download-token" // #nosec G101 -- CLI flag name, not a credential
 	TerragruntDownloadURLFlag        = "terragrunt-download-url"
+	TerragruntDownloadUsernameFlag   = "terragrunt-download-username"
 	TerragruntVersionFlag            = "terragrunt-version"
 	UseTFPluginCache                 = "use-tf-plugin-cache"
 	VarFileAllowlistFlag             = "var-file-allowlist"
@@ -497,6 +500,18 @@ var stringFlags = map[string]stringFlag{
 	TerragruntDownloadURLFlag: {
 		description:  "Base URL to download Terragrunt release binaries from. Atlantis fetches <url>/v<version>/terragrunt_<os>_<arch> and <url>/v<version>/SHA256SUMS.",
 		defaultValue: DefaultTerragruntDownloadURL,
+	},
+	TerragruntDownloadUsernameFlag: {
+		description: "Username for HTTP basic auth when downloading Terragrunt from a custom --" + TerragruntDownloadURLFlag + " mirror.",
+	},
+	TerragruntDownloadPasswordFlag: {
+		description: "Password for HTTP basic auth when downloading Terragrunt from a custom --" + TerragruntDownloadURLFlag + " mirror." +
+			" For security, set via the ATLANTIS_TERRAGRUNT_DOWNLOAD_PASSWORD environment variable.",
+	},
+	TerragruntDownloadTokenFlag: {
+		description: "Bearer token for authenticating against a custom --" + TerragruntDownloadURLFlag + " mirror." +
+			" Takes precedence over basic auth when both are set." +
+			" For security, set via the ATLANTIS_TERRAGRUNT_DOWNLOAD_TOKEN environment variable.",
 	},
 	TerragruntVersionFlag: {
 		description: "Terragrunt version that Atlantis downloads and runs when --" + EnableTerragruntFlag + " is set, e.g. 1.2.2." +

@@ -16,6 +16,9 @@ import (
 
 const defaultTFDownloadHost = "releases.hashicorp.com"
 
+// defaultTerragruntDownloadHost serves the public Terragrunt releases.
+const defaultTerragruntDownloadHost = "github.com"
+
 // DefaultTFDownloadURL is the public HashiCorp release endpoint for Terraform.
 const DefaultTFDownloadURL = "https://" + defaultTFDownloadHost
 
@@ -144,7 +147,10 @@ type UserConfig struct {
 	TFDownloadUsername         string          `mapstructure:"tf-download-username"`
 	TFDownloadPassword         string          `mapstructure:"tf-download-password"`
 	TFDownloadToken            string          `mapstructure:"tf-download-token"`
+	TerragruntDownloadPassword string          `mapstructure:"terragrunt-download-password"`
+	TerragruntDownloadToken    string          `mapstructure:"terragrunt-download-token"`
 	TerragruntDownloadURL      string          `mapstructure:"terragrunt-download-url"`
+	TerragruntDownloadUsername string          `mapstructure:"terragrunt-download-username"`
 	TerragruntVersion          string          `mapstructure:"terragrunt-version"`
 	TFEHostname                string          `mapstructure:"tfe-hostname"`
 	TFELocalExecutionMode      bool            `mapstructure:"tfe-local-execution-mode"`
@@ -178,10 +184,21 @@ func (u UserConfig) ValidateTerragrunt() error {
 			return fmt.Errorf("invalid --terragrunt-version %q: %w", u.TerragruntVersion, err)
 		}
 	}
+	var mirrorURL *url.URL
 	if u.TerragruntDownloadURL != "" {
 		parsed, err := url.Parse(u.TerragruntDownloadURL)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 			return fmt.Errorf("invalid --terragrunt-download-url %q: must be an http or https URL", u.TerragruntDownloadURL)
+		}
+		mirrorURL = parsed
+	}
+	if u.TerragruntDownloadUsername != "" || u.TerragruntDownloadPassword != "" || u.TerragruntDownloadToken != "" {
+		if !u.EnableTerragrunt {
+			return fmt.Errorf("terragrunt mirror credentials require --enable-terragrunt")
+		}
+		// Never send mirror credentials to the public release host.
+		if mirrorURL == nil || strings.EqualFold(strings.TrimSuffix(mirrorURL.Hostname(), "."), defaultTerragruntDownloadHost) {
+			return fmt.Errorf("a custom --terragrunt-download-url is required when Terragrunt mirror credentials are set")
 		}
 	}
 	return nil
