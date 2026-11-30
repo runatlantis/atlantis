@@ -599,6 +599,7 @@ If you set a workflow with the key `default`, it will override this.
     exists.
   * `allow_custom_workflows` is set from the `id: /.*/` config and isn't unset
     by the `id: github.com/owner/repo` config because it didn't define that key.
+* `pre_workflow_hooks` and `post_workflow_hooks` are not merged across matching repos. Only the hooks of the last matching repo that sets the key run. Set the key to an empty list (`[]`) to turn off hooks from an earlier match.
 :::
 
 ### RepoLocks
