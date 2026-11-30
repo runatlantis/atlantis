@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/runatlantis/atlantis/server/core/terraform"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
 )
@@ -190,4 +191,64 @@ func TestIsUnitDir(t *testing.T) {
 	Assert(t, !IsUnitDir(dir), "empty dir is not a unit")
 	Ok(t, os.WriteFile(filepath.Join(dir, ConfigFileName), nil, 0o600))
 	Assert(t, IsUnitDir(dir), "dir with terragrunt.hcl is a unit")
+}
+
+// Mirror credentials reach the mirror, and never a host a redirect leads to.
+func TestBinary_MirrorAuth(t *testing.T) {
+	skipOnWindows(t)
+	asset := fakeTerragruntScript("terragrunt version v1.2.3")
+	sums := sumLine(asset, "terragrunt_linux_amd64")
+
+	// The asset is served by another host, the way release downloads often redirect.
+	var assetAuth atomic.Value
+	assetHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assetAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write(asset)
+	}))
+	t.Cleanup(assetHost.Close)
+
+	cases := []struct {
+		name    string
+		auth    terraform.APIAuth
+		expAuth string
+	}{
+		{name: "bearer token", auth: terraform.APIAuth{BearerToken: "s3cr3t"}, expAuth: "Bearer s3cr3t"},
+		{name: "basic auth", auth: terraform.APIAuth{Username: "user", Password: "pass"}, expAuth: "Basic dXNlcjpwYXNz"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assetAuth.Store("unset")
+			mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != c.expAuth {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				switch r.URL.Path {
+				case "/v1.2.3/SHA256SUMS":
+					fmt.Fprint(w, sums)
+				case "/v1.2.3/terragrunt_linux_amd64":
+					http.Redirect(w, r, assetHost.URL+"/asset", http.StatusFound)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(mirror.Close)
+
+			b := newTestBinary(t, "1.2.3", mirror.URL, true)
+			b.UseMirrorAuth(c.auth)
+			_, err := b.Path(logging.NewNoopLogger(t))
+			Ok(t, err)
+			Equals(t, "", assetAuth.Load())
+		})
+	}
+
+	// Without credentials the mirror rejects the request.
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	t.Cleanup(mirror.Close)
+	b := newTestBinary(t, "1.2.3", mirror.URL, true)
+	b.UseMirrorAuth(terraform.APIAuth{})
+	_, err := b.Path(logging.NewNoopLogger(t))
+	ErrContains(t, "unexpected status 401", err)
 }

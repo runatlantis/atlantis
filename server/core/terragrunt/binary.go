@@ -25,6 +25,7 @@ import (
 
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/hashicorp/go-version"
+	"github.com/runatlantis/atlantis/server/core/terraform"
 	"github.com/runatlantis/atlantis/server/logging"
 )
 
@@ -91,6 +92,15 @@ func NewBinary(versionStr string, binDir string, downloadURL string, downloadAll
 		b.version = v
 	}
 	return b, nil
+}
+
+// UseMirrorAuth sends auth with every request to the download URL's origin,
+// and never to another host a redirect leads to. Empty auth changes nothing.
+func (b *Binary) UseMirrorAuth(auth terraform.APIAuth) {
+	if client := terraform.NewMirrorHTTPClient(b.downloadURL, auth); client != nil {
+		client.Timeout = downloadTimeout
+		b.httpClient = client
+	}
 }
 
 func newHTTPClient() *http.Client {
