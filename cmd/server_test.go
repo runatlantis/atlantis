@@ -57,9 +57,9 @@ var testFlags = map[string]any{
 	AutoplanModules:                  false,
 	AutoplanModulesFromProjects:      "",
 	AllowCommandsFlag:                "version,plan,apply,unlock,import,approve_policies",
-	BlockedExtraArgsFlag:             "-chdir,--chdir,-plugin-dir,--plugin-dir",
+	BlockedExtraArgsFlag:             "-no-color,-lock-timeout",
 	AllowForkPRsFlag:                 true,
-	APISecretFlag:                    "",
+	APISecretFlag:                    "api-secret",
 	AutoDiscoverModeFlag:             "auto",
 	AutomergeFlag:                    true,
 	AutomergeMethodFlag:              "squash",
@@ -81,6 +81,7 @@ var testFlags = map[string]any{
 	DiscardApprovalOnPlanFlag:        true,
 	EmojiReaction:                    "eyes",
 	ExecutableName:                   "atlantis",
+	ExperimentsFlag:                  []string{"api", "drift-detection"},
 	FailOnPreWorkflowHookError:       false,
 	GHAllowMergeableBypassApply:      false,
 	GHHostnameFlag:                   "ghhostname",
@@ -120,6 +121,7 @@ var testFlags = map[string]any{
 	EnableExternalStoresFlag:         false,
 	PortFlag:                         8181,
 	ParallelPoolSize:                 100,
+	SharePlanDirFlag:                 "/plans",
 	ParallelPlanFlag:                 true,
 	ParallelApplyFlag:                true,
 	PendingApplyStatusFlag:           false,
@@ -148,6 +150,9 @@ var testFlags = map[string]any{
 	TFDistributionFlag:               "terraform",
 	TFDownloadFlag:                   true,
 	TFDownloadURLFlag:                "https://my-hostname.com",
+	TFDownloadUsernameFlag:           "my-username",
+	TFDownloadPasswordFlag:           "my-password",
+	TFDownloadTokenFlag:              "my-download-token",
 	TFEHostnameFlag:                  "my-hostname",
 	TFELocalExecutionModeFlag:        true,
 	TFETokenFlag:                     "my-token",
@@ -201,6 +206,7 @@ func TestExecute_Defaults(t *testing.T) {
 		GiteaBaseURLFlag:                 "http://localhost",
 		DataDirFlag:                      dataDir,
 		MarkdownTemplateOverridesDirFlag: markdownTemplateOverridesDir,
+		SharePlanDirFlag:                 dataDir,
 		AtlantisURLFlag:                  "http://" + hostname + ":4141",
 		RepoAllowlistFlag:                "*",
 		VarFileAllowlistFlag:             dataDir,
@@ -217,6 +223,9 @@ func TestExecute_Defaults(t *testing.T) {
 		} else {
 			Equals(t, cfg.defaultValue, configVal(t, passedConfig, flag))
 		}
+	}
+	for flag, cfg := range stringSliceFlags {
+		Assert(t, slices.Equal(cfg.defaultValue, configVal(t, passedConfig, flag).([]string)), "unexpected default for "+flag)
 	}
 	for flag, cfg := range boolFlags {
 		t.Log(flag)
@@ -294,6 +303,7 @@ func TestNormalizePath(t *testing.T) {
 var pathFlags = map[string]struct{}{
 	DataDirFlag:                      {},
 	MarkdownTemplateOverridesDirFlag: {},
+	SharePlanDirFlag:                 {},
 }
 
 func TestExecute_Flags(t *testing.T) {
@@ -350,7 +360,6 @@ func TestUserConfigAllTested(t *testing.T) {
 	t.Log("All settings in userConfig should be tested.")
 
 	for _, userConfigKey := range getUserConfigKeysWithFlags() {
-
 		t.Run(userConfigKey, func(t *testing.T) {
 			// If a setting is configured in server.UserConfig, it should be tested here. If there is no corresponding const
 			// for specifying the flag, that probably means one *also* needs to be added to server.go
@@ -451,6 +460,36 @@ func TestAllFlagsDocumented(t *testing.T) {
 
 }
 
+func TestExecute_ExpandHomeInSharePlanDir(t *testing.T) {
+	t.Log("If ~ is used as a share-plan-dir path, should expand to absolute home path")
+	c := setup(map[string]any{
+		GHUserFlag:        "user",
+		GHTokenFlag:       "token",
+		RepoAllowlistFlag: "*",
+		SharePlanDirFlag:  "~/this/is/a/path",
+	}, t)
+	err := c.Execute()
+	Ok(t, err)
+
+	home, err := homedir.Dir()
+	Ok(t, err)
+	Equals(t, home+"/this/is/a/path", passedConfig.SharePlanDir)
+}
+
+func TestExecute_RelativeSharePlanDir(t *testing.T) {
+	t.Log("Should convert relative share-plan-dir to absolute.")
+	c := setupWithDefaults(map[string]any{
+		SharePlanDirFlag: "../",
+	}, t)
+
+	expectedAbsolutePath, err := filepath.Abs("../")
+	Ok(t, err)
+
+	err = c.Execute()
+	Ok(t, err)
+	Equals(t, expectedAbsolutePath, passedConfig.SharePlanDir)
+}
+
 func TestExecute_ConfigFile(t *testing.T) {
 	t.Log("Should use all the values from the config file.")
 	// Use yaml package to quote values that need quoting
@@ -472,7 +511,11 @@ func TestExecute_EnvironmentVariables(t *testing.T) {
 	t.Log("Environment variables should work.")
 	for flag, value := range testFlags {
 		envKey := "ATLANTIS_" + strings.ToUpper(strings.ReplaceAll(flag, "-", "_"))
-		os.Setenv(envKey, fmt.Sprintf("%v", value)) // nolint: errcheck
+		envValue := fmt.Sprintf("%v", value)
+		if values, ok := value.([]string); ok {
+			envValue = strings.Join(values, ",")
+		}
+		os.Setenv(envKey, envValue) // nolint: errcheck
 		defer func(key string) { os.Unsetenv(key) }(envKey)
 	}
 	c := setup(nil, t)
@@ -1251,6 +1294,69 @@ func TestExecute_ValidateDefaultTFDistribution(t *testing.T) {
 		} else {
 			Ok(t, err)
 		}
+	}
+}
+
+func TestExecute_ValidateTFDownloadMirror(t *testing.T) {
+	const wantErr = "a custom --tf-download-url is required when Terraform mirror credentials are set"
+	cases := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{
+			name: "default without credentials",
+		},
+		{
+			name:    "username without mirror",
+			args:    []string{"--tf-download-username=mirror-user"},
+			wantErr: wantErr,
+		},
+		{
+			name:    "password without mirror",
+			args:    []string{"--tf-download-password=mirror-password"},
+			wantErr: wantErr,
+		},
+		{
+			name:    "token without mirror when OpenTofu is the default",
+			args:    []string{"--tf-download-token=mirror-token", "--default-tf-distribution=opentofu"},
+			wantErr: wantErr,
+		},
+		{
+			name:    "explicit public URL",
+			args:    []string{"--tf-download-token=mirror-token", "--tf-download-url=" + DefaultTFDownloadURL},
+			wantErr: wantErr,
+		},
+		{
+			name:    "equivalent public host",
+			args:    []string{"--tf-download-token=mirror-token", "--tf-download-url=https://RELEASES.HASHICORP.COM.:443/"},
+			wantErr: wantErr,
+		},
+		{
+			name:    "relative mirror URL",
+			args:    []string{"--tf-download-token=mirror-token", "--tf-download-url=mirror.example.com/releases"},
+			wantErr: wantErr,
+		},
+		{
+			name: "basic auth on a custom mirror",
+			args: []string{"--tf-download-username=mirror-user", "--tf-download-password=mirror-password", "--tf-download-url=https://mirror.example.com/releases"},
+		},
+		{
+			name: "bearer auth on a custom mirror",
+			args: []string{"--tf-download-token=mirror-token", "--tf-download-url=https://mirror.example.com", "--default-tf-distribution=opentofu"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := setupWithDefaults(map[string]any{}, t)
+			c.SetArgs(tc.args)
+			err := c.Execute()
+			if tc.wantErr != "" {
+				ErrEquals(t, tc.wantErr, err)
+				return
+			}
+			Ok(t, err)
+		})
 	}
 }
 

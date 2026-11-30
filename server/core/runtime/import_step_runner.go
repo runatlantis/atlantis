@@ -30,22 +30,25 @@ func NewImportStepRunner(terraformExecutor TerraformExec, defaultTfDistribution 
 }
 
 func (p *importStepRunner) Run(ctx command.ProjectContext, extraArgs []string, path string, envs map[string]string) (string, error) {
-	tfDistribution := p.defaultTFDistribution
-	tfVersion := p.defaultTFVersion
-	if ctx.TerraformDistribution != nil {
-		tfDistribution = terraform.NewDistribution(*ctx.TerraformDistribution)
+	// extra_args comes from configuration, so environment variable references
+	// in it may be expanded. Marked on this copy of the context; everything
+	// else, including comment args, stays literal.
+	if len(extraArgs) > 0 {
+		ctx.ExpandableArgs = extraArgs
 	}
+	tfDistribution := terraform.SelectDistribution(p.defaultTFDistribution, ctx.TerraformDistribution)
+	tfVersion := p.defaultTFVersion
 	if ctx.TerraformVersion != nil {
 		tfVersion = ctx.TerraformVersion
 	}
 
 	importCmd := []string{"import"}
 	importCmd = append(importCmd, extraArgs...)
-	importCmd = append(importCmd, ctx.EscapedCommentArgs...)
+	importCmd = append(importCmd, ctx.CommentArgs...)
 	out, err := p.terraformExecutor.RunCommandWithVersion(ctx, filepath.Clean(path), importCmd, envs, tfDistribution, tfVersion, ctx.Workspace)
 
 	// If the import was successful and a plan file exists, delete the plan.
-	planPath := filepath.Join(path, GetPlanFilename(ctx.Workspace, ctx.ProjectName))
+	planPath := GetPlanFilePath(ctx, path)
 	if err == nil {
 		if _, planPathErr := os.Stat(planPath); !os.IsNotExist(planPathErr) {
 			ctx.Log.Info("import successful, deleting planfile")
