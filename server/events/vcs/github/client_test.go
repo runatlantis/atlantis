@@ -291,7 +291,8 @@ func TestClient_HideOldComments(t *testing.T) {
 	{"node_id": "9", "body": "Ran Plan for dir: 'stack2' workspace: 'default'", "user": {"login": "AtlantisUser"}},
 	{"node_id": "10", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}},
 	{"node_id": "11", "body": "Ran Plan for project: 'projecta' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
-	{"node_id": "12", "body": "Ran Plan for project: 'projectb' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}}
+	{"node_id": "12", "body": "Ran Plan for project: 'projectb' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
+	{"node_id": "13", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}}
 ]`, "'", "`")
 	minimizeResp := "{}"
 	type graphQLCall struct {
@@ -308,12 +309,12 @@ func TestClient_HideOldComments(t *testing.T) {
 		processedCommentIds []string
 	}{
 		{
-			// With no dir or project specified, comments 6, 8, 9, 10, 11 and 12 should be minimized.
+			// With no dir or project specified, comments 6, 8, 9, 10, 11, 12 and 13 should be minimized.
 			"no dir or project",
 			"",
 			"",
-			6,
-			[]string{"6", "8", "9", "10", "11", "12"},
+			7,
+			[]string{"6", "8", "9", "10", "11", "12", "13"},
 		},
 		{
 			// With a dir of "stack1", comment 8 should be minimized.
@@ -324,12 +325,13 @@ func TestClient_HideOldComments(t *testing.T) {
 			[]string{"8"},
 		},
 		{
-			// With a dir of "stack2", comment 9 should be minimized.
+			// With a dir of "stack2", comments 9 and 10 should be minimized:
+			// 10 is the continuation of 9's plan comment and follows it directly.
 			"dir stack2",
 			"stack2",
 			"",
-			1,
-			[]string{"9"},
+			2,
+			[]string{"9", "10"},
 		},
 		{
 			// With a project of "projecta", only comment 11 should be minimized:
@@ -341,12 +343,13 @@ func TestClient_HideOldComments(t *testing.T) {
 			[]string{"11"},
 		},
 		{
-			// With a project of "projectb", only comment 12 should be minimized.
+			// With a project of "projectb", comments 12 and 13 should be minimized:
+			// 13 is the continuation of 12's plan comment and follows it directly.
 			"project projectb",
 			"",
 			"projectb",
-			1,
-			[]string{"12"},
+			2,
+			[]string{"12", "13"},
 		},
 		{
 			// With a project of "projecta" and a dir of ".", comment 11 should be minimized.

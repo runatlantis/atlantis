@@ -2087,10 +2087,10 @@ func TestClient_HideOldComments(t *testing.T) {
 	pullNum := 123
 
 	userCommentIDs := [1]string{"1"}
-	planCommentIDs := [4]string{"3", "5", "6", "7"}
+	planCommentIDs := [5]string{"3", "5", "6", "7", "8"}
 	systemCommentIDs := [1]string{"4"}
 	summaryCommentIDs := [1]string{"2"}
-	planComments := [5]string{"Ran Plan for 2 projects:", "Ran Plan for dir: `stack1` workspace: `default`", "Ran Plan for 2 projects:", "Ran Plan for project: `projecta` dir: `.` workspace: `default`", "Ran Plan for project: `projectb` dir: `.` workspace: `default`"}
+	planComments := [6]string{"Ran Plan for 2 projects:", "Ran Plan for dir: `stack1` workspace: `default`", "Ran Plan for 2 projects:", "Ran Plan for project: `projecta` dir: `.` workspace: `default`", "Ran Plan for project: `projectb` dir: `.` workspace: `default`", "Continued Plan from previous comment"}
 	summaryHeader := fmt.Sprintf("<!--- +-Superseded Command-+ ---><details><summary>Superseded Atlantis %s</summary>",
 		command.Plan.TitleString())
 	summaryFooter := "</details>"
@@ -2110,7 +2110,9 @@ func TestClient_HideOldComments(t *testing.T) {
 		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
 			planCommentIDs[2], planComments[3], authorID, authorUserName, authorEmail, pullNum) + "," +
 		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
-			planCommentIDs[3], planComments[4], authorID, authorUserName, authorEmail, pullNum) +
+			planCommentIDs[3], planComments[4], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[4], planComments[5], authorID, authorUserName, authorEmail, pullNum) +
 		"]"
 
 	repo := models.Repo{
@@ -2135,9 +2137,9 @@ func TestClient_HideOldComments(t *testing.T) {
 			"no dir or project",
 			"",
 			"",
-			4,
-			[]string{planCommentIDs[0], planCommentIDs[1], planCommentIDs[2], planCommentIDs[3]},
-			[]string{planComments[0], planComments[1], planComments[3], planComments[4]},
+			5,
+			[]string{planCommentIDs[0], planCommentIDs[1], planCommentIDs[2], planCommentIDs[3], planCommentIDs[4]},
+			[]string{planComments[0], planComments[1], planComments[3], planComments[4], planComments[5]},
 		},
 		{
 			"dir stack1",
@@ -2166,12 +2168,14 @@ func TestClient_HideOldComments(t *testing.T) {
 			[]string{planComments[3]},
 		},
 		{
+			// Only the plan comment left for projectb and its continuation
+			// may be superseded; the one left for projecta must be left alone.
 			"project projectb",
 			"",
 			"projectb",
-			1,
-			[]string{planCommentIDs[3]},
-			[]string{planComments[4]},
+			2,
+			[]string{planCommentIDs[3], planCommentIDs[4]},
+			[]string{planComments[4], planComments[5]},
 		},
 		{
 			// No comment matches both a dir of "stack1" and projecta.
