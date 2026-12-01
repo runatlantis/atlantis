@@ -400,3 +400,58 @@ func TestSplitComment_DetailsBlockDoesNotOpenCodeFence(t *testing.T) {
 		}
 	}
 }
+
+// Same bug as above, but with a real fenced block inside the <details> block:
+// a split landing in the plain text needs the DetailsBlock separators (no
+// fence opened), while a split landing inside the ```diff block needs the
+// CodeInDetails separators (fence reopened and closed). Fence balance alone
+// would be vacuous with zero fences, so this test also asserts that a real
+// fence is present and that both continuation shapes actually occur.
+func TestSplitComment_DetailsBlockWithRealFence(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+
+	comment := "<details><summary>Show Output</summary>\n\n" +
+		strings.Repeat("plain markdown line inside details\n", 20) +
+		"```diff\n" +
+		strings.Repeat("line of diff output inside details fence\n", 20) +
+		"```\n" +
+		strings.Repeat("plain markdown line after the fence\n", 5) +
+		"</details>"
+
+	split := common.SplitComment(logger, comment, 300, 0, "plan")
+	Assert(t, len(split) > 1, "expected the comment to be split, got %d part(s)", len(split))
+
+	const detailsHeader = "<details><summary>Show Output</summary>\n\n"
+	sawFence := false
+	sawDetailsContinuation := false
+	sawCodeInDetailsContinuation := false
+	for i, part := range split {
+		if len(part) > 300 {
+			t.Errorf("part %d exceeds maxSize: length %d > 300", i, len(part))
+		}
+		fences := strings.Count(part, "```")
+		Assert(t, fences%2 == 0,
+			"part %d has an unbalanced code fence (%d fence markers): %q",
+			i, fences, part)
+		if strings.Contains(part, "```diff") {
+			sawFence = true
+		}
+		if i == 0 {
+			continue
+		}
+		// Continuations reopen the details block; the shape depends on
+		// where the split landed.
+		if strings.Contains(part, detailsHeader+"```diff") {
+			sawCodeInDetailsContinuation = true
+		}
+		if idx := strings.Index(part, detailsHeader); idx >= 0 {
+			after := part[idx+len(detailsHeader):]
+			if !strings.HasPrefix(after, "```") {
+				sawDetailsContinuation = true
+			}
+		}
+	}
+	Assert(t, sawFence, "expected at least one part to contain a real ```diff fence")
+	Assert(t, sawDetailsContinuation, "expected a continuation that reopens <details> without a fence (DetailsBlock)")
+	Assert(t, sawCodeInDetailsContinuation, "expected a continuation that reopens <details> with ```diff (CodeInDetails)")
+}
