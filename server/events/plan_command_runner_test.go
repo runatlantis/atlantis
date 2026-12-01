@@ -1292,3 +1292,58 @@ func TestPlanCommandRunner_ParallelismFlagLimitsConcurrency(t *testing.T) {
 	projectCommandRunner.VerifyWasCalled(Times(3)).Plan(Any[command.ProjectContext]())
 	Equals(t, int32(1), maxInFlight.Load())
 }
+
+func TestPlanCommandRunner_ParallelismFlagLimitsPolicyCheckConcurrency(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	RegisterMockTestingT(t)
+
+	db, err := boltdb.New(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { db.Close() })
+	setup(t, func(tc *TestConfig) {
+		tc.database = db
+		tc.parallelPoolSize = 3
+	})
+
+	pull := &github.PullRequest{State: github.Ptr("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	cmd := &events.CommentCommand{Name: command.Plan, Parallelism: 1}
+	ctx := &command.Context{
+		User:     testdata.User,
+		Log:      logger,
+		Scope:    metricstest.NewLoggingScope(t, logger, "atlantis"),
+		Pull:     modelPull,
+		HeadRepo: testdata.GithubRepo,
+		Trigger:  command.CommentTrigger,
+	}
+	var projectCtxs []command.ProjectContext
+	for _, name := range []string{"a", "b", "c"} {
+		projectCtxs = append(projectCtxs,
+			command.ProjectContext{CommandName: command.Plan, ProjectName: name, ParallelPlanEnabled: true, ParallelPolicyCheckEnabled: true},
+			command.ProjectContext{CommandName: command.PolicyCheck, ProjectName: name, ParallelPlanEnabled: true, ParallelPolicyCheckEnabled: true},
+		)
+	}
+
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn(projectCtxs, nil)
+	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+	var inFlight, maxInFlight atomic.Int32
+	When(projectCommandRunner.PolicyCheck(Any[command.ProjectContext]())).Then(func([]Param) ReturnValues {
+		n := inFlight.Add(1)
+		for {
+			m := maxInFlight.Load()
+			if n <= m || maxInFlight.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		inFlight.Add(-1)
+		return ReturnValues{command.ProjectCommandOutput{PolicyCheckResults: &models.PolicyCheckResults{}}}
+	})
+
+	planCommandRunner.Run(ctx, cmd)
+
+	projectCommandRunner.VerifyWasCalled(Times(3)).PolicyCheck(Any[command.ProjectContext]())
+	Equals(t, int32(1), maxInFlight.Load())
+}

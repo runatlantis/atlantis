@@ -210,7 +210,7 @@ func (p *PlanCommandRunner) runAutoplan(ctx *command.Context) {
 		// we need to better structure how this command works.
 		ctx.PullStatus = &pullStatus
 
-		p.policyCheckCommandRunner.Run(ctx, policyCheckCmds)
+		p.policyCheckCommandRunner.Run(ctx, policyCheckCmds, 0)
 	}
 }
 
@@ -358,7 +358,7 @@ func (p *PlanCommandRunner) run(ctx *command.Context, cmd *CommentCommand) {
 	if len(result.ProjectResults) > 0 &&
 		(!result.HasErrors() && !result.PlansDeleted) {
 		ctx.Log.Info("Running policy check for '%s'", cmd.CommandName())
-		p.policyCheckCommandRunner.Run(ctx, policyCheckCmds)
+		p.policyCheckCommandRunner.Run(ctx, policyCheckCmds, cmd.Parallelism)
 	} else if len(projectCmds) == 0 && !cmd.IsForSpecificProject() {
 		// If there were no projects modified, we set successful commit statuses
 		// with 0/0 projects planned/policy_checked/applied successfully because some users require
