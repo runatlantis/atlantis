@@ -283,35 +283,58 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 		nextPage = resp.NextPage
 	}
 
+	// prevHidden tracks whether the previous comment in creation order was
+	// hidden by this run. A continuation comment ("Continued <command> output
+	// from previous comment.") carries no dir or project, so it can only be
+	// hidden when it directly follows a comment hidden by this run; any other
+	// comment breaks the chain, so a continuation belonging to a different
+	// project's plan is never hidden by accident.
+	prevHidden := false
 	for _, comment := range allComments {
-		// Using a case insensitive compare here because usernames aren't case
-		// sensitive and users may enter their atlantis users with different
-		// cases.
-		if comment.User != nil && !strings.EqualFold(comment.User.GetLogin(), g.user) {
-			continue
-		}
-		// Crude filtering: The comment templates typically include the command name
-		// somewhere in the first line. It's a bit of an assumption, but seems like
-		// a reasonable one, given we've already filtered the comments by the
-		// configured Atlantis user.
 		body := strings.Split(comment.GetBody(), "\n")
 		if len(body) == 0 {
+			prevHidden = false
 			continue
 		}
 		firstLine := strings.ToLower(body[0])
-		if !strings.Contains(firstLine, strings.ToLower(command)) {
-			continue
-		}
 
-		// If dir was specified, skip processing comments that don't contain the dir in the first line
-		if dir != "" && !strings.Contains(firstLine, strings.ToLower(dir)) {
-			continue
-		}
+		// Using a case insensitive compare here because usernames aren't case
+		// sensitive and users may enter their atlantis users with different
+		// cases.
+		isOwn := comment.User == nil || strings.EqualFold(comment.User.GetLogin(), g.user)
 
-		// If project was specified, skip processing comments that don't contain the project in the first line
-		if project != "" && !strings.Contains(firstLine, strings.ToLower(fmt.Sprintf("project: `%s`", project))) {
-			continue
+		// hide is true when this comment should be hidden by this run.
+		hide := false
+		// A continuation of a hidden comment is hidden with it.
+		if isOwn && prevHidden && strings.HasPrefix(firstLine, "continued ") && strings.Contains(firstLine, strings.ToLower(command)) {
+			hide = true
 		}
+		// Any comment that is not a followed continuation ends the chain.
+		prevHidden = false
+		if !hide {
+			if !isOwn {
+				continue
+			}
+			// Crude filtering: The comment templates typically include the command name
+			// somewhere in the first line. It's a bit of an assumption, but seems like
+			// a reasonable one, given we've already filtered the comments by the
+			// configured Atlantis user.
+			if !strings.Contains(firstLine, strings.ToLower(command)) {
+				continue
+			}
+
+			// If dir was specified, skip processing comments that don't contain the dir in the first line
+			if dir != "" && !strings.Contains(firstLine, strings.ToLower(dir)) {
+				continue
+			}
+
+			// If project was specified, skip processing comments that don't contain the project in the first line
+			if project != "" && !strings.Contains(firstLine, strings.ToLower(fmt.Sprintf("project: `%s`", project))) {
+				continue
+			}
+			hide = true
+		}
+		prevHidden = true
 
 		var m struct {
 			MinimizeComment struct {
