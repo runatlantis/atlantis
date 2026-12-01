@@ -280,9 +280,11 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 	// prevHidden tracks whether the previous note in creation order was hidden
 	// by this run. A continuation comment ("Continued <command> output from
 	// previous comment.") carries no dir or project, so it can only be hidden
-	// when it directly follows a note hidden by this run; any other note
-	// breaks the chain, so a continuation belonging to a different project's
-	// plan is never hidden by accident.
+	// when it follows a note hidden by this run. A note from another user, or
+	// a system note, doesn't break the chain: the continuation still follows
+	// the bot note it continues. Any of our own notes that is not a followed
+	// continuation ends the chain, so a continuation belonging to a different
+	// project's plan is never hidden by accident.
 	prevHidden := false
 	for _, comment := range allComments {
 		body := strings.Split(comment.Body, "\n")
@@ -295,18 +297,21 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 		// Only process non-system comments authored by the Atlantis user
 		isOwn := !comment.System && (comment.Author.Username == "" || strings.EqualFold(comment.Author.Username, currentUser.Username))
 
+		// A note from another user, or a system note, doesn't break the
+		// continuation chain.
+		if !isOwn {
+			continue
+		}
+
 		// hide is true when this note should be hidden by this run.
 		hide := false
 		// A continuation of a hidden note is hidden with it.
-		if isOwn && prevHidden && strings.HasPrefix(firstLine, "continued ") && strings.Contains(firstLine, strings.ToLower(command)) {
+		if prevHidden && strings.HasPrefix(firstLine, "continued ") && strings.Contains(firstLine, strings.ToLower(command)) {
 			hide = true
 		}
-		// Any note that is not a followed continuation ends the chain.
+		// Any of our own notes that is not a followed continuation ends the chain.
 		prevHidden = false
 		if !hide {
-			if !isOwn {
-				continue
-			}
 			// Skip processing comments that don't contain the command or contain the summary header in the first line
 			if !strings.Contains(firstLine, strings.ToLower(command)) || firstLine == strings.ToLower(summaryHeader) {
 				continue
@@ -317,8 +322,9 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 				continue
 			}
 
-			// If project was specified, skip processing comments that don't contain the project in the first line
-			if project != "" && !strings.Contains(firstLine, strings.ToLower(fmt.Sprintf("project: `%s`", project))) {
+			// If project was specified, skip processing comments that don't
+			// name the project in the first line, in any embedded locale.
+			if project != "" && !common.ContainsProjectLabel(firstLine, project) {
 				continue
 			}
 			hide = true

@@ -53,7 +53,14 @@ func (c *PullUpdater) updatePull(ctx *command.Context, cmd PullCommand, res comm
 	// clutter in a pull/merge request. This will not delete the comment, since the
 	// comment trail may be useful in auditing or backtracing problems.
 	if c.HidePrevPlanComments {
-		project := resolvedProjectName(res)
+		// The project filter only applies to a comment command scoped with
+		// -p: resolvedProjectName would otherwise switch the filter on for
+		// autoplan and plain `atlantis plan` runs too, leaving an older
+		// multi-project comment visible where an unscoped run used to hide it.
+		project := ""
+		if commentCmd, ok := cmd.(*CommentCommand); ok && commentCmd.ProjectName != "" {
+			project = resolvedProjectName(res)
+		}
 		ctx.Log.Debug("hiding previous plan comments for command: '%v', directory: '%v', project: '%v'", cmd.CommandName().TitleString(), cmd.Dir(), project)
 		if err := c.VCSClient.HidePrevCommandComments(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull.Num, cmd.CommandName().TitleString(), cmd.Dir(), project); err != nil {
 			ctx.Log.Err("unable to hide old comments: %s", err)
