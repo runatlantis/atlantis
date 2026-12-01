@@ -1292,6 +1292,8 @@ Max size of the wait group that runs parallel plans and applies (if enabled). De
 
 The limit is per command: it also caps the projects of one API plan or drift detection request that plan at once.
 
+This setting can be overridden on a per-command basis using the `--parallelism` flag in PR comments (e.g., `atlantis apply --parallelism 1`), but the per-command value cannot exceed this server maximum.
+
 ### `--pending-apply-status`
 
 ```bash

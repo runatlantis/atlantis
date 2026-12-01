@@ -6,7 +6,9 @@ package events_test
 import (
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/events/mocks"
@@ -1235,4 +1237,58 @@ func TestPlanCommandRunner_PersistenceBeforePublication(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Plain "atlantis plan" (no -d/-p) builds projects from repo config; the flag
+// must still limit concurrency there.
+func TestPlanCommandRunner_ParallelismFlagLimitsConcurrency(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	RegisterMockTestingT(t)
+
+	db, err := boltdb.New(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { db.Close() })
+	setup(t, func(tc *TestConfig) {
+		tc.database = db
+		tc.parallelPoolSize = 3
+	})
+
+	pull := &github.PullRequest{State: github.Ptr("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	cmd := &events.CommentCommand{Name: command.Plan, Parallelism: 1}
+	ctx := &command.Context{
+		User:     testdata.User,
+		Log:      logger,
+		Scope:    metricstest.NewLoggingScope(t, logger, "atlantis"),
+		Pull:     modelPull,
+		HeadRepo: testdata.GithubRepo,
+		Trigger:  command.CommentTrigger,
+	}
+	projectCtxs := []command.ProjectContext{
+		{CommandName: command.Plan, ProjectName: "a", ParallelPlanEnabled: true},
+		{CommandName: command.Plan, ProjectName: "b", ParallelPlanEnabled: true},
+		{CommandName: command.Plan, ProjectName: "c", ParallelPlanEnabled: true},
+	}
+
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn(projectCtxs, nil)
+	var inFlight, maxInFlight atomic.Int32
+	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).Then(func([]Param) ReturnValues {
+		n := inFlight.Add(1)
+		for {
+			m := maxInFlight.Load()
+			if n <= m || maxInFlight.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		inFlight.Add(-1)
+		return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+	})
+
+	planCommandRunner.Run(ctx, cmd)
+
+	projectCommandRunner.VerifyWasCalled(Times(3)).Plan(Any[command.ProjectContext]())
+	Equals(t, int32(1), maxInFlight.Load())
 }
