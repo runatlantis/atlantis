@@ -286,9 +286,11 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 	// prevHidden tracks whether the previous comment in creation order was
 	// hidden by this run. A continuation comment ("Continued <command> output
 	// from previous comment.") carries no dir or project, so it can only be
-	// hidden when it directly follows a comment hidden by this run; any other
-	// comment breaks the chain, so a continuation belonging to a different
-	// project's plan is never hidden by accident.
+	// hidden when it follows a comment hidden by this run. A comment from
+	// another user doesn't break the chain: the continuation still follows
+	// the bot comment it continues. Any of our own comments that is not a
+	// followed continuation ends the chain, so a continuation belonging to a
+	// different project's plan is never hidden by accident.
 	prevHidden := false
 	for _, comment := range allComments {
 		body := strings.Split(comment.GetBody(), "\n")
@@ -303,18 +305,20 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 		// cases.
 		isOwn := comment.User == nil || strings.EqualFold(comment.User.GetLogin(), g.user)
 
+		// A comment from another user doesn't break the continuation chain.
+		if !isOwn {
+			continue
+		}
+
 		// hide is true when this comment should be hidden by this run.
 		hide := false
 		// A continuation of a hidden comment is hidden with it.
-		if isOwn && prevHidden && strings.HasPrefix(firstLine, "continued ") && strings.Contains(firstLine, strings.ToLower(command)) {
+		if prevHidden && strings.HasPrefix(firstLine, "continued ") && strings.Contains(firstLine, strings.ToLower(command)) {
 			hide = true
 		}
-		// Any comment that is not a followed continuation ends the chain.
+		// Any of our own comments that is not a followed continuation ends the chain.
 		prevHidden = false
 		if !hide {
-			if !isOwn {
-				continue
-			}
 			// Crude filtering: The comment templates typically include the command name
 			// somewhere in the first line. It's a bit of an assumption, but seems like
 			// a reasonable one, given we've already filtered the comments by the
@@ -328,8 +332,9 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 				continue
 			}
 
-			// If project was specified, skip processing comments that don't contain the project in the first line
-			if project != "" && !strings.Contains(firstLine, strings.ToLower(fmt.Sprintf("project: `%s`", project))) {
+			// If project was specified, skip processing comments that don't
+			// name the project in the first line, in any embedded locale.
+			if project != "" && !common.ContainsProjectLabel(firstLine, project) {
 				continue
 			}
 			hide = true

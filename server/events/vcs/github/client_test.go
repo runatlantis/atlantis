@@ -292,7 +292,11 @@ func TestClient_HideOldComments(t *testing.T) {
 	{"node_id": "10", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}},
 	{"node_id": "11", "body": "Ran Plan for project: 'projecta' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
 	{"node_id": "12", "body": "Ran Plan for project: 'projectb' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
-	{"node_id": "13", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}}
+	{"node_id": "13", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}},
+	{"node_id": "14", "body": "Ran Plan for proyecto: 'projecta' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
+	{"node_id": "15", "body": "Ran Plan for project: 'projectc' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
+	{"node_id": "16", "body": "looks good, thanks", "user": {"login": "someone-else"}},
+	{"node_id": "17", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}}
 ]`, "'", "`")
 	minimizeResp := "{}"
 	type graphQLCall struct {
@@ -309,12 +313,15 @@ func TestClient_HideOldComments(t *testing.T) {
 		processedCommentIds []string
 	}{
 		{
-			// With no dir or project specified, comments 6, 8, 9, 10, 11, 12 and 13 should be minimized.
+			// With no dir or project specified, comments 6, 8, 9, 10, 11, 12,
+			// 13, 14, 15 and 17 should be minimized. 16 is a comment from
+			// another user and doesn't break the chain, so 17 is hidden with
+			// the plan comment 15 it continues.
 			"no dir or project",
 			"",
 			"",
-			7,
-			[]string{"6", "8", "9", "10", "11", "12", "13"},
+			10,
+			[]string{"6", "8", "9", "10", "11", "12", "13", "14", "15", "17"},
 		},
 		{
 			// With a dir of "stack1", comment 8 should be minimized.
@@ -334,13 +341,15 @@ func TestClient_HideOldComments(t *testing.T) {
 			[]string{"9", "10"},
 		},
 		{
-			// With a project of "projecta", only comment 11 should be minimized:
-			// the plan comment left for projectb must be left alone.
+			// With a project of "projecta", comments 11 and 14 should be
+			// minimized: 14 names the project with the Spanish label
+			// "proyecto:". The plan comment left for projectb must be left
+			// alone.
 			"project projecta",
 			"",
 			"projecta",
-			1,
-			[]string{"11"},
+			2,
+			[]string{"11", "14"},
 		},
 		{
 			// With a project of "projectb", comments 12 and 13 should be minimized:
@@ -352,12 +361,23 @@ func TestClient_HideOldComments(t *testing.T) {
 			[]string{"12", "13"},
 		},
 		{
-			// With a project of "projecta" and a dir of ".", comment 11 should be minimized.
+			// With a project of "projectc", comments 15 and 17 should be
+			// minimized: 16 is a comment from another user between the plan
+			// comment and its continuation and doesn't break the chain.
+			"project projectc",
+			"",
+			"projectc",
+			2,
+			[]string{"15", "17"},
+		},
+		{
+			// With a project of "projecta" and a dir of ".", comments 11 and
+			// 14 should be minimized.
 			"project projecta and dir .",
 			".",
 			"projecta",
-			1,
-			[]string{"11"},
+			2,
+			[]string{"11", "14"},
 		},
 		{
 			// With a project of "projecta" and a dir of "stack1", no comment
