@@ -289,10 +289,11 @@ func (b *Client) GetPullRequestIdentity(logger logging.SimpleLogging, repo model
 }
 
 // buildCheckStates are the commit status states that each of the builds merge
-// checks may count. Bitbucket doesn't count stopped builds as failed, but it
-// may start to: https://jira.atlassian.com/browse/BCLOUD-23389
+// checks may count. The failed builds check also fails while builds are in
+// progress, and it may count stopped builds once
+// https://jira.atlassian.com/browse/BCLOUD-23389 is fixed.
 var buildCheckStates = map[string][]string{
-	"failed_builds":      {"FAILED", "STOPPED"},
+	"failed_builds":      {"FAILED", "INPROGRESS", "STOPPED"},
 	"in_progress_builds": {"INPROGRESS"},
 }
 
