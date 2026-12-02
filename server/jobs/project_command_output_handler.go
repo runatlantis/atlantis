@@ -233,47 +233,75 @@ func (p *AsyncProjectCommandOutputHandler) completeJob(jobID string) {
 }
 
 // addChan backfills ch with the buffered output, then registers it for new
-// lines. Closing done stops both: the receiver has gone, so a blocked
-// backfill send would otherwise leak this goroutine.
+// lines. Lines keep arriving while the backfill blocks on a slow receiver, so
+// it backfills until it has caught up with the buffer, and only then, under
+// the locks writeLogLine and completeJob hold, registers ch or closes it if
+// the job has finished. No line is skipped or sent out of order, and no send
+// that can block happens under a lock. Closing done stops it: the receiver
+// has gone, so a blocked backfill send would otherwise leak this goroutine.
 func (p *AsyncProjectCommandOutputHandler) addChan(ch chan string, jobID string, done <-chan struct{}) {
-	p.projectOutputBuffersLock.RLock()
-	outputBuffer := p.projectOutputBuffers[jobID]
-	p.projectOutputBuffersLock.RUnlock()
+	sent := 0
+	for {
+		p.projectOutputBuffersLock.RLock()
+		lines := p.projectOutputBuffers[jobID].Buffer
+		p.projectOutputBuffersLock.RUnlock()
 
-	for _, line := range outputBuffer.Buffer {
-		select {
-		case ch <- line:
-		case <-done:
+		for ; sent < len(lines); sent++ {
+			select {
+			case ch <- lines[sent]:
+			case <-done:
+				return
+			}
+		}
+
+		if p.registerIfCaughtUp(ch, jobID, sent, done) {
 			return
 		}
 	}
+}
 
-	// No need register receiver since all the logs have been streamed
-	if outputBuffer.OperationComplete {
-		close(ch)
-		return
-	}
-
-	// add the channel to our registry after we backfill the contents of the buffer,
-	// to prevent new messages coming in interleaving with this backfill.
+// registerIfCaughtUp registers ch, or closes it if the job has finished, as
+// long as ch has been sent every buffered line. It reports false if lines
+// arrived since, which the caller must send first. It takes the locks in the
+// order completeJob does.
+func (p *AsyncProjectCommandOutputHandler) registerIfCaughtUp(ch chan string, jobID string, sent int, done <-chan struct{}) bool {
+	p.projectOutputBuffersLock.RLock()
+	defer p.projectOutputBuffersLock.RUnlock()
 	p.receiverBuffersLock.Lock()
 	defer p.receiverBuffersLock.Unlock()
+
+	outputBuffer := p.projectOutputBuffers[jobID]
+	if len(outputBuffer.Buffer) > sent {
+		return false
+	}
 	// Checked under the lock that Deregister takes, so a receiver that left
 	// is either skipped here or removed by its Deregister afterwards.
 	select {
 	case <-done:
-		return
+		return true
 	default:
+	}
+	if outputBuffer.OperationComplete {
+		close(ch)
+		return true
 	}
 	if p.receiverBuffers[jobID] == nil {
 		p.receiverBuffers[jobID] = map[chan string]bool{}
 	}
 	p.receiverBuffers[jobID][ch] = true
+	return true
 }
 
-// Add log line to buffer and send to all current channels
+// writeLogLine appends line to the buffer and sends it to every registered
+// receiver, in one critical section so that addChan sees each line either in
+// the buffer it backfills from or through registration, never neither. It
+// takes the locks in the order completeJob does, and its sends never block.
 func (p *AsyncProjectCommandOutputHandler) writeLogLine(jobID string, line string) {
+	p.projectOutputBuffersLock.Lock()
+	defer p.projectOutputBuffersLock.Unlock()
 	p.receiverBuffersLock.Lock()
+	defer p.receiverBuffersLock.Unlock()
+
 	for ch := range p.receiverBuffers[jobID] {
 		select {
 		case ch <- line:
@@ -287,19 +315,10 @@ func (p *AsyncProjectCommandOutputHandler) writeLogLine(jobID string, line strin
 			p.logger.Warn("dropped a job log receiver for job %q because its buffer is full", jobID)
 		}
 	}
-	p.receiverBuffersLock.Unlock()
 
-	p.projectOutputBuffersLock.Lock()
-	if _, ok := p.projectOutputBuffers[jobID]; !ok {
-		p.projectOutputBuffers[jobID] = OutputBuffer{
-			Buffer: []string{},
-		}
-	}
 	outputBuffer := p.projectOutputBuffers[jobID]
 	outputBuffer.Buffer = append(outputBuffer.Buffer, line)
 	p.projectOutputBuffers[jobID] = outputBuffer
-
-	p.projectOutputBuffersLock.Unlock()
 }
 
 // Remove channel, so client no longer receives Terraform output

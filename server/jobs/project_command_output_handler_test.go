@@ -472,6 +472,99 @@ func TestSlowReceiverIsClosedWhenDropped(t *testing.T) {
 	}
 }
 
+// registerBlockedInBackfill starts Register for a receiver that can hold one
+// line, and returns once the backfill is blocked on the next one: the window
+// between the backfill's start and the receiver's registration.
+func registerBlockedInBackfill(t *testing.T, h *jobs.AsyncProjectCommandOutputHandler, jobID string) (chan string, <-chan struct{}) {
+	t.Helper()
+	ch := make(chan string, 1)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		h.Register(jobID, ch, nil)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(ch) < cap(ch) {
+		if time.Now().After(deadline) {
+			t.Fatal("backfill never filled the receiver")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return ch, returned
+}
+
+// receiveN reads n lines from ch, failing if they do not all arrive.
+func receiveN(t *testing.T, ch chan string, n int) []string {
+	t.Helper()
+	got := make([]string, 0, n)
+	for range n {
+		select {
+		case line, ok := <-ch:
+			if !ok {
+				t.Fatalf("channel closed after %v", got)
+			}
+			got = append(got, line)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("received only %v", got)
+		}
+	}
+	return got
+}
+
+func TestLinesWrittenDuringBackfillReachTheReceiver(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	h := newAsyncHandlerWithLines(t, ctx, 3)
+	ch, returned := registerBlockedInBackfill(t, h, ctx.JobID)
+
+	h.Send(ctx, "new", false)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.GetProjectOutputBuffer(ctx.JobID).Buffer) < 4 {
+		if time.Now().After(deadline) {
+			t.Fatal("buffer never reached 4 lines")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	Equals(t, []string{"line", "line", "line", "new"}, receiveN(t, ch, 4))
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Register never returned")
+	}
+	_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+	Assert(t, registered, "a receiver of a running job must be registered")
+}
+
+func TestJobCompletingDuringBackfillClosesTheReceiver(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	h := newAsyncHandlerWithLines(t, ctx, 3)
+	ch, returned := registerBlockedInBackfill(t, h, ctx.JobID)
+
+	h.Send(ctx, "", true)
+	deadline := time.Now().Add(5 * time.Second)
+	for !h.GetProjectOutputBuffer(ctx.JobID).OperationComplete {
+		if time.Now().After(deadline) {
+			t.Fatal("job never completed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	Equals(t, []string{"line", "line", "line"}, receiveN(t, ch, 3))
+	select {
+	case _, ok := <-ch:
+		Assert(t, !ok, "a completed job must not send more lines")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the receiver of a completed job was never closed")
+	}
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Register never returned")
+	}
+	_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+	Assert(t, !registered, "a receiver of a completed job must not be registered")
+}
+
 func TestRegisterStopsWhenReceiverIsDone(t *testing.T) {
 	ctx := createTestProjectCmdContext(t)
 
