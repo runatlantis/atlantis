@@ -19,18 +19,17 @@ import (
 const (
 	writeTimeout          = 10 * time.Second
 	closeHandshakeTimeout = 2 * time.Second
-	// maxInboundMessageSize bounds a single data message from the client.
-	// Job logs are output-only; the only data a browser sends is what
-	// xterm's AttachAddon forwards from keystrokes and small pastes, which
-	// the server discards. Control frames are capped at 125 bytes by
-	// RFC 6455 5.5 and are not counted against this limit.
-	maxInboundMessageSize = 512
 	// defaultPongWait is how long the peer may stay silent before the
-	// connection is treated as gone. Pings are sent every 9/10 of it, which
-	// also keeps idle-timeout proxies such as AWS ALB or nginx (60s by
-	// default) from dropping a connection while terraform prints nothing.
-	// The values follow Gorilla's chat example.
-	defaultPongWait = 60 * time.Second
+	// connection is treated as gone. Any inbound frame counts as a sign of
+	// life and extends the deadline.
+	// defaultPingPeriod is how often the server pings. It is independent of
+	// the common 60s idle timeouts of AWS ALB or nginx, so terraform phases
+	// without output do not get the connection dropped, and it is at most
+	// half of defaultPongWait so a slow client has time to answer. It cannot
+	// outlive limits on total connection lifetime such as the backend
+	// timeout of GCP external HTTP(S) load balancers.
+	defaultPongWait   = 60 * time.Second
+	defaultPingPeriod = 30 * time.Second
 )
 
 func NewWriter(log logging.SimpleLogging, checkOrigin bool) *Writer {
@@ -38,16 +37,18 @@ func NewWriter(log logging.SimpleLogging, checkOrigin bool) *Writer {
 		CheckOrigin: checkOriginFunc(checkOrigin),
 	}
 	return &Writer{
-		upgrader: upgrader,
-		log:      log,
-		pongWait: defaultPongWait,
+		upgrader:   upgrader,
+		log:        log,
+		pongWait:   defaultPongWait,
+		pingPeriod: defaultPingPeriod,
 	}
 }
 
 type Writer struct {
-	upgrader websocket.Upgrader
-	log      logging.SimpleLogging
-	pongWait time.Duration
+	upgrader   websocket.Upgrader
+	log        logging.SimpleLogging
+	pongWait   time.Duration
+	pingPeriod time.Duration
 }
 
 func (w *Writer) Write(rw http.ResponseWriter, r *http.Request, input chan string) error {
@@ -56,19 +57,19 @@ func (w *Writer) Write(rw http.ResponseWriter, r *http.Request, input chan strin
 	if err != nil {
 		return fmt.Errorf("upgrading websocket connection: %w", err)
 	}
-	// Gorilla replies Close(1009) and fails the read once a data message
-	// exceeds the limit, so an oversized message ends the connection.
-	conn.SetReadLimit(maxInboundMessageSize)
-	// Browsers answer pings automatically. Every pong extends the read
+	// Any inbound frame proves the peer is alive and extends the read
 	// deadline, so a peer that vanished without FIN fails the read instead
-	// of holding the connection until the job ends.
-	if err := conn.SetReadDeadline(time.Now().Add(w.pongWait)); err != nil {
+	// of holding the connection until the job ends. Browsers answer pings
+	// automatically; a slow link may delay the pong behind queued output,
+	// but data the user sends still counts.
+	extendDeadline := func() error {
+		return conn.SetReadDeadline(time.Now().Add(w.pongWait))
+	}
+	if err := extendDeadline(); err != nil {
 		_ = conn.Close()
 		return fmt.Errorf("setting websocket read deadline: %w", err)
 	}
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(w.pongWait))
-	})
+	conn.SetPongHandler(func(string) error { return extendDeadline() })
 	// Unlike Gorilla's default handler, preserve a failed Close reply so a
 	// transport failure is not mistaken for a completed closing handshake.
 	conn.SetCloseHandler(func(code int, _ string) error {
@@ -85,7 +86,10 @@ func (w *Writer) Write(rw http.ResponseWriter, r *http.Request, input chan strin
 	var readErr error
 	go func() {
 		defer close(readDone)
-		readErr = readMessages(conn)
+		readErr = readMessages(conn, extendDeadline)
+		if isReadTimeout(readErr) {
+			w.log.Warn("websocket peer stopped responding within %s, closing connection", w.pongWait)
+		}
 		// The close handler has attempted the reply to a peer's Close. RFC 6455
 		// 5.5.1 requires the server to close TCP immediately after the exchange.
 		// Read/protocol failures must also release the transport.
@@ -95,7 +99,7 @@ func (w *Writer) Write(rw http.ResponseWriter, r *http.Request, input chan strin
 		_ = conn.Close()
 		<-readDone // Closing TCP unblocks the reader on every exit path.
 	}()
-	ticker := time.NewTicker(w.pongWait * 9 / 10)
+	ticker := time.NewTicker(w.pingPeriod)
 	defer ticker.Stop()
 
 	for {
@@ -148,11 +152,15 @@ func resolveWriteError(conn *websocket.Conn, readDone <-chan struct{}, readErr *
 	return writeErr
 }
 
-// readMessages discards client data without buffering whole messages in memory.
-func readMessages(conn *websocket.Conn) error {
+// readMessages discards client data without buffering whole messages in
+// memory, so no size limit is needed. Each message extends the read deadline.
+func readMessages(conn *websocket.Conn, extendDeadline func() error) error {
 	for {
 		_, reader, err := conn.NextReader()
 		if err != nil {
+			return err
+		}
+		if err := extendDeadline(); err != nil {
 			return err
 		}
 		if _, err := io.Copy(io.Discard, reader); err != nil {

@@ -194,15 +194,50 @@ func TestWriterReleasesUnresponsivePeer(t *testing.T) {
 	Equals(t, 1, len(f.input))
 }
 
-// Job logs are output-only, so an oversized inbound message ends the
-// connection instead of being read and discarded.
-func TestWriterRejectsOversizedInboundMessage(t *testing.T) {
+// The job page's xterm widget forwards whatever the user types or pastes.
+// The server discards it without buffering, so a large paste must not end
+// the live log.
+func TestWriterToleratesLargeInboundMessage(t *testing.T) {
 	f := newWriterFixture(t)
-	Ok(t, f.client.WriteMessage(websocket.TextMessage, []byte(strings.Repeat("x", 513))))
-	_, _, err := f.client.ReadMessage()
-	Assert(t, websocket.IsCloseError(err, websocket.CloseMessageTooBig), "expected Close(1009), got %v", err)
-	err = f.await(t)
-	Assert(t, errors.Is(err, websocket.ErrReadLimit), "expected read limit error, got %v", err)
+	Ok(t, f.client.WriteMessage(websocket.TextMessage, []byte(strings.Repeat("x", 64*1024))))
+	f.input <- "still streaming"
+	_, msg, err := f.client.ReadMessage()
+	Ok(t, err)
+	Equals(t, "\rstill streaming\n", string(msg))
+	f.finish()
+	_, _, err = f.client.ReadMessage()
+	Assert(t, websocket.IsCloseError(err, websocket.CloseNormalClosure), "expected Close(1000), got %v", err)
+	Ok(t, f.await(t))
+}
+
+// A healthy but slow client may not answer a ping in time while output is
+// queued ahead of it. Any inbound data proves the peer is alive and must
+// extend the read deadline just like a pong does.
+func TestWriterInboundDataExtendsReadDeadline(t *testing.T) {
+	f := newWriterFixture(t, withTestPongWait)
+	// The client never reads, so it never answers a ping; only data keeps it alive.
+	deadline := time.After(3 * testPongWait)
+	tick := time.NewTicker(testPongWait / 4)
+	defer tick.Stop()
+	for {
+		select {
+		case <-f.done:
+			t.Fatalf("writer dropped a peer that was sending data: %v", f.err)
+		case <-deadline:
+			return
+		case <-tick.C:
+			Ok(t, f.client.WriteMessage(websocket.TextMessage, []byte("k")))
+		}
+	}
+}
+
+// Dropping a silent peer ends the stream mid-job. The browser shows "Done"
+// with partial output, so the cause must be visible in the server log.
+func TestWriterLogsReadTimeout(t *testing.T) {
+	f := newWriterFixture(t, withTestPongWait)
+	Ok(t, f.await(t))
+	Assert(t, strings.Contains(f.log.GetHistory(), "[WARN] websocket peer stopped responding"),
+		"expected a warning, got log %q", f.log.GetHistory())
 }
 
 // A browser that loses its network or closes the lid drops TCP without a
