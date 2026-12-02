@@ -6,12 +6,17 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
-	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/logging"
 )
+
+const defaultTFDownloadHost = "releases.hashicorp.com"
+
+// DefaultTFDownloadURL is the public HashiCorp release endpoint for Terraform.
+const DefaultTFDownloadURL = "https://" + defaultTFDownloadHost
 
 // UserConfig holds config values passed in by the user.
 // The mapstructure tags correspond to flags in cmd/server.go and are used when
@@ -134,6 +139,9 @@ type UserConfig struct {
 	TFDistribution             string          `mapstructure:"tf-distribution"` // deprecated in favor of DefaultTFDistribution
 	TFDownload                 bool            `mapstructure:"tf-download"`
 	TFDownloadURL              string          `mapstructure:"tf-download-url"`
+	TFDownloadUsername         string          `mapstructure:"tf-download-username"`
+	TFDownloadPassword         string          `mapstructure:"tf-download-password"`
+	TFDownloadToken            string          `mapstructure:"tf-download-token"`
 	TFEHostname                string          `mapstructure:"tfe-hostname"`
 	TFELocalExecutionMode      bool            `mapstructure:"tfe-local-execution-mode"`
 	TFEToken                   string          `mapstructure:"tfe-token"`
@@ -149,6 +157,23 @@ type UserConfig struct {
 	WriteGitCreds              bool            `mapstructure:"write-git-creds"`
 	WebsocketCheckOrigin       bool            `mapstructure:"websocket-check-origin"`
 	UseTFPluginCache           bool            `mapstructure:"use-tf-plugin-cache"`
+
+	// Experiments grants server-only permissions for experimental settings and routes.
+	Experiments []string `mapstructure:"experiments"`
+}
+
+// ValidateTFDownloadMirror requires a custom mirror host when credentials are set.
+func (u UserConfig) ValidateTFDownloadMirror() error {
+	if u.TFDownloadUsername == "" && u.TFDownloadPassword == "" && u.TFDownloadToken == "" {
+		return nil
+	}
+
+	mirrorURL, err := url.Parse(u.TFDownloadURL)
+	if err != nil || (mirrorURL.Scheme != "https" && mirrorURL.Scheme != "http") ||
+		mirrorURL.Hostname() == "" || strings.EqualFold(strings.TrimSuffix(mirrorURL.Hostname(), "."), defaultTFDownloadHost) {
+		return fmt.Errorf("a custom --tf-download-url is required when Terraform mirror credentials are set")
+	}
+	return nil
 }
 
 // ToAllowCommandNames parse AllowCommands into a slice of CommandName
@@ -175,12 +200,10 @@ func (u UserConfig) ToAllowCommandNames() ([]command.Name, error) {
 	return allowCommands, nil
 }
 
-// ToBlockedExtraArgs parses BlockedExtraArgs into a slice of flag prefixes.
-// When BlockedExtraArgs is empty, events.DefaultBlockedExtraArgs is returned.
+// ToBlockedExtraArgs parses BlockedExtraArgs into the flags the operator
+// blocks in addition to events.DefaultBlockedExtraArgs, which the comment
+// parser always enforces. It returns nil when no extra flags are configured.
 func (u UserConfig) ToBlockedExtraArgs() []string {
-	if u.BlockedExtraArgs == "" {
-		return events.DefaultBlockedExtraArgs
-	}
 	var args []string
 	for arg := range strings.SplitSeq(u.BlockedExtraArgs, ",") {
 		if trimmed := strings.TrimSpace(arg); trimmed != "" {
