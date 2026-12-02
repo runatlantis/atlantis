@@ -356,7 +356,9 @@ func (b *Client) onlyIgnoredStatusesUnsuccessful(repo models.Repo, pull models.P
 	// The key may have been truncated by UpdateStatus.
 	applyPrefix := fmt.Sprintf("%.*s", truncatedStatusKeyLength, fmt.Sprintf("%s/%s", vcsstatusname, command.Apply.String()))
 	found := false
-	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/pullrequests/%d/statuses", b.BaseURL, repo.FullName, pull.Num)
+	// Bitbucket's builds merge checks only count the last commit, while the pull
+	// request statuses include the earlier ones.
+	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/commit/%s/statuses?pagelen=100", b.BaseURL, repo.FullName, pull.HeadCommit)
 	// We'll only loop 1000 times as a safety measure.
 	maxLoops := 1000
 	for range maxLoops {

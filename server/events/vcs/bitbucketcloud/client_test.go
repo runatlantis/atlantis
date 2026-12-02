@@ -22,7 +22,7 @@ import (
 const (
 	diffstatURL     = "/2.0/repositories/owner/repo/pullrequests/1/diffstat"
 	mergeabilityURL = "/2.0/repositories/owner/repo/pullrequests/1/mergeability/checks"
-	statusesURL     = "/2.0/repositories/owner/repo/pullrequests/1/statuses"
+	statusesURL     = "/2.0/repositories/owner/repo/commit/sha/statuses?pagelen=100"
 )
 
 // Should follow pagination properly.
@@ -550,7 +550,8 @@ func TestClient_PullIsMergeable(t *testing.T) {
 						Hostname: "bitbucket.org",
 					},
 				}, models.PullRequest{
-					Num: 1,
+					Num:        1,
+					HeadCommit: "sha",
 				}, "atlantis", []string{"ignored"})
 			if c.ExpErr != "" {
 				ErrContains(t, c.ExpErr, err)
@@ -645,8 +646,8 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 				case mergeabilityURL:
 					w.Write([]byte(`{"values": [{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}}]}`)) // nolint: errcheck
 				case statusesURL:
-					fmt.Fprintf(w, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "next": "%s%s?page=2"}`, nextOrigin, statusesURL) // nolint: errcheck
-				case statusesURL + "?page=2":
+					fmt.Fprintf(w, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "next": "%s%s&page=2"}`, nextOrigin, statusesURL) // nolint: errcheck
+				case statusesURL + "&page=2":
 					w.Write([]byte(`{"values": [{"key": "ci", "state": "FAILED"}]}`)) // nolint: errcheck
 				default:
 					t.Errorf("got unexpected request at %q", r.RequestURI)
@@ -661,7 +662,7 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 			client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
 			client.BaseURL = testServer.URL
 
-			actMergeable, err := client.PullIsMergeable(logger, models.Repo{FullName: "owner/repo"}, models.PullRequest{Num: 1}, "atlantis", []string{})
+			actMergeable, err := client.PullIsMergeable(logger, models.Repo{FullName: "owner/repo"}, models.PullRequest{Num: 1, HeadCommit: "sha"}, "atlantis", []string{})
 			if c.ExpErr != "" {
 				ErrContains(t, c.ExpErr, err)
 				return
