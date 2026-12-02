@@ -441,6 +441,37 @@ func newAsyncHandlerWithLines(t *testing.T, ctx command.ProjectContext, n int) *
 	return h
 }
 
+// A receiver too slow to keep up is dropped; closing its channel lets the
+// Writer end the websocket instead of waiting forever for lines that will
+// never come.
+func TestSlowReceiverIsClosedWhenDropped(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	h := createProjectCommandOutputHandler(t).(*jobs.AsyncProjectCommandOutputHandler)
+	ch := make(chan string, 1) // full after one line; nobody reads it
+	h.Register(ctx.JobID, ch, nil)
+
+	h.Send(ctx, "first", false)
+	h.Send(ctx, "second", false) // finds ch full, so ch is dropped
+	// writeLogLine appends to the buffer after forwarding to receivers.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.GetProjectOutputBuffer(ctx.JobID).Buffer) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("buffer never reached 2 lines")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+	Assert(t, !registered, "a full receiver must be dropped")
+	Equals(t, "first", <-ch)
+	select {
+	case _, ok := <-ch:
+		Assert(t, !ok, "a dropped receiver must not get more lines")
+	case <-time.After(5 * time.Second):
+		t.Fatal("a dropped receiver's channel was never closed")
+	}
+}
+
 func TestRegisterStopsWhenReceiverIsDone(t *testing.T) {
 	ctx := createTestProjectCmdContext(t)
 

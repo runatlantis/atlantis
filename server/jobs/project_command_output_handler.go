@@ -278,8 +278,13 @@ func (p *AsyncProjectCommandOutputHandler) writeLogLine(jobID string, line strin
 		select {
 		case ch <- line:
 		default:
-			// Delete buffered channel if it's blocking.
+			// Drop a receiver whose buffer is full rather than block every
+			// other job's output on it. Close it as well: nothing else will,
+			// so its Writer would otherwise wait forever for lines that never
+			// come instead of ending the websocket.
 			delete(p.receiverBuffers[jobID], ch)
+			close(ch)
+			p.logger.Warn("dropped a job log receiver for job %q because its buffer is full", jobID)
 		}
 	}
 	p.receiverBuffersLock.Unlock()
