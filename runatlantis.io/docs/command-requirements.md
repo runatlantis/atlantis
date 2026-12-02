@@ -219,9 +219,13 @@ including the pull request being a draft.
 
 ::: warning
 
-* Bitbucket Cloud counts the Atlantis commit statuses as builds. Atlantis ignores failed and
-  in progress builds if they are all from `atlantis apply`, so Bitbucket Cloud may still
-  prevent the merge until the apply succeeds.
+* Bitbucket Cloud counts the Atlantis commit statuses as builds. Atlantis ignores the failed
+  builds check if all the failed builds are from `atlantis apply`, and the same for in progress
+  builds, so Bitbucket Cloud may still prevent the merge until the apply succeeds.
+* Atlantis doesn't ignore the minimum successful builds check. If the repository requires so many
+  successful builds that the one from `atlantis apply` is needed to reach the minimum, the pull
+  request can't be mergeable before it's applied. Lower the minimum, so that it can be reached
+  without it.
 * If you run multiple Atlantis servers against the repository, use
   [`--ignore-vcs-status-names`](server-configuration.md#ignore-vcs-status-names) so that they
   don't prevent each other from applying.

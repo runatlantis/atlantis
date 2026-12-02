@@ -288,6 +288,13 @@ func (b *Client) GetPullRequestIdentity(logger logging.SimpleLogging, repo model
 	return pull, nil
 }
 
+// buildCheckStates are the commit status states that each of the builds merge
+// checks counts.
+var buildCheckStates = map[string]string{
+	"failed_builds":      "FAILED",
+	"in_progress_builds": "INPROGRESS",
+}
+
 // PullIsMergeable returns true if none of Bitbucket's mergeability checks are
 // blocking the merge of the pull request.
 func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (models.MergeableStatus, error) {
@@ -322,7 +329,7 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 			blockers = append(blockers, check.State)
 		case *check.Type == "pullrequest_state_check" && queued:
 			blockers = append(blockers, "QUEUED")
-		case check.Check.Kind == "failed_builds" || check.Check.Kind == "in_progress_builds":
+		case buildCheckStates[check.Check.Kind] != "":
 			buildBlockers = append(buildBlockers, check.Check.Kind)
 		default:
 			blockers = append(blockers, cmp.Or(check.Check.Kind, check.Check.Name, check.Reason, *check.Type))
@@ -330,12 +337,15 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	}
 	if len(buildBlockers) > 0 {
 		// Our own apply statuses must not prevent us from applying again.
-		onlyIgnored, err := b.onlyIgnoredStatusesUnsuccessful(logger, repo, pull, vcsstatusname, ignoreVCSStatusNames)
+		ours, others, err := b.commitStatusStates(logger, repo, pull, vcsstatusname, ignoreVCSStatusNames)
 		if err != nil {
 			return models.MergeableStatus{}, err
 		}
-		if !onlyIgnored {
-			blockers = append(blockers, buildBlockers...)
+		for _, kind := range buildBlockers {
+			// Keep it unless all the statuses that it counts are ours.
+			if state := buildCheckStates[kind]; others[state] || !ours[state] {
+				blockers = append(blockers, kind)
+			}
 		}
 	}
 	if len(blockers) > 0 {
@@ -349,54 +359,52 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	}, nil
 }
 
-// onlyIgnoredStatusesUnsuccessful returns true if there are unsuccessful commit
-// statuses in the last commit of the pull request and all of them are either our
-// apply statuses or from the ignored Atlantis services.
-func (b *Client) onlyIgnoredStatusesUnsuccessful(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (bool, error) {
+// commitStatusStates returns the states of the commit statuses in the last
+// commit of the pull request. ours has the states of our apply statuses and of
+// the ignored Atlantis services, and others has the states of the rest.
+func (b *Client) commitStatusStates(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (ours, others map[string]bool, err error) {
 	// The builds merge checks only count the last commit, which may be newer
 	// than pull.HeadCommit, while the pull request statuses include the earlier
 	// commits.
 	head, err := b.GetPullRequestHeadCommit(logger, repo, pull)
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
 	// The key may have been truncated by UpdateStatus.
 	applyPrefix := fmt.Sprintf("%.*s", truncatedStatusKeyLength, fmt.Sprintf("%s/%s", vcsstatusname, command.Apply.String()))
-	found := false
+	ours, others = map[string]bool{}, map[string]bool{}
 	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/commit/%s/statuses?pagelen=100", b.BaseURL, repo.FullName, head)
 	// We'll only loop 1000 times as a safety measure.
 	maxLoops := 1000
 	for range maxLoops {
 		resp, err := b.makeRequest("GET", nextPageURL, nil)
 		if err != nil {
-			return false, err
+			return nil, nil, err
 		}
 		var statuses CommitStatuses
 		if err := json.Unmarshal(resp, &statuses); err != nil {
-			return false, fmt.Errorf("parsing response %q: %w", string(resp), err)
+			return nil, nil, fmt.Errorf("parsing response %q: %w", string(resp), err)
 		}
 		if err := validator.New().Struct(statuses); err != nil {
-			return false, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
+			return nil, nil, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
 		}
 		for _, status := range statuses.Values {
-			if *status.State == "SUCCESSFUL" {
-				continue
-			}
 			statusName, _, _ := strings.Cut(*status.Key, "/")
-			if !strings.HasPrefix(*status.Key, applyPrefix) && !slices.Contains(ignoreVCSStatusNames, statusName) {
-				return false, nil
+			if strings.HasPrefix(*status.Key, applyPrefix) || slices.Contains(ignoreVCSStatusNames, statusName) {
+				ours[*status.State] = true
+			} else {
+				others[*status.State] = true
 			}
-			found = true
 		}
 		if statuses.Next == nil || *statuses.Next == "" {
-			return found, nil
+			return ours, others, nil
 		}
 		if err := b.validateNextPageURL(*statuses.Next); err != nil {
-			return false, fmt.Errorf("getting commit statuses: %w", err)
+			return nil, nil, fmt.Errorf("getting commit statuses: %w", err)
 		}
 		nextPageURL = *statuses.Next
 	}
-	return false, nil
+	return nil, nil, fmt.Errorf("getting commit statuses: more than %d pages", maxLoops)
 }
 
 // UpdateStatus updates the status of a commit.
