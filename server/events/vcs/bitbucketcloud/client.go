@@ -289,10 +289,11 @@ func (b *Client) GetPullRequestIdentity(logger logging.SimpleLogging, repo model
 }
 
 // buildCheckStates are the commit status states that each of the builds merge
-// checks counts.
-var buildCheckStates = map[string]string{
-	"failed_builds":      "FAILED",
-	"in_progress_builds": "INPROGRESS",
+// checks may count. Bitbucket doesn't count stopped builds as failed, but it
+// may start to: https://jira.atlassian.com/browse/BCLOUD-23389
+var buildCheckStates = map[string][]string{
+	"failed_builds":      {"FAILED", "STOPPED"},
+	"in_progress_builds": {"INPROGRESS"},
 }
 
 // PullIsMergeable returns true if none of Bitbucket's mergeability checks are
@@ -329,7 +330,7 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 			blockers = append(blockers, check.State)
 		case *check.Type == "pullrequest_state_check" && queued:
 			blockers = append(blockers, "QUEUED")
-		case buildCheckStates[check.Check.Kind] != "":
+		case buildCheckStates[check.Check.Kind] != nil:
 			buildBlockers = append(buildBlockers, check.Check.Kind)
 		default:
 			blockers = append(blockers, cmp.Or(check.Check.Kind, check.Check.Name, check.Reason, *check.Type))
@@ -342,8 +343,11 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 			return models.MergeableStatus{}, err
 		}
 		for _, kind := range buildBlockers {
-			// Keep it unless all the statuses that it counts are ours.
-			if state := buildCheckStates[kind]; others[state] || !ours[state] {
+			counted := func(states map[string]bool) bool {
+				return slices.ContainsFunc(buildCheckStates[kind], func(state string) bool { return states[state] })
+			}
+			// Keep it unless all the statuses that it may count are ours.
+			if counted(others) || !counted(ours) {
 				blockers = append(blockers, kind)
 			}
 		}

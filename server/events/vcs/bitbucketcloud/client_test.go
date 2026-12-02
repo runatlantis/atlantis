@@ -463,6 +463,16 @@ func TestClient_PullIsMergeable(t *testing.T) {
 			]}`,
 			Statuses: `{"values": [{"key": "ci", "state": "STOPPED"}, {"key": "atlantis/apply", "state": "FAILED"}]}`,
 			ExpMergeable: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Blocked by failed_builds",
+			},
+		},
+		"failed builds blocked by apply statuses, one of them stopped": {
+			Checks: `{"values": [
+				{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}}
+			]}`,
+			Statuses: `{"values": [{"key": "atlantis/apply: p1", "state": "STOPPED"}, {"key": "atlantis/apply", "state": "FAILED"}]}`,
+			ExpMergeable: models.MergeableStatus{
 				IsMergeable: true,
 			},
 		},
