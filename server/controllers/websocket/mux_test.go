@@ -163,7 +163,11 @@ func TestMultiplexorClientLeavesDuringBackfill(t *testing.T) {
 	for range lines {
 		handler.Send(command.ProjectContext{JobID: "job"}, "line", false)
 	}
+	deadline := time.Now().Add(5 * time.Second)
 	for len(handler.GetProjectOutputBuffer("job").Buffer) < lines {
+		if time.Now().After(deadline) {
+			t.Fatalf("buffer never reached %d lines", lines)
+		}
 		time.Sleep(time.Millisecond)
 	}
 
