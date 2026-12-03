@@ -46,10 +46,11 @@ type MergeabilityChecks struct {
 }
 type MergeabilityCheck struct {
 	Type   *string `json:"type,omitempty" validate:"required"`
-	Status *string `json:"status,omitempty" validate:"required"`
+	Status string  `json:"status,omitempty"`
 	// Blocking is whether this check currently prevents the merge. A failed
-	// check is not necessarily blocking.
-	Blocking *bool `json:"blocking,omitempty" validate:"required"`
+	// check is not necessarily blocking, and a check without it is assumed to
+	// be.
+	Blocking *bool `json:"blocking,omitempty"`
 	// Queued is only set for merge queue checks.
 	Queued bool `json:"queued,omitempty"`
 	// State is only set for pull request state checks.

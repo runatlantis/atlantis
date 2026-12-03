@@ -563,7 +563,24 @@ func TestClient_PullIsMergeable(t *testing.T) {
 			ExpErr: "was missing fields",
 		},
 		"missing blocking": {
-			Checks: `{"values": [{"type": "pullrequest_state_check", "status": "PASSED", "required": true}]}`,
+			Checks: `{"values": [
+				{"type": "pullrequest_state_check", "status": "PASSED", "required": true, "blocking": false, "state": "OPEN"},
+				{"type": "standard_merge_check", "status": "PENDING", "required": true, "check": {"kind": "new_check"}}
+			]}`,
+			ExpMergeable: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Blocked by new_check",
+			},
+		},
+		"missing status": {
+			Checks: `{"values": [{"type": "git_mergeability_check", "required": true, "blocking": false}]}`,
+			ExpMergeable: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Blocked by git_mergeability_check",
+			},
+		},
+		"missing type": {
+			Checks: `{"values": [{"status": "PASSED", "required": true, "blocking": false}]}`,
 			ExpErr: "was missing fields",
 		},
 		"http error": {

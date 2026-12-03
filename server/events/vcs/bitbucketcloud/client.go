@@ -320,9 +320,9 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	for _, check := range checks.Values {
 		// Bitbucket couldn't determine whether there are conflicts, so we can't
 		// assume there are none.
-		unknownConflicts := *check.Type == "git_mergeability_check" && *check.Status == "UNKNOWN"
+		unknownConflicts := *check.Type == "git_mergeability_check" && (check.Status == "UNKNOWN" || check.Status == "")
 		switch {
-		case !*check.Blocking && !unknownConflicts:
+		case check.Blocking != nil && !*check.Blocking && !unknownConflicts:
 			continue
 		case *check.Type == "current_user_permission_check":
 			// The pull request can be mergeable even if we are not allowed to merge it.
