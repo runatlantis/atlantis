@@ -24,7 +24,7 @@ var ctx = context.Background()
 
 // RedisDB is a database using Redis 6+
 type RedisDB struct { // nolint: revive
-	client redis.Cmdable
+	client redis.UniversalClient
 }
 
 const (
@@ -80,7 +80,7 @@ func New(hostname string, port int, password string, tlsEnabled bool, insecureSk
 // - If ClusterAddresses is set, uses Redis Cluster mode
 // - Otherwise, uses single-node mode
 func NewWithConfig(cfg Config) (*RedisDB, error) {
-	var rdb redis.Cmdable
+	var rdb redis.UniversalClient
 
 	var tlsConfig *tls.Config
 	if cfg.TLSEnabled {
@@ -194,6 +194,12 @@ func NewWithClient(client *redis.Client, _ string, _ string) (*RedisDB, error) {
 	return &RedisDB{
 		client: client,
 	}, nil
+}
+
+// Client returns the underlying Redis client so other components, such as the
+// working dir locker, can share the connection.
+func (r *RedisDB) Client() redis.UniversalClient {
+	return r.client
 }
 
 // TryLock attempts to create a new lock. If the lock is
