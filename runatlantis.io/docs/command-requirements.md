@@ -230,8 +230,10 @@ including the pull request being a draft.
 * If you run multiple Atlantis servers against the repository, use
   [`--ignore-vcs-status-names`](server-configuration.md#ignore-vcs-status-names) so that they
   don't prevent each other from applying.
-* Failed plans count as failed builds, so avoid `mergeable` in `plan_requirements` if the
-  repository enforces the builds merge checks.
+* Failed plans, policy checks and workflow hooks count as failed builds, even with
+  [`--fail-on-pre-workflow-hook-error`](server-configuration.md#fail-on-pre-workflow-hook-error)
+  off, and prevent the apply until they succeed again. For the same reason, avoid `mergeable` in
+  `plan_requirements` if the repository enforces the builds merge checks.
 * A pull request that is a draft or is already in the merge queue is not mergeable.
 * If Bitbucket Cloud can't determine whether there are conflicts, the pull request is not mergeable.
 
