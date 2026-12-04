@@ -54,6 +54,7 @@ type Config struct {
 	Kind           string
 	Channel        string
 	URL            string
+	IncludeBody    *bool
 }
 
 type Clients struct {
@@ -89,7 +90,7 @@ func NewMultiWebhookSender(configs []Config, clients Clients) (*MultiWebhookSend
 			if c.Channel == "" {
 				return nil, errors.New("must specify \"channel\" if using a webhook of \"kind: slack\"")
 			}
-			slack, err := NewSlack(wr, br, c.Channel, clients.Slack)
+			slack, err := NewSlack(wr, br, c.Channel, c.IncludeBody, clients.Slack)
 			if err != nil {
 				return nil, err
 			}

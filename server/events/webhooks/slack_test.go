@@ -66,3 +66,62 @@ func TestSend_NoopSuccess(t *testing.T) {
 	Ok(t, err)
 	client.VerifyWasCalled(Never()).PostMessage(channel, result)
 }
+
+// Bool is a helper routine that allocates a new bool value
+// to store v and returns a pointer to it.
+func Bool(v bool) *bool { return &v }
+
+func TestSend_IncludeBody(t *testing.T) {
+	cases := []struct {
+		description  string
+		includeBody  *bool
+		expectedBody string
+	}{
+		{
+			description:  "unset includes the body",
+			includeBody:  nil,
+			expectedBody: "a pull request description",
+		},
+		{
+			description:  "enabled includes the body",
+			includeBody:  Bool(true),
+			expectedBody: "a pull request description",
+		},
+		{
+			description:  "disabled clears the body",
+			includeBody:  Bool(false),
+			expectedBody: "",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.description, func(t *testing.T) {
+			RegisterMockTestingT(t)
+			client := mocks.NewMockSlackClient()
+			regex, err := regexp.Compile(".*")
+			Ok(t, err)
+
+			channel := "somechannel"
+			hook := webhooks.SlackWebhook{
+				Client:         client,
+				WorkspaceRegex: regex,
+				BranchRegex:    regex,
+				Channel:        channel,
+				IncludeBody:    c.includeBody,
+			}
+			result := webhooks.ApplyResult{
+				Workspace: "production",
+				Pull: models.PullRequest{
+					BaseBranch: "main",
+					Body:       "a pull request description",
+				},
+			}
+
+			_ = hook.Send(logging.NewNoopLogger(t), result)
+
+			expected := result
+			expected.Pull.Body = c.expectedBody
+			client.VerifyWasCalledOnce().PostMessage(channel, expected)
+		})
+	}
+}
