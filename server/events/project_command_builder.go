@@ -97,6 +97,7 @@ func NewInstrumentedProjectCommandBuilder(
 	terraformClient tfclient.Client,
 	planStore runtime.PlanStore,
 	localSharePlanDir string,
+	terragruntUnitFinder TerragruntUnitFinder,
 ) *InstrumentedProjectCommandBuilder {
 	scope = scope.SubScope("builder")
 
@@ -131,6 +132,7 @@ func NewInstrumentedProjectCommandBuilder(
 		planStore,
 	)
 	builder.LocalSharePlanDir = localSharePlanDir
+	builder.TerragruntUnitFinder = terragruntUnitFinder
 
 	return &InstrumentedProjectCommandBuilder{
 		ProjectCommandBuilder: builder,
@@ -284,6 +286,9 @@ type DefaultProjectCommandBuilder struct {
 	ProjectCommandContextBuilder ProjectCommandContextBuilder
 	// User config option: Skip cloning the repo during autoplan if there are no changes to Terraform projects.
 	SkipCloneNoChanges bool
+	// TerragruntUnitFinder, when set, plans Terragrunt units whose read files
+	// or local modules changed. See --enable-terragrunt.
+	TerragruntUnitFinder TerragruntUnitFinder
 	// User config option: Enable the use of regular expressions to run plan/apply commands against defined project names.
 	EnableRegExpCmd bool
 	// User config option: Automatically merge pull requests after all plans have been successfully applied.
@@ -423,6 +428,10 @@ func (p *DefaultProjectCommandBuilder) shouldSkipClone(ctx *command.Context, mod
 	// the actual clone directory.
 
 	if !p.SkipCloneNoChanges || !p.VCSClient.SupportsSingleFileDownload(ctx.Pull.BaseRepo) {
+		return false, nil
+	}
+	// Which files Terragrunt units read is only known from a clone.
+	if p.TerragruntUnitFinder != nil {
 		return false, nil
 	}
 	repoCfgFile := p.GlobalCfg.RepoConfigFile(ctx.Pull.BaseRepo.ID())
@@ -686,6 +695,10 @@ func (p *DefaultProjectCommandBuilder) getMergedProjectCfgs(ctx *command.Context
 		ctx.Log.Warn("error(s) loading project module dependencies: %s", err)
 	}
 	ctx.Log.Debug("moduleInfo for '%s' (matching '%s') = %v", repoDir, p.AutoDetectModuleFiles, moduleInfo)
+	moduleInfo, err = withTerragruntDependencies(ctx.Log, repoDir, moduleInfo, p.TerragruntUnitFinder)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(repoCfg.Projects) > 0 {
 		matchingProjects, err := p.ProjectFinder.DetermineProjectsViaConfig(ctx.Log, modifiedFiles, repoCfg, repoDir, moduleInfo)

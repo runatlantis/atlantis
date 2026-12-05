@@ -32,6 +32,9 @@ type undivergedProjectImpactResolver struct {
 	AutoDetectModuleFiles string
 	AutoplanFileList      string
 	AutoDiscoverMode      string
+	// TerragruntUnitFinder, when set, also counts a change to a file that a
+	// Terragrunt unit reads as a change to the unit.
+	TerragruntUnitFinder TerragruntUnitFinder
 }
 
 // NewUndivergedProjectImpactResolver builds the resolver used by targeted
@@ -43,6 +46,7 @@ func NewUndivergedProjectImpactResolver(
 	autoDetectModuleFiles string,
 	autoplanFileList string,
 	autoDiscoverMode string,
+	terragruntUnitFinder TerragruntUnitFinder,
 ) *undivergedProjectImpactResolver {
 	return &undivergedProjectImpactResolver{
 		ParserValidator:       parserValidator,
@@ -51,6 +55,7 @@ func NewUndivergedProjectImpactResolver(
 		AutoDetectModuleFiles: autoDetectModuleFiles,
 		AutoplanFileList:      autoplanFileList,
 		AutoDiscoverMode:      autoDiscoverMode,
+		TerragruntUnitFinder:  terragruntUnitFinder,
 	}
 }
 
@@ -172,6 +177,10 @@ func (r *undivergedProjectImpactResolver) impactedByModifiedFiles(
 	moduleInfo, err := FindModuleProjects(repoDir, r.AutoDetectModuleFiles)
 	if err != nil {
 		return false, fmt.Errorf("loading project module dependencies: %w", err)
+	}
+	moduleInfo, err = withTerragruntDependencies(ctx.Log, repoDir, moduleInfo, r.TerragruntUnitFinder)
+	if err != nil {
+		return false, err
 	}
 
 	switch target.mode {

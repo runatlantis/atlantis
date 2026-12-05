@@ -701,3 +701,102 @@ func TestDefaultClient_PrepCmd_ExpandsConfiguredExtraArgs(t *testing.T) {
 	Assert(t, strings.Contains(display, "$WORKSPACE"),
 		"display should keep the unexpanded reference, got %q", display)
 }
+
+type fakeTerragrunt struct {
+	path string
+	err  error
+}
+
+func (f fakeTerragrunt) Path(logging.SimpleLogging) (string, error) { return f.path, f.err }
+
+func envValue(env []string, key string) (string, bool) {
+	val, found := "", false
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			val, found = v, true // the last value wins, as for exec.Cmd
+		}
+	}
+	return val, found
+}
+
+// In a directory with a terragrunt.hcl the same command runs through
+// `terragrunt run --`, with Terragrunt pointed at the selected binary.
+func TestDefaultClient_PrepCmd_TerragruntUnit(t *testing.T) {
+	v, err := version.NewVersion("1.10.0")
+	Ok(t, err)
+	log := logging.NewNoopLogger(t)
+	unitDir := t.TempDir()
+	Ok(t, os.WriteFile(filepath.Join(unitDir, "terragrunt.hcl"), nil, 0o600))
+	plainDir := t.TempDir()
+
+	client := &DefaultClient{defaultVersion: v, overrideTF: "/bin/terraform1.10.0"}
+	client.EnableTerragrunt(fakeTerragrunt{path: "/bin/terragrunt"})
+
+	argv, display, env, err := client.prepCmd(log, nil, v, "default", unitDir,
+		[]string{"plan", "-input=false", "-out", "/plans/default.tfplan"}, nil, nil, nil)
+	Ok(t, err)
+	Equals(t, []string{"/bin/terragrunt", "run", "--", "plan", "-input=false", "-out", "/plans/default.tfplan"}, argv)
+	Equals(t, "/bin/terragrunt run -- plan -input=false -out /plans/default.tfplan", display)
+	for key, exp := range map[string]string{
+		"TG_TF_PATH":           "/bin/terraform1.10.0",
+		"TG_NON_INTERACTIVE":   "true",
+		"TG_TF_FORWARD_STDOUT": "true",
+		"TG_LOG_LEVEL":         "error",
+	} {
+		got, ok := envValue(env, key)
+		Assert(t, ok, "%s should be set", key)
+		Equals(t, exp, got)
+	}
+
+	// A directory without terragrunt.hcl runs the binary directly.
+	argv, _, env, err = client.prepCmd(log, nil, v, "default", plainDir, []string{"plan"}, nil, nil, nil)
+	Ok(t, err)
+	Equals(t, []string{"/bin/terraform1.10.0", "plan"}, argv)
+	_, ok := envValue(env, "TG_TF_PATH")
+	Assert(t, !ok, "TG_TF_PATH should not be set outside a Terragrunt unit")
+}
+
+// The process environment may tune Terragrunt, but never redirect it to
+// another Terraform binary than the one Atlantis selected.
+func TestDefaultClient_PrepCmd_TerragruntEnvPrecedence(t *testing.T) {
+	t.Setenv("TG_LOG_LEVEL", "info")
+	t.Setenv("TG_TF_PATH", "/usr/bin/some-other-terraform")
+	v, err := version.NewVersion("1.10.0")
+	Ok(t, err)
+	unitDir := t.TempDir()
+	Ok(t, os.WriteFile(filepath.Join(unitDir, "terragrunt.hcl"), nil, 0o600))
+	client := &DefaultClient{defaultVersion: v, overrideTF: "/bin/terraform1.10.0"}
+	client.EnableTerragrunt(fakeTerragrunt{path: "/bin/terragrunt"})
+
+	_, _, env, err := client.prepCmd(logging.NewNoopLogger(t), nil, v, "default", unitDir, []string{"plan"}, nil, nil, nil)
+	Ok(t, err)
+	got, _ := envValue(env, "TG_LOG_LEVEL")
+	Equals(t, "info", got)
+	got, _ = envValue(env, "TG_TF_PATH")
+	Equals(t, "/bin/terraform1.10.0", got)
+}
+
+// Without EnableTerragrunt a terragrunt.hcl changes nothing.
+func TestDefaultClient_PrepCmd_TerragruntDisabled(t *testing.T) {
+	v, err := version.NewVersion("1.10.0")
+	Ok(t, err)
+	unitDir := t.TempDir()
+	Ok(t, os.WriteFile(filepath.Join(unitDir, "terragrunt.hcl"), nil, 0o600))
+	client := &DefaultClient{defaultVersion: v, overrideTF: "/bin/terraform1.10.0"}
+
+	argv, _, _, err := client.prepCmd(logging.NewNoopLogger(t), nil, v, "default", unitDir, []string{"plan"}, nil, nil, nil)
+	Ok(t, err)
+	Equals(t, []string{"/bin/terraform1.10.0", "plan"}, argv)
+}
+
+func TestDefaultClient_PrepCmd_TerragruntNotFound(t *testing.T) {
+	v, err := version.NewVersion("1.10.0")
+	Ok(t, err)
+	unitDir := t.TempDir()
+	Ok(t, os.WriteFile(filepath.Join(unitDir, "terragrunt.hcl"), nil, 0o600))
+	client := &DefaultClient{defaultVersion: v, overrideTF: "/bin/terraform1.10.0"}
+	client.EnableTerragrunt(fakeTerragrunt{err: fmt.Errorf("terragrunt not found in $PATH")})
+
+	_, _, _, err = client.prepCmd(logging.NewNoopLogger(t), nil, v, "default", unitDir, []string{"plan"}, nil, nil, nil)
+	ErrContains(t, "terragrunt not found in $PATH", err)
+}
