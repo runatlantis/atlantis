@@ -75,6 +75,7 @@ type PullRequestComment struct {
 
 type PullRequestComments struct {
 	Values []PullRequestComment `json:"values,omitempty"`
+	Next   *string              `json:"next,omitempty"`
 }
 
 type PullRequest struct {
