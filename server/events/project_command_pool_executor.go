@@ -43,6 +43,9 @@ func runProjectCmdsParallel(
 	var results []command.ProjectResult
 	mux := &sync.Mutex{}
 
+	if poolSize <= 0 {
+		poolSize = len(cmds)
+	}
 	pool := make(chan struct{}, poolSize)
 	var wg sync.WaitGroup
 	cancelledAt := -1
