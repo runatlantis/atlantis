@@ -41,6 +41,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/drift"
 	"github.com/runatlantis/atlantis/server/core/redis"
 	"github.com/runatlantis/atlantis/server/core/terraform/tfclient"
+	"github.com/runatlantis/atlantis/server/core/terragrunt"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/metrics"
 	"github.com/runatlantis/atlantis/server/scheduled"
@@ -481,6 +482,32 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	if err != nil && flag.Lookup("test.v") == nil {
 		return nil, fmt.Errorf("initializing %s: %w", userConfig.DefaultTFDistribution, err)
 	}
+
+	// Stays a nil interface when Terragrunt support is off.
+	var terragruntUnitFinder events.TerragruntUnitFinder
+	if userConfig.EnableTerragrunt {
+		var terragruntBinary *terragrunt.Binary
+		terragruntBinary, err = terragrunt.NewBinary(userConfig.TerragruntVersion, binDir, userConfig.TerragruntDownloadURL, userConfig.TFDownload)
+		if err != nil {
+			return nil, fmt.Errorf("initializing terragrunt: %w", err)
+		}
+		terragruntBinary.UseMirrorAuth(terraform.APIAuth{
+			Username:    userConfig.TerragruntDownloadUsername,
+			Password:    userConfig.TerragruntDownloadPassword,
+			BearerToken: userConfig.TerragruntDownloadToken,
+		})
+		if terraformClient != nil {
+			terraformClient.EnableTerragrunt(terragruntBinary)
+		}
+		terragruntUnitFinder = &terragrunt.Finder{Binary: terragruntBinary}
+		// Resolve it now, like the default Terraform version, so that a missing
+		// binary or a failed download shows in the logs at startup.
+		go func() {
+			if _, err := terragruntBinary.Path(logger); err != nil {
+				logger.Err("resolving terragrunt: %s", err)
+			}
+		}()
+	}
 	markdownRenderer := events.NewMarkdownRenderer(
 		gitlabClient.SupportsCommonMark(),
 		userConfig.DisableApplyAll,
@@ -672,6 +699,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		TerraformBinDir:         terraformBinDir,
 		ProjectCmdOutputHandler: projectCmdOutputHandler,
 	}
+	if userConfig.UseTFPluginCache {
+		runStepRunner.TerraformPluginCacheDir = cacheDir
+	}
 	drainer := &events.Drainer{}
 	statusController := &controllers.StatusController{
 		Logger:          logger,
@@ -778,6 +808,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		terraformClient,
 		planStore,
 		userConfig.SharePlanDir,
+		terragruntUnitFinder,
 	)
 
 	showStepRunner, err := runtime.NewShowStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion)
@@ -806,6 +837,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			userConfig.AutoplanModulesFromProjects,
 			userConfig.AutoplanFileList,
 			userConfig.AutoDiscoverModeFlag,
+			terragruntUnitFinder,
 		),
 	}
 

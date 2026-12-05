@@ -9,11 +9,15 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/hashicorp/go-version"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/logging"
 )
 
 const defaultTFDownloadHost = "releases.hashicorp.com"
+
+// defaultTerragruntDownloadHost serves the public Terragrunt releases.
+const defaultTerragruntDownloadHost = "github.com"
 
 // DefaultTFDownloadURL is the public HashiCorp release endpoint for Terraform.
 const DefaultTFDownloadURL = "https://" + defaultTFDownloadHost
@@ -58,6 +62,7 @@ type UserConfig struct {
 	EmojiReaction               string `mapstructure:"emoji-reaction"`
 	EnablePolicyChecksFlag      bool   `mapstructure:"enable-policy-checks"`
 	EnableRegExpCmd             bool   `mapstructure:"enable-regexp-cmd"`
+	EnableTerragrunt            bool   `mapstructure:"enable-terragrunt"`
 	EnableProfilingAPI          bool   `mapstructure:"enable-profiling-api"`
 	EnableDiffMarkdownFormat    bool   `mapstructure:"enable-diff-markdown-format"`
 	EnableDriftDetection        bool   `mapstructure:"enable-drift-detection"`
@@ -142,6 +147,11 @@ type UserConfig struct {
 	TFDownloadUsername         string          `mapstructure:"tf-download-username"`
 	TFDownloadPassword         string          `mapstructure:"tf-download-password"`
 	TFDownloadToken            string          `mapstructure:"tf-download-token"`
+	TerragruntDownloadPassword string          `mapstructure:"terragrunt-download-password"`
+	TerragruntDownloadToken    string          `mapstructure:"terragrunt-download-token"`
+	TerragruntDownloadURL      string          `mapstructure:"terragrunt-download-url"`
+	TerragruntDownloadUsername string          `mapstructure:"terragrunt-download-username"`
+	TerragruntVersion          string          `mapstructure:"terragrunt-version"`
 	TFEHostname                string          `mapstructure:"tfe-hostname"`
 	TFELocalExecutionMode      bool            `mapstructure:"tfe-local-execution-mode"`
 	TFEToken                   string          `mapstructure:"tfe-token"`
@@ -160,6 +170,38 @@ type UserConfig struct {
 
 	// Experiments grants server-only permissions for experimental settings and routes.
 	Experiments []string `mapstructure:"experiments"`
+}
+
+// ValidateTerragrunt checks the Terragrunt settings: a pinned version must
+// parse, the download URL must be an http(s) URL, and both only make sense
+// with --enable-terragrunt.
+func (u UserConfig) ValidateTerragrunt() error {
+	if u.TerragruntVersion != "" {
+		if !u.EnableTerragrunt {
+			return fmt.Errorf("--terragrunt-version requires --enable-terragrunt")
+		}
+		if _, err := version.NewVersion(u.TerragruntVersion); err != nil {
+			return fmt.Errorf("invalid --terragrunt-version %q: %w", u.TerragruntVersion, err)
+		}
+	}
+	var mirrorURL *url.URL
+	if u.TerragruntDownloadURL != "" {
+		parsed, err := url.Parse(u.TerragruntDownloadURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("invalid --terragrunt-download-url %q: must be an http or https URL", u.TerragruntDownloadURL)
+		}
+		mirrorURL = parsed
+	}
+	if u.TerragruntDownloadUsername != "" || u.TerragruntDownloadPassword != "" || u.TerragruntDownloadToken != "" {
+		if !u.EnableTerragrunt {
+			return fmt.Errorf("terragrunt mirror credentials require --enable-terragrunt")
+		}
+		// Never send mirror credentials to the public release host.
+		if mirrorURL == nil || strings.EqualFold(strings.TrimSuffix(mirrorURL.Hostname(), "."), defaultTerragruntDownloadHost) {
+			return fmt.Errorf("a custom --terragrunt-download-url is required when Terragrunt mirror credentials are set")
+		}
+	}
+	return nil
 }
 
 // ValidateTFDownloadMirror requires a custom mirror host when credentials are set.
