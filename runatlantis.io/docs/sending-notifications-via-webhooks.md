@@ -155,6 +155,22 @@ webhooks:
 
 Slack apply messages for pull requests include a `Branch` field using the pull request head branch, and include a `Description` field when the pull request has a description.
 
+### Omitting the pull request description
+
+Set `include-body: false` to leave the `Description` field out of the messages sent to a channel. The option defaults
+to `true` and is configured per webhook, so different channels can make different choices:
+
+```yaml
+webhooks:
+- event: apply
+  kind: slack
+  channel: prod-applies
+- event: apply
+  kind: slack
+  channel: noisy-applies
+  include-body: false
+```
+
 ## Drift detection webhooks
 
 When [drift detection](api-endpoints.md#post-apidriftdetect) is enabled (`--enable-drift-detection`), you can configure webhooks to be notified whenever drift detection completes successfully. Drift webhooks are sent automatically after successful `POST /api/drift/detect` requests, including no-drift heartbeat results.
