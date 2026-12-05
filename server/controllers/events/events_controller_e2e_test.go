@@ -98,6 +98,12 @@ func TestGitHubWorkflow(t *testing.T) {
 		DisableAutoplan bool
 		// DisablePreWorkflowHooks if set to true, pre-workflow hooks will be disabled
 		DisablePreWorkflowHooks bool
+		// ExpPreWorkflowHook is the pre-workflow hook command we expect to run
+		// when the repo's repos.yaml overrides the server default hook.
+		ExpPreWorkflowHook string
+		// ExpPostWorkflowHook is the post-workflow hook command we expect to run
+		// when the repo's repos.yaml overrides the server default hook.
+		ExpPostWorkflowHook string
 		// ExpAutomerge is true if we expect Atlantis to automerge.
 		ExpAutomerge bool
 		// ExpAutoplan is true if we expect Atlantis to autoplan.
@@ -423,11 +429,13 @@ func TestGitHubWorkflow(t *testing.T) {
 			},
 		},
 		{
-			Description:   "server-side cfg",
-			RepoDir:       "server-side-cfg",
-			ExpAutomerge:  false,
-			ExpAutoplan:   true,
-			ModifiedFiles: []string{"main.tf"},
+			Description:         "server-side cfg",
+			RepoDir:             "server-side-cfg",
+			ExpPreWorkflowHook:  `echo "hello"`,
+			ExpPostWorkflowHook: `echo "hello"`,
+			ExpAutomerge:        false,
+			ExpAutoplan:         true,
+			ModifiedFiles:       []string{"main.tf"},
 			Comments: []string{
 				"atlantis apply -w staging",
 				"atlantis apply -w default",
@@ -685,14 +693,22 @@ func TestGitHubWorkflow(t *testing.T) {
 			if !c.DisableAutoplan {
 				expNumHooks++
 			}
+			expPreWorkflowHook := "some dummy command"
+			if c.ExpPreWorkflowHook != "" {
+				expPreWorkflowHook = c.ExpPreWorkflowHook
+			}
+			expPostWorkflowHook := "some post dummy command"
+			if c.ExpPostWorkflowHook != "" {
+				expPostWorkflowHook = c.ExpPostWorkflowHook
+			}
 			// Let's verify the pre-workflow hook was called for each comment including the pull request opened event
 			if !c.DisablePreWorkflowHooks {
 				mockPreWorkflowHookRunner.VerifyWasCalled(Times(expNumHooks)).Run(Any[models.WorkflowHookCommandContext](),
-					Eq("some dummy command"), Any[string](), Any[string](), Any[string]())
+					Eq(expPreWorkflowHook), Any[string](), Any[string](), Any[string]())
 			}
 			// Let's verify the post-workflow hook was called for each comment including the pull request opened event
 			mockPostWorkflowHookRunner.VerifyWasCalled(Times(expNumHooks)).Run(Any[models.WorkflowHookCommandContext](),
-				Eq("some post dummy command"), Any[string](), Any[string](), Any[string]())
+				Eq(expPostWorkflowHook), Any[string](), Any[string](), Any[string]())
 
 			// Now we're ready to verify Atlantis made all the comments back (or
 			// replies) that we expect.  We expect each plan to have 1 comment,

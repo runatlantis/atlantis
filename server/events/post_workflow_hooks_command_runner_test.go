@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"testing"
 
 	"github.com/google/uuid"
@@ -633,6 +634,154 @@ func TestRunPostHooks_Clone(t *testing.T) {
 			Eq(testHookWithPlanApplyCommands.RunCommand), Any[string](), Any[string](), Eq(repoDir))
 		Assert(t, *unlockCalled == true, "unlock function called")
 	})
+}
+
+func TestRunPostHooks_MultipleMatchingRepos(t *testing.T) {
+	repoID := testdata.GithubRepo.ID()
+	defaultHook := &valid.WorkflowHook{RunCommand: "echo default"}
+	repoHook := &valid.WorkflowHook{RunCommand: "echo repo"}
+	extraHook := &valid.WorkflowHook{RunCommand: "echo extra"}
+
+	cases := []struct {
+		description string
+		repos       []valid.Repo
+		expRun      []string
+	}{
+		{
+			description: "later matching repo overrides hooks of earlier matching repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{repoHook.RunCommand},
+		},
+		{
+			description: "last of several matching repos wins",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{IDRegex: regexp.MustCompile("github.com/.*"), PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+				{ID: repoID, PostWorkflowHooks: []*valid.WorkflowHook{extraHook}},
+			},
+			expRun: []string{extraHook.RunCommand},
+		},
+		{
+			description: "all hooks of the overriding repo run in order",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, PostWorkflowHooks: []*valid.WorkflowHook{repoHook, extraHook}},
+			},
+			expRun: []string{repoHook.RunCommand, extraHook.RunCommand},
+		},
+		{
+			description: "last match wins regardless of match specificity",
+			repos: []valid.Repo{
+				{ID: repoID, PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later matching repo with matching branch overrides hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, BranchRegex: regexp.MustCompile("^main$"), PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{repoHook.RunCommand},
+		},
+		{
+			description: "later matching repo with non-matching branch does not override hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, BranchRegex: regexp.MustCompile("^release$"), PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later matching repo without hooks inherits hooks of earlier matching repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, ApplyRequirements: []string{valid.ApprovedCommandReq}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later matching repo with empty hooks disables hooks of earlier matching repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, PostWorkflowHooks: []*valid.WorkflowHook{}},
+			},
+		},
+		{
+			description: "later matching repo with empty hooks and matching branch disables hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, BranchRegex: regexp.MustCompile("^main$"), PostWorkflowHooks: []*valid.WorkflowHook{}},
+			},
+		},
+		{
+			description: "later matching repo with hooks overrides earlier empty hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{IDRegex: regexp.MustCompile("github.com/.*"), PostWorkflowHooks: []*valid.WorkflowHook{}},
+				{ID: repoID, PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{repoHook.RunCommand},
+		},
+		{
+			description: "later matching repo with empty hooks and non-matching branch does not disable hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, BranchRegex: regexp.MustCompile("^release$"), PostWorkflowHooks: []*valid.WorkflowHook{}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later non-matching repo does not override hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: "github.com/runatlantis/other", PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "no hooks run when no matching repo defines hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), BranchRegex: regexp.MustCompile("^release$"), PostWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: "github.com/runatlantis/other", PostWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.description, func(t *testing.T) {
+			postWorkflowHooksSetup(t)
+			postWh.GlobalCfg = valid.GlobalCfg{Repos: c.repos}
+
+			pull := testdata.Pull
+			pull.BaseRepo = testdata.GithubRepo
+			pull.BaseBranch = "main"
+			ctx := &command.Context{
+				Pull:     pull,
+				HeadRepo: testdata.GithubRepo,
+				User:     testdata.User,
+				Log:      logging.NewNoopLogger(t),
+			}
+			repoDir := "path/to/repo"
+			When(postWhWorkingDirLocker.TryLock(testdata.GithubRepo.FullName, pull.Num, events.DefaultWorkspace,
+				events.DefaultRepoRelDir, "", command.Plan, events.WorkingDirLockMetadataForPull(pull))).ThenReturn(func() {}, nil)
+			When(postWhWorkingDir.Clone(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(pull),
+				Eq(events.DefaultWorkspace))).ThenReturn(repoDir, nil)
+			var ran []string
+			When(whPostWorkflowHookRunner.Run(Any[models.WorkflowHookCommandContext](), Any[string](),
+				Any[string](), Any[string](), Eq(repoDir))).Then(func(args []Param) ReturnValues {
+				ran = append(ran, args[1].(string))
+				return ReturnValues{"", "", nil}
+			})
+
+			Ok(t, postWh.RunPostHooks(ctx, &events.CommentCommand{Name: command.Plan}))
+			Equals(t, c.expRun, ran)
+		})
+	}
 }
 
 func TestRunPostHooksSuppressesVCSStatus(t *testing.T) {

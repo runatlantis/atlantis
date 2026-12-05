@@ -102,10 +102,10 @@ func (w *DefaultPreWorkflowHooksCommandRunner) HasPreWorkflowHooks(ctx *command.
 }
 
 func (w *DefaultPreWorkflowHooksCommandRunner) preWorkflowHooks(ctx *command.Context) []*valid.WorkflowHook {
-	preWorkflowHooks := make([]*valid.WorkflowHook, 0)
+	var preWorkflowHooks []*valid.WorkflowHook
 	for _, repo := range w.GlobalCfg.Repos {
-		if repo.IDMatches(ctx.Pull.BaseRepo.ID()) && len(repo.PreWorkflowHooks) > 0 {
-			preWorkflowHooks = append(preWorkflowHooks, repo.PreWorkflowHooks...)
+		if repo.IDMatches(ctx.Pull.BaseRepo.ID()) && repo.PreWorkflowHooks != nil {
+			preWorkflowHooks = repo.PreWorkflowHooks
 		}
 	}
 	return preWorkflowHooks

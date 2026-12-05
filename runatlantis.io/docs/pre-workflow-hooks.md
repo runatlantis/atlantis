@@ -21,6 +21,19 @@ behavior can be changed by setting the [fail-on-pre-workflow-hook-error](server-
 flag in the Atlantis server configuration.
 :::
 
+If several `repos` entries match a repository, only the `pre_workflow_hooks` of
+the last matching entry that sets the key run. Set it to an empty list to turn
+off pre workflow hooks for a repository:
+
+```yaml
+repos:
+    - id: /.*/
+      pre_workflow_hooks:
+        - run: ./pre-hook.sh
+    - id: github.com/owner/repo-without-hooks
+      pre_workflow_hooks: []
+```
+
 ## Atlantis Command Targeting
 
 By default, the workflow hook will run when any command is processed by Atlantis.
