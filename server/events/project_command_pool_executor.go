@@ -9,7 +9,6 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/remeh/sizedwaitgroup"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -44,7 +43,11 @@ func runProjectCmdsParallel(
 	var results []command.ProjectResult
 	mux := &sync.Mutex{}
 
-	wg := sizedwaitgroup.New(poolSize)
+	if poolSize <= 0 {
+		poolSize = len(cmds)
+	}
+	pool := make(chan struct{}, poolSize)
+	var wg sync.WaitGroup
 	cancelledAt := -1
 
 	for i, pCmd := range cmds {
@@ -53,20 +56,23 @@ func runProjectCmdsParallel(
 			break
 		}
 
-		wg.Add()
+		pool <- struct{}{}
+		wg.Add(1)
 
 		if cancellationTracker != nil && cancellationTracker.IsCancelled(pull) {
-			// because wg.Add() is a blocking call, we check for cancellation again after it returns
+			// Because acquiring a pool slot blocks, check cancellation again after it returns
 			// to avoid waiting for another goroutine to finish before we can exit early.
-			// see used sizedwaitgroup package:
-			// https://github.com/remeh/sizedwaitgroup/blob/b77873a44db20b1b82a5d60e698ceea3270d09d0/sizedwaitgroup.go#L50
+			<-pool
 			wg.Done()
 			cancelledAt = i
 			break
 		}
 
 		execute := func(cmd command.ProjectContext) {
-			defer wg.Done()
+			defer func() {
+				<-pool
+				wg.Done()
+			}()
 			res := RunOneProjectCmd(runnerFunc, cmd)
 			mux.Lock()
 			results = append(results, res)
@@ -110,7 +116,8 @@ func RunProjectCmdsParallelInOrder(
 	poolSize int,
 ) command.Result {
 	results := make([]command.ProjectResult, len(cmds))
-	wg := sizedwaitgroup.New(poolSize)
+	pool := make(chan struct{}, poolSize)
+	var wg sync.WaitGroup
 	groupStart := 0
 	aborted := false
 	for i, cmd := range cmds {
@@ -126,9 +133,13 @@ func RunProjectCmdsParallelInOrder(
 			results[i] = errorProjectResult(cmd, fmt.Errorf("skipped because an earlier execution order group failed"))
 			continue
 		}
-		wg.Add()
+		pool <- struct{}{}
+		wg.Add(1)
 		go func() {
-			defer wg.Done()
+			defer func() {
+				<-pool
+				wg.Done()
+			}()
 			defer func() {
 				if r := recover(); r != nil {
 					log.Err("panic running %s for project %q (dir %q, workspace %q): %v\n%s", cmd.CommandName, cmd.ProjectName, cmd.RepoRelDir, cmd.Workspace, r, debug.Stack())

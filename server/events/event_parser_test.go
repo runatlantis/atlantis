@@ -15,7 +15,6 @@ import (
 	giteasdk "code.gitea.io/sdk/gitea"
 	"github.com/drmaxgit/go-azuredevops/azuredevops"
 	"github.com/google/go-github/v88/github"
-	"github.com/mohae/deepcopy"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -70,22 +69,22 @@ func TestParseGithubIssueCommentEvent(t *testing.T) {
 		},
 	}
 
-	testComment := deepcopy.Copy(comment).(github.IssueCommentEvent)
+	testComment := DeepCopy(t, comment).(github.IssueCommentEvent)
 	testComment.Comment = nil
 	_, _, _, err := parser.ParseGithubIssueCommentEvent(logger, &testComment)
 	ErrEquals(t, "comment.user.login is null", err)
 
-	testComment = deepcopy.Copy(comment).(github.IssueCommentEvent)
+	testComment = DeepCopy(t, comment).(github.IssueCommentEvent)
 	testComment.Comment.User = nil
 	_, _, _, err = parser.ParseGithubIssueCommentEvent(logger, &testComment)
 	ErrEquals(t, "comment.user.login is null", err)
 
-	testComment = deepcopy.Copy(comment).(github.IssueCommentEvent)
+	testComment = DeepCopy(t, comment).(github.IssueCommentEvent)
 	testComment.Comment.User.Login = nil
 	_, _, _, err = parser.ParseGithubIssueCommentEvent(logger, &testComment)
 	ErrEquals(t, "comment.user.login is null", err)
 
-	testComment = deepcopy.Copy(comment).(github.IssueCommentEvent)
+	testComment = DeepCopy(t, comment).(github.IssueCommentEvent)
 	testComment.Issue = nil
 	_, _, _, err = parser.ParseGithubIssueCommentEvent(logger, &testComment)
 	ErrEquals(t, "issue.number is null", err)
@@ -115,17 +114,17 @@ func TestParseGithubPullEvent(t *testing.T) {
 	_, _, _, _, _, err := parser.ParseGithubPullEvent(logger, &github.PullRequestEvent{})
 	ErrEquals(t, "pull_request is null", err)
 
-	testEvent := deepcopy.Copy(githubtestdata.PullEvent).(github.PullRequestEvent)
+	testEvent := DeepCopy(t, githubtestdata.PullEvent).(github.PullRequestEvent)
 	testEvent.PullRequest.HTMLURL = nil
 	_, _, _, _, _, err = parser.ParseGithubPullEvent(logger, &testEvent)
 	ErrEquals(t, "html_url is null", err)
 
-	testEvent = deepcopy.Copy(githubtestdata.PullEvent).(github.PullRequestEvent)
+	testEvent = DeepCopy(t, githubtestdata.PullEvent).(github.PullRequestEvent)
 	testEvent.Sender = nil
 	_, _, _, _, _, err = parser.ParseGithubPullEvent(logger, &testEvent)
 	ErrEquals(t, "sender is null", err)
 
-	testEvent = deepcopy.Copy(githubtestdata.PullEvent).(github.PullRequestEvent)
+	testEvent = DeepCopy(t, githubtestdata.PullEvent).(github.PullRequestEvent)
 	testEvent.Sender.Login = nil
 	_, _, _, _, _, err = parser.ParseGithubPullEvent(logger, &testEvent)
 	ErrEquals(t, "sender.login is null", err)
@@ -163,7 +162,7 @@ func TestParseGithubPullEvent(t *testing.T) {
 func TestParseGithubPullEventFromDraft(t *testing.T) {
 	logger := logging.NewNoopLogger(t)
 	// verify that close event treated as 'close' events by default
-	closeEvent := deepcopy.Copy(githubtestdata.PullEvent).(github.PullRequestEvent)
+	closeEvent := DeepCopy(t, githubtestdata.PullEvent).(github.PullRequestEvent)
 	closeEvent.Action = github.Ptr("closed")
 	closeEvent.PullRequest.Draft = github.Ptr(true)
 
@@ -172,7 +171,7 @@ func TestParseGithubPullEventFromDraft(t *testing.T) {
 	Equals(t, models.ClosedPullEvent, evType)
 
 	// verify that draft PRs are treated as 'other' events by default
-	testEvent := deepcopy.Copy(githubtestdata.PullEvent).(github.PullRequestEvent)
+	testEvent := DeepCopy(t, githubtestdata.PullEvent).(github.PullRequestEvent)
 	testEvent.PullRequest.Draft = github.Ptr(true)
 	_, evType, _, _, _, err = parser.ParseGithubPullEvent(logger, &testEvent)
 	Ok(t, err)
@@ -252,7 +251,7 @@ func TestParseGithubPullEvent_EventType(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.action, func(t *testing.T) {
 			// Test normal parsing
-			event := deepcopy.Copy(githubtestdata.PullEvent).(github.PullRequestEvent)
+			event := DeepCopy(t, githubtestdata.PullEvent).(github.PullRequestEvent)
 			action := c.action
 			event.Action = &action
 			_, actType, _, _, _, err := parser.ParseGithubPullEvent(logger, &event)
@@ -276,32 +275,32 @@ func TestParseGithubPullEvent_EventType(t *testing.T) {
 
 func TestParseGithubPull(t *testing.T) {
 	logger := logging.NewNoopLogger(t)
-	testPull := deepcopy.Copy(githubtestdata.Pull).(github.PullRequest)
+	testPull := DeepCopy(t, githubtestdata.Pull).(github.PullRequest)
 	testPull.Head.SHA = nil
 	_, _, _, err := parser.ParseGithubPull(logger, &testPull)
 	ErrEquals(t, "head.sha is null", err)
 
-	testPull = deepcopy.Copy(githubtestdata.Pull).(github.PullRequest)
+	testPull = DeepCopy(t, githubtestdata.Pull).(github.PullRequest)
 	testPull.HTMLURL = nil
 	_, _, _, err = parser.ParseGithubPull(logger, &testPull)
 	ErrEquals(t, "html_url is null", err)
 
-	testPull = deepcopy.Copy(githubtestdata.Pull).(github.PullRequest)
+	testPull = DeepCopy(t, githubtestdata.Pull).(github.PullRequest)
 	testPull.Head.Ref = nil
 	_, _, _, err = parser.ParseGithubPull(logger, &testPull)
 	ErrEquals(t, "head.ref is null", err)
 
-	testPull = deepcopy.Copy(githubtestdata.Pull).(github.PullRequest)
+	testPull = DeepCopy(t, githubtestdata.Pull).(github.PullRequest)
 	testPull.Base.Ref = nil
 	_, _, _, err = parser.ParseGithubPull(logger, &testPull)
 	ErrEquals(t, "base.ref is null", err)
 
-	testPull = deepcopy.Copy(githubtestdata.Pull).(github.PullRequest)
+	testPull = DeepCopy(t, githubtestdata.Pull).(github.PullRequest)
 	testPull.User.Login = nil
 	_, _, _, err = parser.ParseGithubPull(logger, &testPull)
 	ErrEquals(t, "user.login is null", err)
 
-	testPull = deepcopy.Copy(githubtestdata.Pull).(github.PullRequest)
+	testPull = DeepCopy(t, githubtestdata.Pull).(github.PullRequest)
 	testPull.Number = nil
 	_, _, _, err = parser.ParseGithubPull(logger, &testPull)
 	ErrEquals(t, "number is null", err)
@@ -401,7 +400,7 @@ func TestParseGitlabMergeEventFromDraft(t *testing.T) {
 	err = json.Unmarshal(bytes, &event)
 	Ok(t, err)
 
-	testEvent := deepcopy.Copy(event).(gitlab.MergeEvent)
+	testEvent := DeepCopy(t, event).(gitlab.MergeEvent)
 	testEvent.ObjectAttributes.WorkInProgress = true
 
 	_, evType, _, _, _, err := parser.ParseGitlabMergeRequestEvent(testEvent)
@@ -1428,24 +1427,24 @@ func TestParseAzureDevopsPullEvent(t *testing.T) {
 	_, _, _, _, _, err := parser.ParseAzureDevopsPullEvent(azuredevopstestdata.PullEvent)
 	Ok(t, err)
 
-	testPull := deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull := DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.LastMergeSourceCommit.CommitID = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "lastMergeSourceCommit.commitID is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.URL = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "url is null", err)
-	testEvent := deepcopy.Copy(azuredevopstestdata.PullEvent).(azuredevops.Event)
-	resource := deepcopy.Copy(testEvent.Resource).(*azuredevops.GitPullRequest)
+	testEvent := DeepCopy(t, azuredevopstestdata.PullEvent).(azuredevops.Event)
+	resource := DeepCopy(t, testEvent.Resource).(*azuredevops.GitPullRequest)
 	resource.CreatedBy = nil
 	testEvent.Resource = resource
 	_, _, _, _, _, err = parser.ParseAzureDevopsPullEvent(testEvent)
 	ErrEquals(t, "CreatedBy is null", err)
 
-	testEvent = deepcopy.Copy(azuredevopstestdata.PullEvent).(azuredevops.Event)
-	resource = deepcopy.Copy(testEvent.Resource).(*azuredevops.GitPullRequest)
+	testEvent = DeepCopy(t, azuredevopstestdata.PullEvent).(azuredevops.Event)
+	resource = DeepCopy(t, testEvent.Resource).(*azuredevops.GitPullRequest)
 	resource.CreatedBy.UniqueName = azuredevops.String("")
 	testEvent.Resource = resource
 	_, _, _, _, _, err = parser.ParseAzureDevopsPullEvent(testEvent)
@@ -1520,11 +1519,11 @@ func TestParseAzureDevopsPullEvent_EventType(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			event := deepcopy.Copy(azuredevopstestdata.PullEvent).(azuredevops.Event)
+			event := DeepCopy(t, azuredevopstestdata.PullEvent).(azuredevops.Event)
 			if c.closedPull {
-				event = deepcopy.Copy(azuredevopstestdata.PullClosedEvent).(azuredevops.Event)
+				event = DeepCopy(t, azuredevopstestdata.PullClosedEvent).(azuredevops.Event)
 			} else if c.missingStatus {
-				resource := deepcopy.Copy(event.Resource).(*azuredevops.GitPullRequest)
+				resource := DeepCopy(t, event.Resource).(*azuredevops.GitPullRequest)
 				resource.Status = nil
 				event.Resource = resource
 			}
@@ -1537,37 +1536,37 @@ func TestParseAzureDevopsPullEvent_EventType(t *testing.T) {
 }
 
 func TestParseAzureDevopsPull(t *testing.T) {
-	testPull := deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull := DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.LastMergeSourceCommit.CommitID = nil
 	_, _, _, err := parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "lastMergeSourceCommit.commitID is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.URL = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "url is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.SourceRefName = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "sourceRefName (branch name) is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.TargetRefName = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "targetRefName (branch name) is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.CreatedBy = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "CreatedBy is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.CreatedBy.UniqueName = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "CreatedBy.UniqueName is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.PullRequestID = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "pullRequestId is null", err)
@@ -1602,7 +1601,7 @@ func TestParseAzureDevopsPull(t *testing.T) {
 	// Regression test for #6492: a nil Status field used to panic with a
 	// nil-pointer dereference. Missing status in a webhook must not imply
 	// that an otherwise active pull request has closed.
-	testPull = deepcopy.Copy(azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.Pull).(azuredevops.GitPullRequest)
 	testPull.Status = nil
 	actPull, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	Ok(t, err)
@@ -1633,24 +1632,24 @@ func TestParseAzureDevopsSelfHostedPullEvent(t *testing.T) {
 	_, _, _, _, _, err := parser.ParseAzureDevopsPullEvent(azuredevopstestdata.SelfPullEvent)
 	Ok(t, err)
 
-	testPull := deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull := DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.LastMergeSourceCommit.CommitID = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "lastMergeSourceCommit.commitID is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.URL = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "url is null", err)
-	testEvent := deepcopy.Copy(azuredevopstestdata.SelfPullEvent).(azuredevops.Event)
-	resource := deepcopy.Copy(testEvent.Resource).(*azuredevops.GitPullRequest)
+	testEvent := DeepCopy(t, azuredevopstestdata.SelfPullEvent).(azuredevops.Event)
+	resource := DeepCopy(t, testEvent.Resource).(*azuredevops.GitPullRequest)
 	resource.CreatedBy = nil
 	testEvent.Resource = resource
 	_, _, _, _, _, err = parser.ParseAzureDevopsPullEvent(testEvent)
 	ErrEquals(t, "CreatedBy is null", err)
 
-	testEvent = deepcopy.Copy(azuredevopstestdata.SelfPullEvent).(azuredevops.Event)
-	resource = deepcopy.Copy(testEvent.Resource).(*azuredevops.GitPullRequest)
+	testEvent = DeepCopy(t, azuredevopstestdata.SelfPullEvent).(azuredevops.Event)
+	resource = DeepCopy(t, testEvent.Resource).(*azuredevops.GitPullRequest)
 	resource.CreatedBy.UniqueName = azuredevops.String("")
 	testEvent.Resource = resource
 	_, _, _, _, _, err = parser.ParseAzureDevopsPullEvent(testEvent)
@@ -1710,9 +1709,9 @@ func TestParseAzureDevopsSelfHostedPullEvent_EventType(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.action, func(t *testing.T) {
-			event := deepcopy.Copy(azuredevopstestdata.SelfPullEvent).(azuredevops.Event)
+			event := DeepCopy(t, azuredevopstestdata.SelfPullEvent).(azuredevops.Event)
 			if c.exp == models.ClosedPullEvent {
-				event = deepcopy.Copy(azuredevopstestdata.SelfPullClosedEvent).(azuredevops.Event)
+				event = DeepCopy(t, azuredevopstestdata.SelfPullClosedEvent).(azuredevops.Event)
 			}
 			event.EventType = c.action
 			_, actType, _, _, _, err := parser.ParseAzureDevopsPullEvent(event)
@@ -1723,37 +1722,37 @@ func TestParseAzureDevopsSelfHostedPullEvent_EventType(t *testing.T) {
 }
 
 func TestParseAzureSelfHostedDevopsPull(t *testing.T) {
-	testPull := deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull := DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.LastMergeSourceCommit.CommitID = nil
 	_, _, _, err := parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "lastMergeSourceCommit.commitID is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.URL = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "url is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.SourceRefName = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "sourceRefName (branch name) is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.TargetRefName = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "targetRefName (branch name) is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.CreatedBy = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "CreatedBy is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.CreatedBy.UniqueName = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "CreatedBy.UniqueName is null", err)
 
-	testPull = deepcopy.Copy(azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
+	testPull = DeepCopy(t, azuredevopstestdata.SelfPull).(azuredevops.GitPullRequest)
 	testPull.PullRequestID = nil
 	_, _, _, err = parser.ParseAzureDevopsPull(&testPull)
 	ErrEquals(t, "pullRequestId is null", err)
