@@ -1107,6 +1107,23 @@ ATLANTIS_HIDE_PREV_PLAN_COMMENTS=true
 Hide previous plan comments to declutter PRs. This is only supported in
 GitHub and GitLab and Bitbucket currently and is not enabled by default.
 
+When the command is scoped to a project with `-p`, only previous comments
+for that project are hidden on GitHub and GitLab: a comment is hidden when
+its header names the project. Comments for other projects, and comments
+covering several projects (`Ran Plan for N projects:`), are left alone. A
+long plan comment split into continuations is hidden together with the plan
+comment it follows. Failed plan comments carry the project name in their
+header and are hidden the same way; `Plan Error` comments carry no project
+name and are left alone. With `--enable-regexp-cmd`, `-p` can match several
+projects; the project filter is then skipped and the run hides previous
+comments as if no project was given. The project filter only applies to a
+comment command scoped with `-p`: autoplan and unscoped runs hide previous
+comments as before. The project name is matched in the language the comment
+was rendered in (English `project:` and Spanish `proyecto:` today). A comment
+from another user between a plan comment and its continuation doesn't break
+the chain, so the continuation is still hidden with the plan comment it
+follows.
+
 For Bitbucket, the comments are deleted rather than hidden as Bitbucket does not support hiding comments.
 
 For GitHub, ensure the `--gh-user` is set appropriately or comments will not be hidden.

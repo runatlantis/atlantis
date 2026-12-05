@@ -1375,6 +1375,27 @@ Ran Plan for dir: $path$ workspace: $workspace$
 `,
 		},
 		{
+			"single failed plan with project name",
+			command.Plan,
+			"",
+			[]command.ProjectResult{
+				{
+					RepoRelDir:  "path",
+					Workspace:   "workspace",
+					ProjectName: "projectname",
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						Failure: "failure",
+					},
+				},
+			},
+			models.Github,
+			`
+Ran Plan for project: $projectname$ dir: $path$ workspace: $workspace$
+
+**Plan Failed**: failure
+`,
+		},
+		{
 			"successful, failed, and errored plan",
 			command.Plan,
 			"",
@@ -4009,6 +4030,26 @@ $$$
 			models.Github,
 			`
 Ran Plan for dir: $path$ workspace: $workspace$
+
+**Plan Failed**: failure
+`,
+		},
+		{
+			"single failed plan with project name",
+			command.Plan,
+			[]command.ProjectResult{
+				{
+					RepoRelDir:  "path",
+					Workspace:   "workspace",
+					ProjectName: "projectname",
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						Failure: "failure",
+					},
+				},
+			},
+			models.Github,
+			`
+Ran Plan for project: $projectname$ dir: $path$ workspace: $workspace$
 
 **Plan Failed**: failure
 `,
