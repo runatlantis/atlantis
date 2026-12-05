@@ -45,6 +45,30 @@ func TestRunProjectCmdsParallel_AllComplete(t *testing.T) {
 	assert.False(t, result.HasErrors())
 }
 
+func TestRunProjectCmdsParallel_RespectsPoolSize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan string, 3)
+		release := make(chan struct{})
+		runner := func(ctx command.ProjectContext) command.ProjectCommandOutput {
+			started <- ctx.ProjectName
+			<-release
+			return command.ProjectCommandOutput{}
+		}
+		cmds := []command.ProjectContext{makeProjectContext("p1"), makeProjectContext("p2"), makeProjectContext("p3")}
+		finished := make(chan command.Result, 1)
+		go func() {
+			finished <- runProjectCmdsParallel(cmds, runner, 2, nil, models.PullRequest{})
+		}()
+
+		synctest.Wait()
+		assert.Len(t, started, 2)
+		close(release)
+		result := <-finished
+		require.Len(t, result.ProjectResults, len(cmds))
+		require.Len(t, started, len(cmds))
+	})
+}
+
 func TestRunProjectCmdsParallel_CancelledBeforeExecution(t *testing.T) {
 	tracker := NewCancellationTracker()
 	pull := models.PullRequest{Num: 1}

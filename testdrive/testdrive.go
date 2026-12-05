@@ -21,11 +21,42 @@ import (
 
 	"github.com/briandowns/spinner"
 	"github.com/google/go-github/v88/github"
-	"github.com/mitchellh/colorstring"
 )
 
 var terraformExampleRepoOwner = "runatlantis"
 var terraformExampleRepo = "atlantis-example"
+
+var terminalColors = strings.NewReplacer(
+	"[bold]", "\x1b[1m",
+	"[underline]", "\x1b[4m",
+	"[red]", "\x1b[31m",
+	"[green]", "\x1b[32m",
+	"[yellow]", "\x1b[33m",
+	"[light_green]", "\x1b[92m",
+	"[_green_]", "\x1b[42m",
+	"[reset]", "\x1b[0m",
+)
+
+func colorize(text string) string {
+	colored := terminalColors.Replace(text)
+	if colored != text {
+		colored += "\x1b[0m"
+	}
+	return colored
+}
+
+func printColor(text string) {
+	fmt.Print(colorize(text))
+}
+
+func printlnColor(text string) {
+	fmt.Println(colorize(text))
+}
+
+func printfColor(format string, args ...any) {
+	fmt.Printf(colorize(format), args...)
+}
+
 var bootstrapDescription = `Welcome to Atlantis testdrive!
 
 This mode sets up Atlantis on a test repo so you can try it out. We will
@@ -76,13 +107,13 @@ Thank you for trying out Atlantis! Next, try using Atlantis on your own reposito
 // nolint: errcheck
 func Start() error {
 	s := spinner.New(spinner.CharSets[14], 100*time.Millisecond)
-	colorstring.Println(bootstrapDescription)
-	colorstring.Print("\n[bold]github.com username: ")
+	printlnColor(bootstrapDescription)
+	printColor("\n[bold]github.com username: ")
 	fmt.Scanln(&githubUsername)
 	if githubUsername == "" {
 		return fmt.Errorf("please enter a valid github username")
 	}
-	colorstring.Println(`
+	printlnColor(`
 To continue, we need you to create a GitHub personal access token
 with [green]"repo" [reset]scope so we can fork an example terraform project.
 
@@ -93,7 +124,7 @@ Follow these instructions to create a token (we don't store any tokens):
 - copy the access token
 `)
 	// Read github token, check for error later.
-	colorstring.Print("[bold]GitHub access token (will be hidden): ")
+	printColor("[bold]GitHub access token (will be hidden): ")
 	githubToken, _ = readPassword()
 	tp := github.BasicAuthTransport{
 		Username: strings.TrimSpace(githubUsername),
@@ -106,7 +137,7 @@ Follow these instructions to create a token (we don't store any tokens):
 	githubClient := &Client{client: ghClient, ctx: context.Background()}
 
 	// Fork terraform example repo.
-	colorstring.Println("\n=> forking repo ")
+	printlnColor("\n=> forking repo ")
 	s.Start()
 	if err := githubClient.CreateFork(terraformExampleRepoOwner, terraformExampleRepo); err != nil {
 		return fmt.Errorf("forking repo %s/%s: %w", terraformExampleRepoOwner, terraformExampleRepo, err)
@@ -115,49 +146,49 @@ Follow these instructions to create a token (we don't store any tokens):
 		return fmt.Errorf("didn't find forked repo %s/%s. fork unsuccessful", terraformExampleRepoOwner, terraformExampleRepo)
 	}
 	s.Stop()
-	colorstring.Println("[green]=> fork completed![reset]")
+	printlnColor("[green]=> fork completed![reset]")
 
 	// Detect terraform and install it if not installed.
 	terraformPath, err := exec.LookPath("terraform")
 	if err != nil {
-		colorstring.Println("[yellow]=> terraform not found in $PATH.[reset]")
-		colorstring.Println("=> downloading terraform ")
+		printlnColor("[yellow]=> terraform not found in $PATH.[reset]")
+		printlnColor("=> downloading terraform ")
 		s.Start()
 		terraformDownloadURL := fmt.Sprintf("%s/terraform/%s/terraform_%s_%s_%s.zip", hashicorpReleasesURL, terraformVersion, terraformVersion, runtime.GOOS, runtime.GOARCH)
 		if err = downloadAndUnzip(terraformDownloadURL, "/tmp/terraform.zip", "/tmp"); err != nil {
 			return fmt.Errorf("downloading and unzipping terraform: %w", err)
 		}
-		colorstring.Println("[green]=> downloaded terraform successfully![reset]")
+		printlnColor("[green]=> downloaded terraform successfully![reset]")
 		s.Stop()
 
 		err = executeCmd("mv", "/tmp/terraform", "/usr/local/bin/")
 		if err != nil {
 			return fmt.Errorf("moving terraform binary into /usr/local/bin: %w", err)
 		}
-		colorstring.Println("[green]=> installed terraform successfully at /usr/local/bin[reset]")
+		printlnColor("[green]=> installed terraform successfully at /usr/local/bin[reset]")
 	} else {
-		colorstring.Printf("[green]=> terraform found in $PATH at %s\n[reset]", terraformPath)
+		printfColor("[green]=> terraform found in $PATH at %s\n[reset]", terraformPath)
 	}
 
 	// Detect ngrok and install it if not installed
 	ngrokPath, ngrokErr := exec.LookPath("ngrok")
 	if ngrokErr != nil {
-		colorstring.Println("[yellow]=> ngrok not found in $PATH.[reset]")
-		colorstring.Println("=> downloading ngrok")
+		printlnColor("[yellow]=> ngrok not found in $PATH.[reset]")
+		printlnColor("=> downloading ngrok")
 		s.Start()
 		ngrokURL := fmt.Sprintf("%s/ngrok-stable-%s-%s.zip", ngrokDownloadURL, runtime.GOOS, runtime.GOARCH)
 		if err = downloadAndUnzip(ngrokURL, "/tmp/ngrok.zip", "/tmp"); err != nil {
 			return fmt.Errorf("downloading and unzipping ngrok: %w", err)
 		}
 		s.Stop()
-		colorstring.Println("[green]=> downloaded ngrok successfully![reset]")
+		printlnColor("[green]=> downloaded ngrok successfully![reset]")
 		ngrokPath = "/tmp/ngrok"
 	} else {
-		colorstring.Printf("[green]=> ngrok found in $PATH at %s\n[reset]", ngrokPath)
+		printfColor("[green]=> ngrok found in $PATH at %s\n[reset]", ngrokPath)
 	}
 
 	// Create ngrok tunnel.
-	colorstring.Println("=> creating secure tunnel")
+	printlnColor("=> creating secure tunnel")
 	s.Start()
 
 	// We use a config file so we can set ngrok's API port (web_addr). We use
@@ -201,7 +232,7 @@ tunnels:
 
 	// The tunnel is up!
 	s.Stop()
-	colorstring.Println("[green]=> started tunnel![reset]")
+	printlnColor("[green]=> started tunnel![reset]")
 	// There's a 1s delay between tunnel starting and API being up.
 	time.Sleep(1 * time.Second)
 	tunnelURL, err := getTunnelAddr()
@@ -210,7 +241,7 @@ tunnels:
 	}
 
 	// Start atlantis server.
-	colorstring.Println("=> starting atlantis server")
+	printlnColor("=> starting atlantis server")
 	s.Start()
 	tmpDir, err := os.MkdirTemp("", "")
 	if err != nil {
@@ -228,43 +259,43 @@ tunnels:
 	// When this function returns atlantis server should be stopped.
 	defer cancelAtlantis()
 
-	colorstring.Printf("[green]=> atlantis server is now securely exposed at [bold][underline]%s\n[reset]", tunnelURL)
+	printfColor("[green]=> atlantis server is now securely exposed at [bold][underline]%s\n[reset]", tunnelURL)
 	fmt.Println("")
 
 	// Create atlantis webhook.
-	colorstring.Println("=> creating atlantis webhook")
+	printlnColor("=> creating atlantis webhook")
 	s.Start()
 	err = githubClient.CreateWebhook(githubUsername, terraformExampleRepo, fmt.Sprintf("%s/events", tunnelURL))
 	if err != nil {
 		return fmt.Errorf("creating atlantis webhook: %w", err)
 	}
 	s.Stop()
-	colorstring.Println("[green]=> atlantis webhook created![reset]")
+	printlnColor("[green]=> atlantis webhook created![reset]")
 
 	// Create a new pr in the example repo.
-	colorstring.Println("=> creating a new pull request")
+	printlnColor("=> creating a new pull request")
 	s.Start()
 	pullRequestURL, err := githubClient.CreatePullRequest(githubUsername, terraformExampleRepo, "example", "main")
 	if err != nil {
 		return fmt.Errorf("creating new pull request for repo %s/%s: %w", githubUsername, terraformExampleRepo, err)
 	}
 	s.Stop()
-	colorstring.Println("[green]=> pull request created![reset]")
+	printlnColor("[green]=> pull request created![reset]")
 
 	// Open new pull request in the browser.
-	colorstring.Println("=> opening pull request")
+	printlnColor("=> opening pull request")
 	s.Start()
 	time.Sleep(2 * time.Second)
 	err = executeCmd("open", pullRequestURL)
 	if err != nil {
-		colorstring.Printf("[red]=> opening pull request failed. please go to: %s on the browser\n[reset]", pullRequestURL)
+		printfColor("[red]=> opening pull request failed. please go to: %s on the browser\n[reset]", pullRequestURL)
 	}
 	s.Stop()
 
 	// Wait for ngrok and atlantis server process to finish.
-	colorstring.Println("[_green_][light_green]atlantis is running [reset]")
+	printlnColor("[_green_][light_green]atlantis is running [reset]")
 	s.Start()
-	colorstring.Println("[green] [press Ctrl-c to exit][reset]")
+	printlnColor("[green] [press Ctrl-c to exit][reset]")
 
 	// Wait for SIGINT or SIGTERM signals meaning the user has Ctrl-C'd the
 	// testdrive process and want's to stop.
@@ -274,8 +305,8 @@ tunnels:
 	// Keep checking for errors from ngrok or atlantis server. Exit normally on shutdown signal.
 	select {
 	case <-signalChan:
-		colorstring.Println("\n[red]shutdown signal received, exiting....[reset]")
-		colorstring.Println("\n[green]Thank you for using atlantis :) \n[reset]For more information about how to use atlantis in production go to: https://www.runatlantis.io")
+		printlnColor("\n[red]shutdown signal received, exiting....[reset]")
+		printlnColor("\n[green]Thank you for using atlantis :) \n[reset]For more information about how to use atlantis in production go to: https://www.runatlantis.io")
 		return nil
 	case err := <-ngrokErrors:
 		if err != nil {
