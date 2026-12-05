@@ -382,6 +382,14 @@ func TestParse_InvalidFlags(t *testing.T) {
 			"atlantis state rm --abc",
 			"Error: unknown flag: --abc",
 		},
+		{
+			"atlantis approve_policies --parallelism 1",
+			"Error: unknown flag: --parallelism",
+		},
+		{
+			"atlantis import --parallelism 1 ADDR ID",
+			"Error: unknown flag: --parallelism",
+		},
 	}
 	for _, c := range cases {
 		r := commentParser.Parse(c.comment, models.Github)
@@ -389,6 +397,42 @@ func TestParse_InvalidFlags(t *testing.T) {
 			"For comment %q expected CommentResponse %q to contain %q", c.comment, r.CommentResponse, c.exp)
 		Assert(t, strings.Contains(r.CommentResponse, "Usage of "),
 			"For comment %q expected CommentResponse %q to contain %q", c.comment, r.CommentResponse, "Usage of ")
+	}
+}
+
+func TestParse_Parallelism(t *testing.T) {
+	cases := []struct {
+		suffix         string
+		expParallelism int
+		expFlags       []string
+		expErr         string
+	}{
+		{suffix: "", expParallelism: 0},
+		{suffix: "--parallelism 1", expParallelism: 1},
+		{suffix: "--parallelism=5", expParallelism: 5},
+		{suffix: "--parallelism 0", expParallelism: 0},
+		{suffix: "-d dir --parallelism 2 -- -var a=b", expParallelism: 2, expFlags: []string{"-var", "a=b"}},
+		{suffix: "--parallelism -1", expErr: "invalid value for --parallelism: -1 (must be >= 0)"},
+		{suffix: "--parallelism=-1", expErr: "invalid value for --parallelism: -1 (must be >= 0)"},
+		{suffix: "--parallelism abc", expErr: `invalid argument "abc" for "--parallelism"`},
+	}
+	for _, cmdName := range []string{"plan", "apply"} {
+		for _, c := range cases {
+			comment := strings.TrimSpace(fmt.Sprintf("atlantis %s %s", cmdName, c.suffix))
+			t.Run(comment, func(t *testing.T) {
+				r := commentParser.Parse(comment, models.Github)
+				if c.expErr != "" {
+					Assert(t, strings.Contains(r.CommentResponse, c.expErr), "expected %q to contain %q", r.CommentResponse, c.expErr)
+					Assert(t, strings.Contains(r.CommentResponse, "Usage of "), "expected %q to contain usage", r.CommentResponse)
+					return
+				}
+				Equals(t, "", r.CommentResponse)
+				Equals(t, c.expParallelism, r.Command.Parallelism)
+				if c.expFlags != nil {
+					Equals(t, c.expFlags, r.Command.Flags)
+				}
+			})
+		}
 	}
 }
 
@@ -1341,6 +1385,8 @@ func TestParse_VCSUsername(t *testing.T) {
 var PlanUsage = `Usage of plan:
   -d, --dir string         Which directory to run plan in relative to root of repo,
                            ex. 'child/dir'.
+      --parallelism int    Max number of projects to run in parallel (0 uses server
+                           default).
   -p, --project string     Which project to run plan for. Refers to the name of the
                            project configured in a repo config file. Cannot be used
                            at same time as workspace or dir flags.
@@ -1355,6 +1401,8 @@ var ApplyUsage = `Usage of apply:
                                    for GitHub)
   -d, --dir string                 Apply the plan for this directory, relative to
                                    root of repo, ex. 'child/dir'.
+      --parallelism int            Max number of projects to run in parallel (0 uses
+                                   server default).
   -p, --project string             Apply the plan for this project. Refers to the
                                    name of the project configured in a repo config
                                    file. Cannot be used at same time as workspace or

@@ -207,6 +207,22 @@ func runProjectCmdsParallelGroups(
 	return command.Result{ProjectResults: results}
 }
 
+// effectivePoolSize returns the pool size for a command whose comment requested
+// the given parallelism. The server pool size is a hard ceiling so a comment
+// cannot increase load on the Atlantis instance.
+func effectivePoolSize(log logging.SimpleLogging, requested, serverMax int) int {
+	if requested <= 0 {
+		return serverMax
+	}
+	// sizedwaitgroup treats a non-positive size as unlimited, so there is no
+	// ceiling to cap at.
+	if serverMax > 0 && requested > serverMax {
+		log.Warn("requested parallelism %d exceeds server maximum %d, using %d", requested, serverMax, serverMax)
+		return serverMax
+	}
+	return requested
+}
+
 func runProjectCmdsWithCancellationTracker(
 	ctx *command.Context,
 	projectCmds []command.ProjectContext,

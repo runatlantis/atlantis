@@ -40,7 +40,9 @@ type PolicyCheckCommandRunner struct {
 	quietPolicyChecks          bool
 }
 
-func (p *PolicyCheckCommandRunner) Run(ctx *command.Context, cmds []command.ProjectContext) {
+// Run runs policy checks for cmds. parallelism is the per-command limit from the
+// triggering comment; 0 uses the server pool size.
+func (p *PolicyCheckCommandRunner) Run(ctx *command.Context, cmds []command.ProjectContext, parallelism int) {
 	if len(cmds) == 0 {
 		ctx.Log.Info("no projects to run policy_check in")
 		if !p.silenceVCSStatusNoProjects {
@@ -63,7 +65,7 @@ func (p *PolicyCheckCommandRunner) Run(ctx *command.Context, cmds []command.Proj
 	var result command.Result
 	if p.isParallelEnabled(cmds) {
 		ctx.Log.Info("Running policy_checks in parallel")
-		result = runProjectCmdsParallel(cmds, p.prjCmdRunner.PolicyCheck, p.parallelPoolSize, nil, ctx.Pull)
+		result = runProjectCmdsParallel(cmds, p.prjCmdRunner.PolicyCheck, effectivePoolSize(ctx.Log, parallelism, p.parallelPoolSize), nil, ctx.Pull)
 	} else {
 		result = runProjectCmds(cmds, p.prjCmdRunner.PolicyCheck)
 	}
