@@ -8,23 +8,35 @@ package bitbucketcloud
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	validator "github.com/go-playground/validator/v10"
+	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/events/vcs/common"
 	"github.com/runatlantis/atlantis/server/logging"
 )
 
 const BaseURL = "https://api.bitbucket.org"
+
+// truncatedStatusKeyLength is how much of a commit status key is kept when it is
+// truncated.
+const truncatedStatusKeyLength = 37
+
+// MaxVCSStatusNameLength is the maximum length of the VCS status name that still
+// allows telling the apply statuses apart from the others ("/a" from "/p") when
+// their keys are truncated.
+const MaxVCSStatusNameLength = truncatedStatusKeyLength - len("/a")
 
 type Client struct {
 	httpClient  *http.Client
@@ -276,42 +288,128 @@ func (b *Client) GetPullRequestIdentity(logger logging.SimpleLogging, repo model
 	return pull, nil
 }
 
-// PullIsMergeable returns true if the merge request has no conflicts and can be merged.
-func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, _ string, _ []string) (models.MergeableStatus, error) {
-	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/pullrequests/%d/diffstat", b.BaseURL, repo.FullName, pull.Num)
+// buildCheckStates are the commit status states that each of the builds merge
+// checks may count. Bitbucket kept failing the failed builds check for a build
+// that failed and was then in progress again, and it may count stopped builds
+// once https://jira.atlassian.com/browse/BCLOUD-23389 is fixed.
+var buildCheckStates = map[string][]string{
+	"failed_builds":      {"FAILED", "INPROGRESS", "STOPPED"},
+	"in_progress_builds": {"INPROGRESS"},
+}
+
+// PullIsMergeable returns true if none of Bitbucket's mergeability checks are
+// blocking the merge of the pull request.
+func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (models.MergeableStatus, error) {
+	// This endpoint is not paginated.
+	path := fmt.Sprintf("%s/2.0/repositories/%s/pullrequests/%d/mergeability/checks", b.BaseURL, repo.FullName, pull.Num)
+	resp, err := b.makeRequest("GET", path, nil)
+	if err != nil {
+		return models.MergeableStatus{}, err
+	}
+	var checks MergeabilityChecks
+	if err := json.Unmarshal(resp, &checks); err != nil {
+		return models.MergeableStatus{}, fmt.Errorf("parsing response %q: %w", string(resp), err)
+	}
+	if err := validator.New().Struct(checks); err != nil {
+		return models.MergeableStatus{}, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
+	}
+	// Already queued pull requests are still open, and it's the state check that
+	// blocks them.
+	queued := slices.ContainsFunc(checks.Values, func(check MergeabilityCheck) bool { return check.Queued })
+	var blockers, buildBlockers []string
+	for _, check := range checks.Values {
+		// Bitbucket couldn't determine whether there are conflicts, so we can't
+		// assume there are none.
+		unknownConflicts := *check.Type == "git_mergeability_check" && (check.Status == "UNKNOWN" || check.Status == "")
+		switch {
+		case check.Blocking != nil && !*check.Blocking && !unknownConflicts:
+			continue
+		case *check.Type == "current_user_permission_check":
+			// The pull request can be mergeable even if we are not allowed to merge it.
+			continue
+		case check.State == "DRAFT":
+			blockers = append(blockers, check.State)
+		case *check.Type == "pullrequest_state_check" && queued:
+			blockers = append(blockers, "QUEUED")
+		case buildCheckStates[check.Check.Kind] != nil:
+			buildBlockers = append(buildBlockers, check.Check.Kind)
+		default:
+			blockers = append(blockers, cmp.Or(check.Check.Kind, check.Check.Name, check.Reason, *check.Type))
+		}
+	}
+	if len(buildBlockers) > 0 {
+		// Our own apply statuses must not prevent us from applying again.
+		ours, others, err := b.commitStatusStates(logger, repo, pull, vcsstatusname, ignoreVCSStatusNames)
+		if err != nil {
+			return models.MergeableStatus{}, err
+		}
+		for _, kind := range buildBlockers {
+			counted := func(states map[string]bool) bool {
+				return slices.ContainsFunc(buildCheckStates[kind], func(state string) bool { return states[state] })
+			}
+			// Keep it unless all the statuses that it may count are ours.
+			if counted(others) || !counted(ours) {
+				blockers = append(blockers, kind)
+			}
+		}
+	}
+	if len(blockers) > 0 {
+		return models.MergeableStatus{
+			IsMergeable: false,
+			Reason:      fmt.Sprintf("Blocked by %s", strings.Join(blockers, ", ")),
+		}, nil
+	}
+	return models.MergeableStatus{
+		IsMergeable: true,
+	}, nil
+}
+
+// commitStatusStates returns the states of the commit statuses in the last
+// commit of the pull request. ours has the states of our apply statuses and of
+// the ignored Atlantis services, and others has the states of the rest.
+func (b *Client) commitStatusStates(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (ours, others map[string]bool, err error) {
+	// The builds merge checks only count the last commit, which may be newer
+	// than pull.HeadCommit, while the pull request statuses include the earlier
+	// commits.
+	head, err := b.GetPullRequestHeadCommit(logger, repo, pull)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The key may have been truncated by UpdateStatus.
+	applyPrefix := fmt.Sprintf("%.*s", truncatedStatusKeyLength, fmt.Sprintf("%s/%s", vcsstatusname, command.Apply.String()))
+	ours, others = map[string]bool{}, map[string]bool{}
+	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/commit/%s/statuses?pagelen=100", b.BaseURL, repo.FullName, head)
 	// We'll only loop 1000 times as a safety measure.
 	maxLoops := 1000
 	for range maxLoops {
 		resp, err := b.makeRequest("GET", nextPageURL, nil)
 		if err != nil {
-			return models.MergeableStatus{}, err
+			return nil, nil, err
 		}
-		var diffStat DiffStat
-		if err := json.Unmarshal(resp, &diffStat); err != nil {
-			return models.MergeableStatus{}, fmt.Errorf("parsing response %q: %w", string(resp), err)
+		var statuses CommitStatuses
+		if err := json.Unmarshal(resp, &statuses); err != nil {
+			return nil, nil, fmt.Errorf("parsing response %q: %w", string(resp), err)
 		}
-		if err := validator.New().Struct(diffStat); err != nil {
-			return models.MergeableStatus{}, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
+		if err := validator.New().Struct(statuses); err != nil {
+			return nil, nil, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
 		}
-		for _, v := range diffStat.Values {
-			// These values are undocumented, found via manual testing.
-			if *v.Status == "merge conflict" || *v.Status == "local deleted" {
-				return models.MergeableStatus{
-					IsMergeable: false,
-				}, nil
+		for _, status := range statuses.Values {
+			statusName, _, _ := strings.Cut(*status.Key, "/")
+			if strings.HasPrefix(*status.Key, applyPrefix) || slices.Contains(ignoreVCSStatusNames, statusName) {
+				ours[*status.State] = true
+			} else {
+				others[*status.State] = true
 			}
 		}
-		if diffStat.Next == nil || *diffStat.Next == "" {
-			break
+		if statuses.Next == nil || *statuses.Next == "" {
+			return ours, others, nil
 		}
-		if err := b.validateNextPageURL(*diffStat.Next); err != nil {
-			return models.MergeableStatus{}, fmt.Errorf("checking pull mergeability: %w", err)
+		if err := b.validateNextPageURL(*statuses.Next); err != nil {
+			return nil, nil, fmt.Errorf("getting commit statuses: %w", err)
 		}
-		nextPageURL = *diffStat.Next
+		nextPageURL = *statuses.Next
 	}
-	return models.MergeableStatus{
-		IsMergeable: true,
-	}, nil
+	return nil, nil, fmt.Errorf("getting commit statuses: more than %d pages", maxLoops)
 }
 
 // UpdateStatus updates the status of a commit.
@@ -336,7 +434,7 @@ func (b *Client) UpdateStatus(logger logging.SimpleLogging, repo models.Repo, pu
 
 	// Ensure key has at most 40 characters
 	if utf8.RuneCountInString(src) > 40 {
-		src = fmt.Sprintf("%.37s...", src)
+		src = fmt.Sprintf("%.*s...", truncatedStatusKeyLength, src)
 	}
 
 	bodyBytes, err := json.Marshal(map[string]string{

@@ -1134,10 +1134,9 @@ ATLANTIS_IGNORE_VCS_STATUS_NAMES=status1,status2
 ```
 
 Comma separated list of VCS status names from other atlantis services.
-When `gh-allow-mergeable-bypass-apply` is true, will ignore status checks
-(e.g. `status1/plan`, `status1/apply`, `status2/plan`, `status2/apply`)
-from other Atlantis services when checking if the PR is mergeable.
-Currently only implemented for GitHub.
+Their status checks (e.g. `status1/plan`, `status1/apply`, `status2/plan`, `status2/apply`)
+are ignored when checking if the PR is mergeable.
+Currently only implemented for Bitbucket Cloud, and for GitHub when `gh-allow-mergeable-bypass-apply` is true.
 
 ### `--include-git-untracked-files`
 
@@ -1803,6 +1802,12 @@ Name used to identify Atlantis when updating a pull request status. Defaults to 
 
 This is useful when running multiple Atlantis servers against a single repository so you can
 give each Atlantis server its own unique name to prevent the statuses clashing.
+
+::: warning Behavior change
+Previously, the name could have any length. Now, when using Bitbucket Cloud, Atlantis refuses to start if
+the name is longer than 35 characters. Atlantis truncates the statuses there to 40 characters, so with longer
+names the plan and apply ones already overwrote each other.
+:::
 
 ### `--web-basic-auth`
 
