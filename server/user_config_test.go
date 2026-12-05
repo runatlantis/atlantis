@@ -116,6 +116,38 @@ func TestUserConfig_ToBlockedExtraArgs(t *testing.T) {
 	}
 }
 
+func TestUserConfig_ToIgnoreVCSStatusNames(t *testing.T) {
+	tests := []struct {
+		name                 string
+		ignoreVCSStatusNames string
+		want                 []string
+	}{
+		{
+			name:                 "empty",
+			ignoreVCSStatusNames: "",
+			want:                 nil,
+		},
+		{
+			name:                 "multiple names comma-separated",
+			ignoreVCSStatusNames: "status1,status2",
+			want:                 []string{"status1", "status2"},
+		},
+		{
+			name:                 "whitespace and empty names are dropped",
+			ignoreVCSStatusNames: " status1, status2 ,,",
+			want:                 []string{"status1", "status2"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := server.UserConfig{
+				IgnoreVCSStatusNames: tt.ignoreVCSStatusNames,
+			}
+			assert.Equal(t, tt.want, u.ToIgnoreVCSStatusNames())
+		})
+	}
+}
+
 func TestUserConfig_ToWebhookHttpHeaders(t *testing.T) {
 	tcs := []struct {
 		name  string
