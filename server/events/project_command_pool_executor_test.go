@@ -621,3 +621,22 @@ func TestRunProjectCmdsWithCancellationTracker_UpdatesPullStatusBetweenGroups(t 
 	// Verify both projects ran
 	Assert(t, len(result.ProjectResults) == 2, "expected 2 project results, got %d", len(result.ProjectResults))
 }
+
+func TestEffectivePoolSize(t *testing.T) {
+	cases := []struct {
+		requested, serverMax, exp int
+	}{
+		{0, 15, 15},
+		{-3, 15, 15},
+		{1, 15, 1},
+		{15, 15, 15},
+		{99, 3, 3},
+		// A non-positive server pool size is unlimited in sizedwaitgroup, so
+		// any requested value is lower and must be honored.
+		{1, -1, 1},
+		{0, -1, -1},
+	}
+	for _, c := range cases {
+		Equals(t, c.exp, effectivePoolSize(logging.NewNoopLogger(t), c.requested, c.serverMax))
+	}
+}
