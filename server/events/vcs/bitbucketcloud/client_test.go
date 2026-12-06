@@ -100,6 +100,87 @@ func TestClient_GetModifiedFilesPagination(t *testing.T) {
 	Equals(t, []string{"file1.txt", "file2.txt", "file3.txt"}, files)
 }
 
+const commentsURL = "/2.0/repositories/owner/repo/pullrequests/1/comments"
+
+// Should follow pagination and return comments from every page, so that
+// HidePrevCommandComments can see Atlantis comments past the first page.
+func TestClient_GetPullRequestCommentsPagination(t *testing.T) {
+	firstResp := `{
+    "pagelen": 1,
+    "values": [
+        {
+            "id": 1,
+            "content": {"raw": "reviewer comment"},
+            "user": {
+                "type": "user",
+                "nickname": "reviewer",
+                "display_name": "Reviewer",
+                "uuid": "{00000000-0000-0000-0000-000000000001}"
+            }
+        }
+    ],
+    "page": 1,
+    "size": 1
+`
+	secondResp := `{
+    "pagelen": 1,
+    "values": [
+        {
+            "id": 2,
+            "content": {"raw": "atlantis plan"},
+            "user": {
+                "type": "user",
+                "nickname": "atlantis",
+                "display_name": "Atlantis",
+                "uuid": "{00000000-0000-0000-0000-000000000001}"
+            }
+        }
+    ],
+    "page": 2,
+    "size": 1
+}`
+	var serverURL string
+
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.RequestURI {
+		// The first request should hit this URL.
+		case commentsURL + "?pagelen=100":
+			resp := firstResp + fmt.Sprintf(`,"next": "%s%s?page=2"}`, serverURL, commentsURL)
+			w.Write([]byte(resp)) // nolint: errcheck
+			return
+			// The second should hit this URL.
+		case fmt.Sprintf("%s?page=2", commentsURL):
+			w.Write([]byte(secondResp)) // nolint: errcheck
+		default:
+			t.Errorf("got unexpected request at %q", r.RequestURI)
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+	}))
+	defer testServer.Close()
+
+	serverURL = testServer.URL
+	client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
+	client.BaseURL = testServer.URL
+
+	comments, err := client.GetPullRequestComments(
+		models.Repo{
+			FullName:          "owner/repo",
+			Owner:             "owner",
+			Name:              "repo",
+			CloneURL:          "",
+			SanitizedCloneURL: "",
+			VCSHost: models.VCSHost{
+				Type:     models.BitbucketCloud,
+				Hostname: "bitbucket.org",
+			},
+		}, 1)
+	Ok(t, err)
+	Equals(t, 2, len(comments))
+	Equals(t, "reviewer comment", comments[0].Content.Raw)
+	Equals(t, "atlantis plan", comments[1].Content.Raw)
+}
+
 // If the "old" key in the list of files is nil we shouldn't error.
 func TestClient_GetModifiedFilesOldNil(t *testing.T) {
 	logger := logging.NewNoopLogger(t)
@@ -542,7 +623,7 @@ func TestClient_GetComment(t *testing.T) {
 
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.RequestURI {
-		case "/2.0/repositories/myorg/myrepo/pullrequests/5/comments":
+		case "/2.0/repositories/myorg/myrepo/pullrequests/5/comments?pagelen=100":
 			w.Write(json) // nolint: errcheck
 			return
 		default:
@@ -637,7 +718,7 @@ func TestClient_HidePRComments(t *testing.T) {
 		case "/2.0/repositories/myorg/myrepo/pullrequests/5/comments/49893111":
 			Assert(t, r.Method != "DELETE", "Shouldn't delete this one")
 			return
-		case "/2.0/repositories/myorg/myrepo/pullrequests/5/comments":
+		case "/2.0/repositories/myorg/myrepo/pullrequests/5/comments?pagelen=100":
 			w.Write(comments) // nolint: errcheck
 			return
 		case "/2.0/user":
