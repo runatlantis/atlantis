@@ -194,6 +194,28 @@ func TestRunProjectCmdsParallelInOrder_RunsGroupConcurrently(t *testing.T) {
 	})
 }
 
+func TestRunProjectCmdsParallelInOrder_NonPositivePoolSize(t *testing.T) {
+	for _, poolSize := range []int{0, -1} {
+		synctest.Test(t, func(t *testing.T) {
+			started := make(chan string, 2)
+			release := make(chan struct{})
+			runner := func(ctx command.ProjectContext) command.ProjectCommandOutput {
+				started <- ctx.ProjectName
+				<-release
+				return command.ProjectCommandOutput{}
+			}
+			cmds := []command.ProjectContext{makeProjectContext("p1"), makeProjectContext("p2")}
+			finished := make(chan command.Result, 1)
+			go func() {
+				finished <- RunProjectCmdsParallelInOrder(logging.NewNoopLogger(t), cmds, runner, poolSize)
+			}()
+			require.ElementsMatch(t, []string{"p1", "p2"}, []string{<-started, <-started})
+			close(release)
+			require.Len(t, (<-finished).ProjectResults, len(cmds))
+		})
+	}
+}
+
 func TestRunProjectCmdsParallelInOrder_RespectsPoolSize(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const poolSize = 2

@@ -116,6 +116,9 @@ func RunProjectCmdsParallelInOrder(
 	poolSize int,
 ) command.Result {
 	results := make([]command.ProjectResult, len(cmds))
+	if poolSize <= 0 {
+		poolSize = len(cmds)
+	}
 	pool := make(chan struct{}, poolSize)
 	var wg sync.WaitGroup
 	groupStart := 0
