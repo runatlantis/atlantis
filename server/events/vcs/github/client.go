@@ -266,8 +266,8 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 	nextPage := 0
 	for {
 		comments, resp, err := g.client.Issues.ListComments(g.ctx, repo.Owner, repo.Name, pullNum, &github.IssueListCommentsOptions{
-			Sort:        github.Ptr("created"),
-			Direction:   github.Ptr("asc"),
+			Sort:        new("created"),
+			Direction:   new("asc"),
 			ListOptions: github.ListOptions{Page: nextPage},
 		})
 		if resp != nil {
@@ -1060,9 +1060,9 @@ func (g *Client) UpdateStatus(logger logging.SimpleLogging, repo models.Repo, pu
 	logger.Info("Updating GitHub Check status for '%s' to '%s'", src, ghState)
 
 	status := github.RepoStatus{
-		State:       github.Ptr(ghState),
-		Description: github.Ptr(description),
-		Context:     github.Ptr(src),
+		State:       new(ghState),
+		Description: new(description),
+		Context:     new(src),
 		TargetURL:   &url,
 	}
 	_, resp, err := g.client.Repositories.CreateStatus(g.ctx, repo.Owner, repo.Name, pull.HeadCommit, status)

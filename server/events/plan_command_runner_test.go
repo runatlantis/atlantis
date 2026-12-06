@@ -545,7 +545,7 @@ func TestPlanCommandRunner_ExecutionOrder(t *testing.T) {
 			scopeNull := metricstest.NewLoggingScope(t, logger, "atlantis")
 
 			pull := &github.PullRequest{
-				State: github.Ptr("open"),
+				State: new("open"),
 			}
 			modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 
