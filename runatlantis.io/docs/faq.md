@@ -14,7 +14,11 @@ Terraform locking can be used alongside Atlantis locking since Atlantis is simpl
 
 A: Atlantis server can easily be run under the supervision of an init system like `upstart` or `systemd` to make sure `atlantis server` is always running.
 
-Atlantis, by default, stores all locking and Terraform plans locally on disk under the `--data-dir` directory (defaults to `~/.atlantis`). If multiple Atlantis hosts are run by utilizing a shared redis backend, then it's important that the `data-dir` is using a shared filesystem between hosts.
+Atlantis, by default, stores all locking and Terraform plans locally on disk under the `--data-dir` directory (defaults to `~/.atlantis`). To run multiple Atlantis hosts (for example several Kubernetes replicas) behind one load balancer:
+
+- Use a shared Redis backend (`--locking-db-type=redis`). BoltDB can only be opened by one process. With Redis, Atlantis also keeps its per-pull-request working dir locks in Redis, so a command on one host and a command on another host can't run on the same pull request at the same time.
+- Put the `data-dir` on a filesystem shared by all hosts (for example a `ReadWriteMany` volume), so a plan made on one host can be applied from another.
+- Give hosts time to finish running commands on shutdown. On `SIGTERM`, Atlantis stops accepting new commands and waits for running ones to complete, so set a termination grace period longer than your longest `apply`.
 
 However, if you were to lose the data, all you would need to do is run `atlantis plan` again on the pull requests that are open. If someone tries to run `atlantis apply` after the data has been lost then they will get an error back, so they will have to re-plan anyway.
 

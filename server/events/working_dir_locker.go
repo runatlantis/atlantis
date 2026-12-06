@@ -62,25 +62,21 @@ type DefaultWorkingDirLocker struct {
 	// concurrently. It's only used for entry/exit to each function.
 	mutex sync.Mutex
 	// locks is a map of workspaces and their owning command metadata.
-	locks map[string]workingDirLock
+	locks lockTable
 }
 
 // NewDefaultWorkingDirLocker is a constructor.
 func NewDefaultWorkingDirLocker() *DefaultWorkingDirLocker {
-	return &DefaultWorkingDirLocker{locks: make(map[string]workingDirLock)}
+	return &DefaultWorkingDirLocker{locks: make(lockTable)}
 }
 
 func (d *DefaultWorkingDirLocker) TryLock(repoFullName string, pullNum int, workspace string, path string, projectName string, cmdName command.Name, metadata WorkingDirLockMetadata) (func(), error) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	workspaceKey := d.workspaceKey(repoFullName, pullNum, workspace, path, projectName)
-	if currentLock, exists := d.locks[workspaceKey]; exists {
-		return func() {}, &workingDirLockError{
-			message: fmt.Sprintf("cannot run %q: the %s workspace at path %s is currently locked for this pull request by %q%s.\n"+
-				"Wait until the previous command is complete and try again", cmdName, workspace, path, currentLock.Command, formatCommitSuffix(currentLock)),
-			metadata: currentLock.WorkingDirLockMetadata,
-		}
+	workspaceKey := workingDirWorkspaceKey(repoFullName, pullNum, workspace, path, projectName)
+	if err := d.locks.workspaceConflict(workspaceKey, workspace, path, cmdName); err != nil {
+		return func() {}, err
 	}
 	d.locks[workspaceKey] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
 	return func() {
@@ -92,18 +88,10 @@ func (d *DefaultWorkingDirLocker) TryLockPull(repoFullName string, pullNum int, 
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	pullKey := d.pullKey(repoFullName, pullNum)
-	if currentLock, exists := d.locks[pullKey]; exists {
-		return func() {}, d.pullLockError(repoFullName, pullNum, cmdName, currentLock)
+	if err := d.locks.pullConflict(repoFullName, pullNum, cmdName, metadata); err != nil {
+		return func() {}, err
 	}
-	currentLock, exists := d.findCommandLock(repoFullName, pullNum, command.Plan, metadata.HeadCommit)
-	if !exists && metadata.HeadCommit != "" {
-		currentLock, exists = d.findCommandLock(repoFullName, pullNum, command.Plan, "")
-	}
-	if exists {
-		return func() {}, d.pullLockError(repoFullName, pullNum, cmdName, currentLock)
-	}
-	d.locks[pullKey] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
+	d.locks[workingDirPullKey(repoFullName, pullNum)] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
 	return func() {
 		d.unlockPull(repoFullName, pullNum)
 	}, nil
@@ -113,15 +101,51 @@ func (d *DefaultWorkingDirLocker) HasCommandLock(repoFullName string, pullNum in
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	_, exists := d.findCommandLock(repoFullName, pullNum, cmdName, "")
+	_, exists := d.locks.findCommandLock(repoFullName, pullNum, cmdName, "")
 	return exists
 }
 
-func (d *DefaultWorkingDirLocker) findCommandLock(repoFullName string, pullNum int, cmdName command.Name, headCommit string) (workingDirLock, bool) {
-	prefix := d.pullLockPrefix(repoFullName, pullNum)
+// lockTable maps lock keys (see workingDirWorkspaceKey and workingDirPullKey)
+// to the command holding them. It holds the conflict rules shared by every
+// WorkingDirLocker implementation, so the in-memory and the Redis-backed
+// lockers make the same decisions and return the same errors.
+type lockTable map[string]workingDirLock
+
+// workspaceConflict returns the error to show on the pull request when
+// workspaceKey is already locked, or nil when it is free.
+func (t lockTable) workspaceConflict(workspaceKey string, workspace string, path string, cmdName command.Name) error {
+	currentLock, exists := t[workspaceKey]
+	if !exists {
+		return nil
+	}
+	return &workingDirLockError{
+		message: fmt.Sprintf("cannot run %q: the %s workspace at path %s is currently locked for this pull request by %q%s.\n"+
+			"Wait until the previous command is complete and try again", cmdName, workspace, path, currentLock.Command, formatCommitSuffix(currentLock)),
+		metadata: currentLock.WorkingDirLockMetadata,
+	}
+}
+
+// pullConflict returns the error to show on the pull request when a
+// pull-level lock for cmdName cannot be taken, or nil when it can.
+func (t lockTable) pullConflict(repoFullName string, pullNum int, cmdName command.Name, metadata WorkingDirLockMetadata) error {
+	if currentLock, exists := t[workingDirPullKey(repoFullName, pullNum)]; exists {
+		return t.pullLockError(repoFullName, pullNum, cmdName, currentLock)
+	}
+	currentLock, exists := t.findCommandLock(repoFullName, pullNum, command.Plan, metadata.HeadCommit)
+	if !exists && metadata.HeadCommit != "" {
+		currentLock, exists = t.findCommandLock(repoFullName, pullNum, command.Plan, "")
+	}
+	if exists {
+		return t.pullLockError(repoFullName, pullNum, cmdName, currentLock)
+	}
+	return nil
+}
+
+func (t lockTable) findCommandLock(repoFullName string, pullNum int, cmdName command.Name, headCommit string) (workingDirLock, bool) {
+	prefix := workingDirPullLockPrefix(repoFullName, pullNum)
 	var match workingDirLock
 	var matchKey string
-	for key, currentLock := range d.locks {
+	for key, currentLock := range t {
 		if strings.HasPrefix(key, prefix) && currentLock.Command == cmdName && (headCommit == "" || currentLock.HeadCommit == headCommit) && (matchKey == "" || key < matchKey) {
 			match = currentLock
 			matchKey = key
@@ -130,13 +154,13 @@ func (d *DefaultWorkingDirLocker) findCommandLock(repoFullName string, pullNum i
 	return match, matchKey != ""
 }
 
-func (d *DefaultWorkingDirLocker) pullLockError(repoFullName string, pullNum int, cmdName command.Name, currentLock workingDirLock) error {
+func (t lockTable) pullLockError(repoFullName string, pullNum int, cmdName command.Name, currentLock workingDirLock) error {
 	metadata := currentLock.WorkingDirLockMetadata
 	metadata.JobURL = ""
 	jobURLs := make(map[string]struct{})
-	prefix := d.pullLockPrefix(repoFullName, pullNum)
-	pullKey := d.pullKey(repoFullName, pullNum)
-	for key, lock := range d.locks {
+	prefix := workingDirPullLockPrefix(repoFullName, pullNum)
+	pullKey := workingDirPullKey(repoFullName, pullNum)
+	for key, lock := range t {
 		if key != pullKey && strings.HasPrefix(key, prefix) && lock.Command == currentLock.Command && lock.HeadCommit == currentLock.HeadCommit && lock.JobURL != "" {
 			jobURLs[lock.JobURL] = struct{}{}
 		}
@@ -188,7 +212,7 @@ func (d *DefaultWorkingDirLocker) UnlockByPull(repoFullName string, pullNum int)
 	defer d.mutex.Unlock()
 
 	// Find and remove all locks for this pull request
-	prefix := d.pullLockPrefix(repoFullName, pullNum)
+	prefix := workingDirPullLockPrefix(repoFullName, pullNum)
 	for key := range d.locks {
 		if strings.HasPrefix(key, prefix) {
 			delete(d.locks, key)
@@ -201,25 +225,24 @@ func (d *DefaultWorkingDirLocker) unlock(repoFullName string, pullNum int, works
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	workspaceKey := d.workspaceKey(repoFullName, pullNum, workspace, path, projectName)
-	delete(d.locks, workspaceKey)
+	delete(d.locks, workingDirWorkspaceKey(repoFullName, pullNum, workspace, path, projectName))
 }
 
 func (d *DefaultWorkingDirLocker) unlockPull(repoFullName string, pullNum int) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	delete(d.locks, d.pullKey(repoFullName, pullNum))
+	delete(d.locks, workingDirPullKey(repoFullName, pullNum))
 }
 
-func (d *DefaultWorkingDirLocker) workspaceKey(repo string, pull int, workspace string, path string, projectName string) string {
-	return strings.TrimRight(fmt.Sprintf("%s%s/%s/%s", d.pullLockPrefix(repo, pull), workspace, path, projectName), "/")
+func workingDirWorkspaceKey(repo string, pull int, workspace string, path string, projectName string) string {
+	return strings.TrimRight(fmt.Sprintf("%s%s/%s/%s", workingDirPullLockPrefix(repo, pull), workspace, path, projectName), "/")
 }
 
-func (d *DefaultWorkingDirLocker) pullKey(repo string, pull int) string {
-	return d.pullLockPrefix(repo, pull) + ".pull"
+func workingDirPullKey(repo string, pull int) string {
+	return workingDirPullLockPrefix(repo, pull) + ".pull"
 }
 
-func (d *DefaultWorkingDirLocker) pullLockPrefix(repo string, pull int) string {
+func workingDirPullLockPrefix(repo string, pull int) string {
 	return fmt.Sprintf("%d:%s/%d/", len(repo), repo, pull)
 }

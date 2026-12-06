@@ -501,6 +501,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	var lockingClient locking.Locker
 	var applyLockingClient locking.ApplyLocker
 	var database db.Database
+	var redisDB *redis.RedisDB
 
 	switch dbtype := userConfig.LockingDBType; dbtype {
 	case "redis":
@@ -520,7 +521,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		default:
 			logger.Info("Utilizing Redis DB in single-node mode, host: %s, port: %d", userConfig.RedisHost, userConfig.RedisPort)
 		}
-		database, err = redis.NewWithConfig(redis.Config{
+		redisDB, err = redis.NewWithConfig(redis.Config{
 			Hostname:           userConfig.RedisHost,
 			Port:               userConfig.RedisPort,
 			Password:           userConfig.RedisPassword,
@@ -533,6 +534,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
+		database = redisDB
 	case "boltdb":
 		logger.Info("Utilizing BoltDB")
 		database, err = boltdb.New(userConfig.DataDir)
@@ -551,7 +553,14 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	disableGlobalApplyLock := userConfig.DisableGlobalApplyLock
 
 	applyLockingClient = locking.NewApplyClient(database, disableApply, disableGlobalApplyLock)
-	workingDirLocker := events.NewDefaultWorkingDirLocker()
+	// With a Redis locking database, several Atlantis instances can share one
+	// data dir, so commands on the same pull request must be serialized across
+	// instances and not only inside this process.
+	var workingDirLocker events.WorkingDirLocker = events.NewDefaultWorkingDirLocker()
+	if redisDB != nil {
+		logger.Info("Using Redis for working dir locks so multiple Atlantis instances can share the data dir")
+		workingDirLocker = events.NewRedisWorkingDirLocker(redisDB.Client(), logger)
+	}
 
 	var workingDir events.WorkingDir = &events.FileWorkspace{
 		DataDir:           userConfig.DataDir,
