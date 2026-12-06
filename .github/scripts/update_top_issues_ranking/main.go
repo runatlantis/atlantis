@@ -185,8 +185,8 @@ func run(ctx context.Context, opts options, token string, out io.Writer) error {
 		return err
 	}
 
-	_, _, err = client.Issues.Edit(ctx, opts.Owner, opts.Repo, opts.IssueNumber, &github.IssueRequest{
-		Body: github.Ptr(body),
+	_, _, err = client.Issues.Update(ctx, opts.Owner, opts.Repo, opts.IssueNumber, github.UpdateIssueRequest{
+		Body: &body,
 	})
 	if err != nil {
 		return fmt.Errorf("updating issue #%d: %w", opts.IssueNumber, err)
