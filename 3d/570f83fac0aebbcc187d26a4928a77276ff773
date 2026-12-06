@@ -1,0 +1,112 @@
+.github/scripts/update_top_issues_ranking/go.mod
+  h_9df9c32c3f321d 5
+.github/scripts/update_top_issues_ranking/go.sum
+  h_9df9c32c3f321d 4-5
+.github/scripts/update_top_issues_ranking/main.go
+  h_9df9c32c3f321d 21,188-189
+.github/workflows/atlantis-image.yml
+  h_9df9c32c3f321d 36,75,216,269
+.github/workflows/code-coverage.yml
+  h_9df9c32c3f321d 50,100
+.github/workflows/codeql.yml
+  h_9df9c32c3f321d 44,73,136
+.github/workflows/go-lint.yml
+  h_9df9c32c3f321d 31,54,92
+.github/workflows/labeler.yml
+  h_9df9c32c3f321d 20
+.github/workflows/markdown-lint.yml
+  h_9df9c32c3f321d 29,51,83
+.github/workflows/pr-lint.yml
+  h_9df9c32c3f321d 16
+.github/workflows/release.yml
+  h_9df9c32c3f321d 14
+.github/workflows/renovate-config.yml
+  h_9df9c32c3f321d 20
+.github/workflows/stale.yml
+  h_9df9c32c3f321d 13
+.github/workflows/test.yml
+  h_9df9c32c3f321d 39,67,132,142,194
+.github/workflows/testing-env-image.yml
+  h_9df9c32c3f321d 29,49,93
+.github/workflows/translate-docs.yml
+  h_9df9c32c3f321d 49
+.github/workflows/update-top-issues-ranking.yml
+  h_9df9c32c3f321d 19
+.github/workflows/website.yml
+  h_9df9c32c3f321d 31,63,155
+.oss-scanner/Dockerfile
+  h_9df9c32c3f321d 14
+Dockerfile
+  h_9df9c32c3f321d 4,68
+e2e/github.go
+  h_9df9c32c3f321d 19,158,202,214-215,296
+e2e/go.mod
+  h_9df9c32c3f321d 7
+e2e/go.sum
+  h_9df9c32c3f321d 14-15
+go.mod
+  h_9df9c32c3f321d 25,61
+go.sum
+  h_9df9c32c3f321d 268-269,533-534
+server/controllers/events/events_controller.go
+  h_9df9c32c3f321d 19
+server/controllers/events/events_controller_e2e_test.go
+  h_9df9c32c3f321d 20,1802-1804,1807-1808,1810-1811,1815-1816,1818,1821
+server/controllers/events/events_controller_test.go
+  h_9df9c32c3f321d 20
+server/controllers/events/github_request_validator.go
+  h_9df9c32c3f321d 13
+server/core/config/parser_validator.go
+  h_9df9c32c3f321d 22,179-181
+server/core/config/parser_validator_test.go
+  h_9df9c32c3f321d 96,101
+server/events/apply_command_runner_test.go
+  h_9df9c32c3f321d 13,74,1718,1793
+server/events/command_runner.go
+  h_9df9c32c3f321d 15
+server/events/command_runner_test.go
+  h_9df9c32c3f321d 25,839,871,914,1039,1109,1185,1207,1232,1265,1940,2028,2081,2086,2123,2147,2171,2197,2450,2511,2613,2639,2786,2835
+server/events/event_parser.go
+  h_9df9c32c3f321d 20
+server/events/event_parser_test.go
+  h_9df9c32c3f321d 17,63-65,68,166-167,175
+server/events/mocks/mock_event_parsing.go
+  h_9df9c32c3f321d 9
+server/events/mocks/mock_github_pull_getter.go
+  h_9df9c32c3f321d 7
+server/events/plan_command_runner_test.go
+  h_9df9c32c3f321d 14,548
+server/events/vcs/github/client.go
+  h_9df9c32c3f321d 21,241-242,269-270,1063-1065,1345
+server/events/vcs/github/credentials.go
+  h_9df9c32c3f321d 17
+server/events/vcs/github/credentials_test.go
+  h_9df9c32c3f321d 13
+server/events/vcs/github/instrumented_client.go
+  h_9df9c32c3f321d 7
+server/events/vcs/github/mocks/mock_github_pull_request_getter.go
+  h_9df9c32c3f321d 7
+server/events/vcs/github/testdata/fixtures.go
+  h_9df9c32c3f321d 16,21,25,30-31,35,37,39,41,43-45,49-52
+server/i18n/i18n.go
+  h_9df9c32c3f321d 17,238-240
+server/utils/yaml.go
+  h_9df9c32c3f321d 1-29
+testdrive/github.go
+  h_9df9c32c3f321d 12,26,51-52,57,80-84
+testdrive/testdrive.go
+  h_9df9c32c3f321d 23
+testing/Dockerfile
+  h_9df9c32c3f321d 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3d570f83fac0aebbcc187d26a4928a77276ff773",
+  "prompts": {},
+  "humans": {
+    "h_9df9c32c3f321d": {
+      "author": "Rui Chen <rui@chenrui.dev>"
+    }
+  }
+}
