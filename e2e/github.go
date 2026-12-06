@@ -199,7 +199,7 @@ func (g GithubClient) CreatePullRequest(ctx context.Context, title, branchName s
 	head := fmt.Sprintf("%s:%s", g.ownerName, branchName)
 	body := ""
 	base := "main"
-	newPullRequest := &github.NewPullRequest{Title: &title, Head: &head, Body: &body, Base: &base}
+	newPullRequest := github.CreatePullRequest{Title: &title, Head: head, Body: &body, Base: base}
 
 	pull, _, err := g.client.PullRequests.Create(ctx, g.ownerName, g.repoName, newPullRequest)
 	if err != nil {
@@ -211,8 +211,8 @@ func (g GithubClient) CreatePullRequest(ctx context.Context, title, branchName s
 
 // PostPRComment posts an issue comment on the pull request.
 func (g GithubClient) PostPRComment(ctx context.Context, pullNumber int, body string) error {
-	_, _, err := g.client.Issues.CreateComment(ctx, g.ownerName, g.repoName, pullNumber, &github.IssueComment{
-		Body: github.Ptr(body),
+	_, _, err := g.client.Issues.CreateComment(ctx, g.ownerName, g.repoName, pullNumber, github.IssueCommentRequest{
+		Body: body,
 	})
 	if err != nil {
 		return fmt.Errorf("creating PR comment: %w", err)

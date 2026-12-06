@@ -238,8 +238,8 @@ func (g *Client) CreateComment(logger logging.SimpleLogging, repo models.Repo, p
 	logger.Debug("Creating comment on GitHub pull request %d", pullNum)
 
 	comments := common.SplitComment(logger, comment, maxCommentLength, g.maxCommentsPerCommand, command)
-	for i := range comments {
-		_, resp, err := g.client.Issues.CreateComment(g.ctx, repo.Owner, repo.Name, pullNum, &github.IssueComment{Body: &comments[i]})
+	for _, comment := range comments {
+		_, resp, err := g.client.Issues.CreateComment(g.ctx, repo.Owner, repo.Name, pullNum, github.IssueCommentRequest{Body: comment})
 		if resp != nil {
 			logger.Debug("POST /repos/%v/%v/issues/%d/comments returned: %v", repo.Owner, repo.Name, pullNum, resp.StatusCode)
 		}
@@ -1342,7 +1342,7 @@ func (g *Client) GetPullLabels(logger logging.SimpleLogging, repo models.Repo, p
 	var labels []string
 
 	for _, label := range pullDetails.Labels {
-		labels = append(labels, *label.Name)
+		labels = append(labels, label.Name)
 	}
 
 	return labels, nil

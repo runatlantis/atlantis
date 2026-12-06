@@ -23,7 +23,7 @@ type Client struct {
 
 // CreateFork forks a GitHub repo into the user's account that is authenticated.
 func (g *Client) CreateFork(owner string, repoName string) error {
-	_, _, err := g.client.Repositories.CreateFork(g.ctx, owner, repoName, nil)
+	_, _, err := g.client.Repositories.CreateFork(g.ctx, owner, repoName, github.CreateForkRequest{})
 	// The GitHub client returns an error even though the fork was successful.
 	// In order to figure out the exact error we will need to check the message.
 	if err != nil && !strings.Contains(err.Error(), "job scheduled on GitHub side; try again later") {
@@ -77,11 +77,11 @@ func (g *Client) CreatePullRequest(ownerName string, repoName string, head strin
 	}
 
 	// If not, create it.
-	newPullRequest := &github.NewPullRequest{
+	newPullRequest := github.CreatePullRequest{
 		Title: github.Ptr("Welcome to Atlantis!"),
-		Head:  github.Ptr(head),
+		Head:  head,
 		Body:  github.Ptr(pullRequestBody),
-		Base:  github.Ptr(base),
+		Base:  base,
 	}
 	pull, _, err := g.client.PullRequests.Create(g.ctx, ownerName, repoName, newPullRequest)
 	if err != nil {
