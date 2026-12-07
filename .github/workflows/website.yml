@@ -28,7 +28,7 @@ jobs:
     outputs:
       should-run-website-check: ${{ steps.changes.outputs.src == 'true' }}
     if: github.event.pull_request.draft == false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
@@ -60,7 +60,7 @@ jobs:
     needs: [changes]
     if: github.event.pull_request.draft == false && needs.changes.outputs.should-run-website-check == 'true'
     name: Website Check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
@@ -121,7 +121,7 @@ jobs:
       - name: setup npm
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: 'npm'
 
       - name: run http-server
@@ -152,7 +152,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.should-run-website-check == 'false'
     name: Website Check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1

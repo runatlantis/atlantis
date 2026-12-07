@@ -36,7 +36,7 @@ jobs:
     outputs:
       should-run-tests: ${{ steps.changes.outputs.go == 'true' }}
     if: github.event.pull_request.draft == false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
@@ -64,7 +64,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.should-run-tests == 'true'
     name: Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Use latest testing environment for automatic updates
     # Previous: ghcr.io/runatlantis/testing-env:latest@sha256:725981e9090c977f8055f5ec5ba7a63430a8f0337ab955978e6b8cc2cd0236c3
     container: ghcr.io/runatlantis/testing-env:latest@sha256:dc683c36e7fb8f26fcc8628fdcf328f42d3b1903e130aebb8484223fbdedfd98
@@ -90,7 +90,7 @@ jobs:
       ###########################################################
       - name: Slack failure notification
         if: ${{ github.ref == 'refs/heads/main' && failure() }}
-        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           payload: |
             {
@@ -129,7 +129,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.should-run-tests == 'false'
     name: Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
@@ -139,7 +139,7 @@ jobs:
       - run: 'echo "No build required"'
 
   e2e-github:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Every run shares the atlantis-tests repo, so concurrent runs autoplan
     # each other's PRs and collide on project locks. Run one at a time.
     concurrency:
@@ -191,7 +191,7 @@ jobs:
           make build-service
           ./scripts/e2e.sh
   e2e-gitlab:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Every run shares the atlantis-tests repo, so concurrent runs autoplan
     # each other's MRs and collide on project locks. Run one at a time.
     concurrency:

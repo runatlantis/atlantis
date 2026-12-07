@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/runatlantis/atlantis/server/utils"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -232,6 +233,9 @@ func parseCatalog(data []byte) (loadedCatalog catalog, retErr error) {
 			c.CommandTitles = make(map[string]string)
 			return c, nil
 		}
+		return catalog{}, err
+	}
+	if err := utils.ValidateYAMLMappingKeys(&node); err != nil {
 		return catalog{}, err
 	}
 	if err := node.Load(&c, yaml.WithKnownFields()); err != nil {
