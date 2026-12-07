@@ -14,6 +14,9 @@
     'main',
     '/^release-.*/',
   ],
+  ignorePaths: [
+    'server/controllers/events/testdata/**',
+  ],
   platformAutomerge: true,
   labels: [
     'dependencies',
