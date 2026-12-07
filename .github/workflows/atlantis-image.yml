@@ -249,9 +249,18 @@ jobs:
           target: ${{ matrix.image_type }}
 
       - name: "Setup Goss"
-        uses: e1himself/goss-installation-action@3b8340a7c772f8064444f48b0df4c2a80d2e50fc # v1.3.0
-        with:
-          version: "v0.4.7"
+        run: |
+          mkdir -p "$RUNNER_TEMP/goss-bin"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$RUNNER_TEMP/goss-bin/goss" \
+            https://github.com/goss-org/goss/releases/download/v0.4.7/goss-linux-amd64
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$RUNNER_TEMP/goss-bin/dgoss" \
+            https://raw.githubusercontent.com/goss-org/goss/v0.4.7/extras/dgoss/dgoss
+          echo "1206cc17af6d529baefae79c0cad6383c75f3cc68dc152632d393be827b13d5f  $RUNNER_TEMP/goss-bin/goss" | sha256sum --check
+          echo "7ee35d6ccbe1440eb2a08984a43e8b3742f2e849abdc0d7384ac08de55682d7c  $RUNNER_TEMP/goss-bin/dgoss" | sha256sum --check
+          chmod 755 "$RUNNER_TEMP/goss-bin/goss" "$RUNNER_TEMP/goss-bin/dgoss"
+          echo "$RUNNER_TEMP/goss-bin" >> "$GITHUB_PATH"
 
       - name: Execute Goss tests
         run: |
