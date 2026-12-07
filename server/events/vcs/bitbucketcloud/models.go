@@ -86,7 +86,7 @@ type PullRequest struct {
 	Participants []Participant `json:"participants,omitempty" validate:"required"`
 	Links        *Links        `json:"links,omitempty" validate:"required"`
 	State        *string       `json:"state,omitempty" validate:"required"`
-	Author       *Author       `jsonN:"author,omitempty" validate:"required"`
+	Author       *Author       `json:"author,omitempty"`
 }
 
 type Summary struct {
@@ -124,4 +124,6 @@ type CommentContent struct {
 }
 type Author struct {
 	UUID *string `json:"uuid,omitempty" validate:"required"`
+	// AccountID is the Atlassian account ID of the pull request author.
+	AccountID *string `json:"account_id,omitempty"`
 }

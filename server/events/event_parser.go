@@ -465,6 +465,15 @@ func (e *EventParser) parseCommonBitbucketCloudEventData(event bitbucketcloud.Co
 		return
 	}
 
+	// The actor is whoever triggered the webhook (e.g. the commenter or
+	// whoever pushed), not necessarily the pull request author. Prefer the
+	// author reported on the pull request itself, falling back to the actor
+	// when the payload omits it.
+	pullAuthor := *event.Actor.AccountID
+	if event.PullRequest.Author != nil && event.PullRequest.Author.AccountID != nil && *event.PullRequest.Author.AccountID != "" {
+		pullAuthor = *event.PullRequest.Author.AccountID
+	}
+
 	pull = models.PullRequest{
 		Num:        *event.PullRequest.ID,
 		Body:       bitbucketCloudPullRequestBody(event.PullRequest),
@@ -472,7 +481,7 @@ func (e *EventParser) parseCommonBitbucketCloudEventData(event bitbucketcloud.Co
 		URL:        *event.PullRequest.Links.HTML.HREF,
 		HeadBranch: *event.PullRequest.Source.Branch.Name,
 		BaseBranch: *event.PullRequest.Destination.Branch.Name,
-		Author:     *event.Actor.AccountID,
+		Author:     pullAuthor,
 		State:      prState,
 		BaseRepo:   baseRepo,
 	}
@@ -886,6 +895,15 @@ func (e *EventParser) parseCommonBitbucketServerEventData(event bitbucketserver.
 		return
 	}
 
+	// The actor is whoever triggered the webhook (e.g. the commenter or
+	// whoever pushed), not necessarily the pull request author. Prefer the
+	// author reported on the pull request itself, falling back to the actor
+	// when the payload omits it.
+	pullAuthor := *event.Actor.Username
+	if event.PullRequest.Author != nil && event.PullRequest.Author.User != nil && event.PullRequest.Author.User.Name != nil && *event.PullRequest.Author.User.Name != "" {
+		pullAuthor = *event.PullRequest.Author.User.Name
+	}
+
 	pull = models.PullRequest{
 		Num:        *event.PullRequest.ID,
 		Body:       bitbucketServerPullRequestBody(event.PullRequest),
@@ -893,7 +911,7 @@ func (e *EventParser) parseCommonBitbucketServerEventData(event bitbucketserver.
 		URL:        fmt.Sprintf("%s/projects/%s/repos/%s/pull-requests/%d", e.BitbucketServerURL, *event.PullRequest.ToRef.Repository.Project.Key, *event.PullRequest.ToRef.Repository.Slug, *event.PullRequest.ID),
 		HeadBranch: *event.PullRequest.FromRef.DisplayID,
 		BaseBranch: *event.PullRequest.ToRef.DisplayID,
-		Author:     *event.Actor.Username,
+		Author:     pullAuthor,
 		State:      prState,
 		BaseRepo:   baseRepo,
 	}
