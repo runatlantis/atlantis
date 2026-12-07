@@ -17,7 +17,7 @@
   "overrides": {
     "minimatch": "^11.0.0",
     "markdown-it": "^14.2.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "katex": "^0.18.2",
     "vitepress": {
       "vite": "^8.3.4"
