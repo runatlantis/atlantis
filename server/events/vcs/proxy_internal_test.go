@@ -90,12 +90,27 @@ func TestClientProxy(t *testing.T) {
 	require.Equal(t, "status", client.statusName)
 	require.Equal(t, []string{"ignore"}, client.ignored)
 
-	configured := NewClientProxy(client, client, client, client, client, client)
-	for _, host := range []models.VCSHostType{models.Github, models.Gitlab, models.BitbucketCloud, models.BitbucketServer, models.AzureDevops, models.Gitea} {
-		repo.VCSHost.Type = host
-		got, err := configured.PullIsApproved(logger, repo, pull)
-		require.NoError(t, err)
-		require.True(t, got.IsApproved)
+	for _, tc := range []struct {
+		name        string
+		host        models.VCSHostType
+		clientIndex int
+	}{
+		{"GitHub", models.Github, 0},
+		{"GitLab", models.Gitlab, 1},
+		{"Bitbucket Cloud", models.BitbucketCloud, 2},
+		{"Bitbucket Server", models.BitbucketServer, 3},
+		{"Azure DevOps", models.AzureDevops, 4},
+		{"Gitea", models.Gitea, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clients := [6]Client{}
+			clients[tc.clientIndex] = client
+			configured := NewClientProxy(clients[0], clients[1], clients[2], clients[3], clients[4], clients[5])
+			repo.VCSHost.Type = tc.host
+			got, err := configured.PullIsApproved(logger, repo, pull)
+			require.NoError(t, err)
+			require.True(t, got.IsApproved)
+		})
 	}
 	for _, host := range []models.VCSHostType{models.Gitlab, models.BitbucketCloud, models.BitbucketServer, models.AzureDevops, models.Gitea} {
 		repo.VCSHost.Type = host
