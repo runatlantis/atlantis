@@ -1,10 +1,10 @@
 module github.com/runatlantis/atlantis/e2e
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/bradleyfalzon/ghinstallation/v2 v2.18.0
-	github.com/google/go-github/v88 v88.0.0
+	github.com/google/go-github/v93 v93.0.0
 	github.com/hashicorp/go-multierror v1.1.1
 	gitlab.com/gitlab-org/api/client-go v0.161.1
 )

@@ -41,11 +41,12 @@ func assertStateShowStepRunnerRunsCommand(t *testing.T, args, want []string, ext
 	def := version.Must(version.NewVersion("1.10.0"))
 	project := version.Must(version.NewVersion("1.11.1"))
 	distributionName := "opentofu"
-	distribution := tf.NewDistribution(distributionName)
+	defaultDistribution := tf.NewDistribution("terraform", "", tf.APIAuth{})
+	distribution := tf.SelectDistribution(defaultDistribution, &distributionName)
 	ctx := command.ProjectContext{Log: logging.NewNoopLogger(t), CommandName: command.StateShow, Workspace: "production", CommentArgs: args, TerraformVersion: project, TerraformDistribution: &distributionName}
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "list"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("* production\n", nil)
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq(want), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("result", nil)
-	runner := runtime.NewStateShowStepRunner(executor, tf.NewDistribution("terraform"), def)
+	runner := runtime.NewStateShowStepRunner(executor, defaultDistribution, def)
 	out, err := runner.Run(ctx, extraArgs, dir, nil)
 	Ok(t, err)
 	Equals(t, "result", out)
@@ -62,7 +63,7 @@ func assertStateShowStepRunnerUsesDefaults(t *testing.T, args, want []string) {
 	executor := mocks.NewMockClient()
 	dir := t.TempDir()
 	tfVersion := version.Must(version.NewVersion("1.11.1"))
-	distribution := tf.NewDistribution("terraform")
+	distribution := tf.NewDistribution("terraform", "", tf.APIAuth{})
 	ctx := command.ProjectContext{Log: logging.NewNoopLogger(t), CommandName: command.StateShow, Workspace: "default", CommentArgs: args}
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "list"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("* default\n", nil)
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq(want), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("result", nil)

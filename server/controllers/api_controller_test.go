@@ -5851,7 +5851,7 @@ type apiTeamAuthorizationRunner struct {
 	calls  int
 }
 
-func (r *apiTeamAuthorizationRunner) Run(ctx models.TeamAllowlistCheckerContext, _, _, _ string) (string, error) {
+func (r *apiTeamAuthorizationRunner) Run(ctx models.TeamAllowlistCheckerContext, _ string, _ []string) (string, error) {
 	if !ctx.API || ctx.CommandName == "" || ctx.ProjectName != "app" {
 		return "", fmt.Errorf("missing API authorization context")
 	}

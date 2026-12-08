@@ -30,11 +30,8 @@ func (p *stateShowStepRunner) Run(ctx command.ProjectContext, extraArgs []string
 	if len(extraArgs) > 0 {
 		ctx.ExpandableArgs = extraArgs
 	}
-	tfDistribution := p.defaultTFDistribution
+	tfDistribution := terraform.SelectDistribution(p.defaultTFDistribution, ctx.TerraformDistribution)
 	tfVersion := p.defaultTFVersion
-	if ctx.TerraformDistribution != nil {
-		tfDistribution = terraform.NewDistribution(*ctx.TerraformDistribution)
-	}
 	if ctx.TerraformVersion != nil {
 		tfVersion = ctx.TerraformVersion
 	}
