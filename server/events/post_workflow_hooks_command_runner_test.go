@@ -713,9 +713,13 @@ func TestRunPostHooks_MatchesExactCommands(t *testing.T) {
 			hook := &valid.WorkflowHook{RunCommand: "echo hook", Commands: tc.commands}
 			postWh.GlobalCfg = valid.GlobalCfg{Repos: []valid.Repo{{ID: testdata.GithubRepo.ID(), PostWorkflowHooks: []*valid.WorkflowHook{hook}}}}
 			When(postWhWorkingDirLocker.TryLock(Any[string](), Any[int](), Any[string](), Any[string](), Any[string](), Any[command.Name](), Any[events.WorkingDirLockMetadata]())).ThenReturn(func() {}, nil)
+			When(postWhWorkingDirLocker.TryLockCheckout(pull.BaseRepo.FullName, pull.Num, events.DefaultWorkspace, tc.name, events.WorkingDirLockMetadataForPull(pull))).ThenReturn(func() {}, nil)
 			When(postWhWorkingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn("checkout", nil)
 			When(whPostWorkflowHookRunner.Run(Any[models.WorkflowHookCommandContext](), Any[string](), Any[string](), Any[string](), Any[string]())).ThenReturn("", "", nil)
 			Ok(t, postWh.RunPostHooks(ctx, &events.CommentCommand{Name: tc.name}))
+			if tc.name.IsInspection() {
+				postWhWorkingDirLocker.VerifyWasCalledOnce().TryLockCheckout(pull.BaseRepo.FullName, pull.Num, events.DefaultWorkspace, tc.name, events.WorkingDirLockMetadataForPull(pull))
+			}
 			if tc.want {
 				whPostWorkflowHookRunner.VerifyWasCalledOnce().Run(Any[models.WorkflowHookCommandContext](), Eq("echo hook"), Any[string](), Any[string](), Eq("checkout"))
 			} else {

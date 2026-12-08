@@ -297,8 +297,15 @@ func (a *APIController) apiRunInspection(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	ctx.TeamAllowlistChecker = a.TeamAllowlistChecker
-	if err := command.ValidateInspectionArgs(name, request.Arguments); err != nil {
-		a.apiReportLegacyError(w, http.StatusBadRequest, err)
+	for _, arg := range request.Arguments {
+		if strings.HasPrefix(arg, "-") {
+			a.apiReportLegacyError(w, http.StatusBadRequest, fmt.Errorf("inspection commands only accept positional Terraform arguments"))
+			return
+		}
+	}
+	count, _ := name.CommandArgCount("")
+	if !count.IsMatchCount(len(request.Arguments)) {
+		a.apiReportLegacyError(w, http.StatusBadRequest, fmt.Errorf("usage: %s", name.DefaultUsage()))
 		return
 	}
 	if len(request.Projects) == 0 && len(request.Paths) == 0 {
@@ -605,7 +612,13 @@ func (a *APIController) apiSetup(ctx *command.Context, cmdName command.Name) (er
 	baseRepo := ctx.Pull.BaseRepo
 	headRepo := ctx.HeadRepo
 
-	unlockFn, err := a.WorkingDirLocker.TryLock(baseRepo.FullName, pull.Num, events.DefaultWorkspace, events.DefaultRepoRelDir, "", cmdName, events.WorkingDirLockMetadataForPull(pull))
+	metadata := events.WorkingDirLockMetadataForPull(pull)
+	var unlockFn func()
+	if cmdName.IsInspection() {
+		unlockFn, err = a.WorkingDirLocker.TryLockCheckout(baseRepo.FullName, pull.Num, events.DefaultWorkspace, cmdName, metadata)
+	} else {
+		unlockFn, err = a.WorkingDirLocker.TryLock(baseRepo.FullName, pull.Num, events.DefaultWorkspace, events.DefaultRepoRelDir, "", cmdName, metadata)
+	}
 	if err != nil {
 		return err
 	}

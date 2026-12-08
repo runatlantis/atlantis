@@ -54,7 +54,7 @@ func TestStateListAPIExecutesRequestedCommand(t *testing.T) {
 		ac, builder, runner := setup(t)
 		ac.AllowAPICommands = []command.Name{name}
 		ac.ProjectStateListCommandRunner = runner
-		var args []string
+		args := []string{"module.app", "aws_vpc.main"}
 		When(builder.BuildStateListCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(func(params []Param) ReturnValues {
 			cc := params[1].(*events.CommentCommand)
 			Equals(t, name, cc.Name)

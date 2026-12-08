@@ -23,7 +23,7 @@ func NewStateListStepRunner(terraformExecutor TerraformExec, defaultTfDistributi
 		defaultTFDistribution: defaultTfDistribution,
 		defaultTFVersion:      defaultTfVersion,
 	}
-	return NewWorkspaceStepRunnerDelegate(terraformExecutor, defaultTfDistribution, defaultTfVersion, runner)
+	return newInspectionWorkspaceStepRunner(terraformExecutor, defaultTfDistribution, defaultTfVersion, runner)
 }
 
 func (p *stateListStepRunner) Run(ctx command.ProjectContext, extraArgs []string, path string, envs map[string]string) (string, error) {

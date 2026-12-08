@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	version "github.com/hashicorp/go-version"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -158,8 +159,10 @@ func (h WorkflowHook) MatchesCommand(name string) bool {
 	if h.Commands == "" {
 		return true
 	}
-	for entry := range strings.SplitSeq(h.Commands, ",") {
-		if strings.TrimSpace(entry) == name {
+	for entry := range strings.FieldsFuncSeq(h.Commands, func(r rune) bool {
+		return r == ',' || r == ';' || unicode.IsSpace(r)
+	}) {
+		if entry == name {
 			return true
 		}
 	}

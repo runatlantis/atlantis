@@ -18,6 +18,7 @@ type workspaceStepRunnerDelegate struct {
 	defaultTfDistribution terraform.Distribution
 	defaultTfVersion      *version.Version
 	delegate              Runner
+	selectOnly            bool
 }
 
 func NewWorkspaceStepRunnerDelegate(terraformExecutor TerraformExec, defaultTfDistribution terraform.Distribution, defaultTfVersion *version.Version, delegate Runner) Runner {
@@ -26,6 +27,16 @@ func NewWorkspaceStepRunnerDelegate(terraformExecutor TerraformExec, defaultTfDi
 		defaultTfDistribution: defaultTfDistribution,
 		defaultTfVersion:      defaultTfVersion,
 		delegate:              delegate,
+	}
+}
+
+func newInspectionWorkspaceStepRunner(terraformExecutor TerraformExec, defaultTfDistribution terraform.Distribution, defaultTfVersion *version.Version, delegate Runner) Runner {
+	return &workspaceStepRunnerDelegate{
+		terraformExecutor:     terraformExecutor,
+		defaultTfDistribution: defaultTfDistribution,
+		defaultTfVersion:      defaultTfVersion,
+		delegate:              delegate,
+		selectOnly:            true,
 	}
 }
 
@@ -69,10 +80,31 @@ func (r *workspaceStepRunnerDelegate) switchWorkspace(ctx command.ProjectContext
 		workspaceCmd = "env"
 	}
 
+	if r.selectOnly && !runningZeroPointNine {
+		// The selected name can outlive its workspace. Check the backend's
+		// list before inspecting, including when TF_WORKSPACE is set.
+		output, err := r.terraformExecutor.RunCommandWithVersion(ctx, path, []string{workspaceCmd, "list"}, envs, tfDistribution, tfVersion, ctx.Workspace)
+		if err != nil {
+			return fmt.Errorf("listing workspaces: %w", err)
+		}
+		exists := false
+		for line := range strings.SplitSeq(output, "\n") {
+			switch strings.TrimSpace(line) {
+			case "* " + ctx.Workspace:
+				return nil
+			case ctx.Workspace:
+				exists = true
+			}
+		}
+		if !exists {
+			return fmt.Errorf("workspace %q does not exist", ctx.Workspace)
+		}
+	}
+
 	// Use `workspace show` to find out what workspace we're in now. If we're
 	// already in the right workspace then no need to switch. This will save us
 	// about ten seconds. This command is only available in > 0.10.
-	if !runningZeroPointNine {
+	if !runningZeroPointNine && !r.selectOnly {
 		workspaceShowOutput, err := r.terraformExecutor.RunCommandWithVersion(ctx, path, []string{workspaceCmd, "show"}, envs, tfDistribution, tfVersion, ctx.Workspace)
 		if err != nil {
 			return err
@@ -90,6 +122,9 @@ func (r *workspaceStepRunnerDelegate) switchWorkspace(ctx command.ProjectContext
 	// that's why we're running select here.
 	_, err := r.terraformExecutor.RunCommandWithVersion(ctx, path, []string{workspaceCmd, "select", ctx.Workspace}, envs, tfDistribution, tfVersion, ctx.Workspace)
 	if err != nil {
+		if r.selectOnly {
+			return fmt.Errorf("selecting workspace %q: %w", ctx.Workspace, err)
+		}
 		// If terraform workspace select fails we run terraform workspace
 		// new to create a new workspace automatically.
 		out, err := r.terraformExecutor.RunCommandWithVersion(ctx, path, []string{workspaceCmd, "new", ctx.Workspace}, envs, tfDistribution, tfVersion, ctx.Workspace)

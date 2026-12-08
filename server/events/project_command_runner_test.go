@@ -3031,6 +3031,10 @@ func (l *trackingWorkingDirLocker) TryLock(_ string, _ int, _ string, _ string, 
 	return func() { l.locked = false }, nil
 }
 
+func (l *trackingWorkingDirLocker) TryLockCheckout(repo string, pull int, workspace string, name command.Name, metadata events.WorkingDirLockMetadata) (func(), error) {
+	return l.TryLock(repo, pull, workspace, events.DefaultRepoRelDir, "", name, metadata)
+}
+
 func (l *trackingWorkingDirLocker) TryLockPull(string, int, command.Name, events.WorkingDirLockMetadata) (func(), error) {
 	l.locked = true
 	return func() { l.locked = false }, nil
@@ -5957,14 +5961,21 @@ func TestOutputProjectRunner_RunsConfiguredWorkflow(t *testing.T) {
 		When(working.GitReadLock(Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn(func() {})
 		step := mocks.NewMockStepRunner()
 		When(step.Run(Any[command.ProjectContext](), Any[[]string](), Any[string](), Any[map[string]string]())).ThenReturn("", nil)
-		runner := &events.DefaultProjectCommandRunner{WorkingDir: working, WorkingDirLocker: events.NewDefaultWorkingDirLocker(), OutputStepRunner: step, StateListStepRunner: step, StateShowStepRunner: step}
+		runner := &events.DefaultProjectCommandRunner{WorkingDir: working, WorkingDirLocker: events.NewDefaultWorkingDirLocker(), CommandRequirementHandler: &events.DefaultCommandRequirementHandler{}, OutputStepRunner: step, StateListStepRunner: step, StateShowStepRunner: step}
 		args := []string(nil)
 		if name == command.StateShow {
 			args = []string{"aws_instance.web"}
 		}
 		ctx := command.ProjectContext{CommandName: name, CommentArgs: args, Log: logging.NewNoopLogger(t), Workspace: "production", RepoRelDir: ".", Steps: []valid.Step{{StepName: name.String()}}}
-		// Nil status/lock dependencies ensure inspection uses neither plan/apply statuses nor persistent project locks.
+		// Inspection does not publish plan or apply statuses or persist a project lock.
 		run := runner.Output
+		ctx.PlanRequirements = []string{"approved"}
+		blocked := run(ctx)
+		Ok(t, blocked.Error)
+		Assert(t, strings.Contains(blocked.Failure, "must be approved"), "expected approval failure, got %q", blocked.Failure)
+		step.VerifyWasCalled(Never()).Run(Any[command.ProjectContext](), Any[[]string](), Any[string](), Any[map[string]string]())
+
+		ctx.PullReqStatus.ApprovalStatus.IsApproved = true
 		out := run(ctx)
 		Ok(t, out.Error)
 		Equals(t, "", out.Failure)
@@ -5984,14 +5995,21 @@ func TestStateListProjectRunner_RunsConfiguredWorkflow(t *testing.T) {
 		When(working.GitReadLock(Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn(func() {})
 		step := mocks.NewMockStepRunner()
 		When(step.Run(Any[command.ProjectContext](), Any[[]string](), Any[string](), Any[map[string]string]())).ThenReturn("", nil)
-		runner := &events.DefaultProjectCommandRunner{WorkingDir: working, WorkingDirLocker: events.NewDefaultWorkingDirLocker(), OutputStepRunner: step, StateListStepRunner: step, StateShowStepRunner: step}
+		runner := &events.DefaultProjectCommandRunner{WorkingDir: working, WorkingDirLocker: events.NewDefaultWorkingDirLocker(), CommandRequirementHandler: &events.DefaultCommandRequirementHandler{}, OutputStepRunner: step, StateListStepRunner: step, StateShowStepRunner: step}
 		args := []string(nil)
 		if name == command.StateShow {
 			args = []string{"aws_instance.web"}
 		}
 		ctx := command.ProjectContext{CommandName: name, CommentArgs: args, Log: logging.NewNoopLogger(t), Workspace: "production", RepoRelDir: ".", Steps: []valid.Step{{StepName: name.String()}}}
-		// Nil status/lock dependencies ensure inspection uses neither plan/apply statuses nor persistent project locks.
+		// Inspection does not publish plan or apply statuses or persist a project lock.
 		run := runner.StateList
+		ctx.PlanRequirements = []string{"approved"}
+		blocked := run(ctx)
+		Ok(t, blocked.Error)
+		Assert(t, strings.Contains(blocked.Failure, "must be approved"), "expected approval failure, got %q", blocked.Failure)
+		step.VerifyWasCalled(Never()).Run(Any[command.ProjectContext](), Any[[]string](), Any[string](), Any[map[string]string]())
+
+		ctx.PullReqStatus.ApprovalStatus.IsApproved = true
 		out := run(ctx)
 		Ok(t, out.Error)
 		Equals(t, "", out.Failure)
@@ -6011,14 +6029,21 @@ func TestStateShowProjectRunner_RunsConfiguredWorkflow(t *testing.T) {
 		When(working.GitReadLock(Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn(func() {})
 		step := mocks.NewMockStepRunner()
 		When(step.Run(Any[command.ProjectContext](), Any[[]string](), Any[string](), Any[map[string]string]())).ThenReturn("", nil)
-		runner := &events.DefaultProjectCommandRunner{WorkingDir: working, WorkingDirLocker: events.NewDefaultWorkingDirLocker(), OutputStepRunner: step, StateListStepRunner: step, StateShowStepRunner: step}
+		runner := &events.DefaultProjectCommandRunner{WorkingDir: working, WorkingDirLocker: events.NewDefaultWorkingDirLocker(), CommandRequirementHandler: &events.DefaultCommandRequirementHandler{}, OutputStepRunner: step, StateListStepRunner: step, StateShowStepRunner: step}
 		args := []string(nil)
 		if name == command.StateShow {
 			args = []string{"aws_instance.web"}
 		}
 		ctx := command.ProjectContext{CommandName: name, CommentArgs: args, Log: logging.NewNoopLogger(t), Workspace: "production", RepoRelDir: ".", Steps: []valid.Step{{StepName: name.String()}}}
-		// Nil status/lock dependencies ensure inspection uses neither plan/apply statuses nor persistent project locks.
+		// Inspection does not publish plan or apply statuses or persist a project lock.
 		run := runner.StateShow
+		ctx.PlanRequirements = []string{"approved"}
+		blocked := run(ctx)
+		Ok(t, blocked.Error)
+		Assert(t, strings.Contains(blocked.Failure, "must be approved"), "expected approval failure, got %q", blocked.Failure)
+		step.VerifyWasCalled(Never()).Run(Any[command.ProjectContext](), Any[[]string](), Any[string](), Any[map[string]string]())
+
+		ctx.PullReqStatus.ApprovalStatus.IsApproved = true
 		out := run(ctx)
 		Ok(t, out.Error)
 		Equals(t, "", out.Failure)

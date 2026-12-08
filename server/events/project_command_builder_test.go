@@ -6339,13 +6339,23 @@ func TestBuildOutputCommands_ConfiguredStagesWithoutPlans(t *testing.T) {
 				scope := metricstest.NewLoggingScope(t, logger, "inspection")
 				vcs := vcsmocks.NewMockClient()
 				u := defaultUserConfig
-				builder := events.NewProjectCommandBuilder(false, &config.ParserValidator{}, &events.DefaultProjectFinder{}, vcs, working, events.NewDefaultWorkingDirLocker(), valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{AllowAllRepoSettings: true}), &events.DefaultPendingPlanFinder{}, &events.CommentParser{ExecutableName: "atlantis"}, u.SkipCloneNoChanges, u.EnableRegExpCmd, u.EnableAutoMerge, u.EnableParallelPlan, u.EnableParallelApply, u.AutoDetectModuleFiles, u.AutoplanFileList, u.RestrictFileList, u.DefaultTFDistribution, u.SilenceNoProjects, u.IncludeGitUntrackedFiles, u.AutoDiscoverMode, scope, tfclientmocks.NewMockClient(), &runtime.LocalPlanStore{})
+				locker := events.NewDefaultWorkingDirLocker()
+				builder := events.NewProjectCommandBuilder(false, &config.ParserValidator{}, &events.DefaultProjectFinder{}, vcs, working, locker, valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{AllowAllRepoSettings: true}), &events.DefaultPendingPlanFinder{}, &events.CommentParser{ExecutableName: "atlantis"}, u.SkipCloneNoChanges, u.EnableRegExpCmd, u.EnableAutoMerge, u.EnableParallelPlan, u.EnableParallelApply, u.AutoDetectModuleFiles, u.AutoplanFileList, u.RestrictFileList, u.DefaultTFDistribution, u.SilenceNoProjects, u.IncludeGitUntrackedFiles, u.AutoDiscoverMode, scope, tfclientmocks.NewMockClient(), &runtime.LocalPlanStore{})
 				checker, err := command.NewTeamAllowlistChecker(allowlist)
 				Ok(t, err)
 				repo := models.Repo{FullName: "owner/repo"}
 				ctx := &command.Context{Log: logger, Scope: scope, HeadRepo: repo, Pull: models.PullRequest{Num: 1, BaseRepo: repo}, TeamAllowlistChecker: checker, FailOnTeamAllowlistDenied: true, API: true}
 				build := builder.BuildOutputCommands
-				cmds, err := build(ctx, &events.CommentCommand{Name: name, ProjectName: target, Flags: []string{"literal"}})
+				comment := &events.CommentCommand{Name: name, ProjectName: target, Flags: []string{"literal"}}
+				if target != "" && allowlist == "*:output" {
+					unlock, err := locker.TryLock(repo.FullName, ctx.Pull.Num, "default", "infra", "other", command.Plan, events.WorkingDirLockMetadata{})
+					Ok(t, err)
+					_, err = build(ctx, comment)
+					unlock()
+					ErrContains(t, `by "plan"`, err)
+					working.VerifyWasCalled(Never()).Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Any[string]())
+				}
+				cmds, err := build(ctx, comment)
 				if allowlist == "*:state" {
 					Assert(t, errors.Is(err, events.ErrTeamAllowlistDenied), "expected permission denial, got %v", err)
 					return

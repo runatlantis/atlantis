@@ -348,18 +348,16 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 	if name == command.State {
 		switch subName {
 		case "list":
-			name = command.StateList
+			name, subName = command.StateList, ""
 		case "show":
-			name = command.StateShow
+			name, subName = command.StateShow, ""
 		}
 	}
 	if !e.isAllowedCommand(name.String()) {
 		return CommentParseResult{CommentResponse: e.errMarkdown(fmt.Sprintf("command %q is disabled by --allow-commands", name.String()), name.DefaultUsage(), flagSet)}
 	}
-	if name.IsInspection() {
-		if err := command.ValidateInspectionArgs(name, extraArgs); err != nil {
-			return CommentParseResult{CommentResponse: e.errMarkdown(err.Error(), name.DefaultUsage(), flagSet)}
-		}
+	if name.IsInspection() && flagSet.ArgsLenAtDash() != -1 {
+		return CommentParseResult{CommentResponse: e.errMarkdown("inspection commands only accept positional Terraform arguments", name.DefaultUsage(), flagSet)}
 	}
 	dir, err = e.validateDir(dir)
 	if err != nil {

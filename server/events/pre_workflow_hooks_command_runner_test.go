@@ -642,9 +642,13 @@ func TestRunPreHooks_MatchesExactCommands(t *testing.T) {
 			hook := &valid.WorkflowHook{RunCommand: "echo hook", Commands: tc.commands}
 			preWh.GlobalCfg = valid.GlobalCfg{Repos: []valid.Repo{{ID: testdata.GithubRepo.ID(), PreWorkflowHooks: []*valid.WorkflowHook{hook}}}}
 			When(preWhWorkingDirLocker.TryLock(Any[string](), Any[int](), Any[string](), Any[string](), Any[string](), Any[command.Name](), Any[events.WorkingDirLockMetadata]())).ThenReturn(func() {}, nil)
+			When(preWhWorkingDirLocker.TryLockCheckout(pull.BaseRepo.FullName, pull.Num, events.DefaultWorkspace, tc.name, events.WorkingDirLockMetadataForPull(pull))).ThenReturn(func() {}, nil)
 			When(preWhWorkingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn("checkout", nil)
 			When(whPreWorkflowHookRunner.Run(Any[models.WorkflowHookCommandContext](), Any[string](), Any[string](), Any[string](), Any[string]())).ThenReturn("", "", nil)
 			Ok(t, preWh.RunPreHooks(ctx, &events.CommentCommand{Name: tc.name}))
+			if tc.name.IsInspection() {
+				preWhWorkingDirLocker.VerifyWasCalledOnce().TryLockCheckout(pull.BaseRepo.FullName, pull.Num, events.DefaultWorkspace, tc.name, events.WorkingDirLockMetadataForPull(pull))
+			}
 			if tc.want {
 				whPreWorkflowHookRunner.VerifyWasCalledOnce().Run(Any[models.WorkflowHookCommandContext](), Eq("echo hook"), Any[string](), Any[string](), Eq("checkout"))
 			} else {

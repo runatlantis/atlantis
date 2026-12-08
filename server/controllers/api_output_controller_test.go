@@ -17,6 +17,7 @@ import (
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	vcsmocks "github.com/runatlantis/atlantis/server/events/vcs/mocks"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
 )
@@ -54,9 +55,18 @@ func TestOutputAPIExecutesRequestedCommand(t *testing.T) {
 		ac, builder, runner := setup(t)
 		ac.AllowAPICommands = []command.Name{name}
 		ac.ProjectOutputCommandRunner = runner
-		args := []string{"-raw", "endpoint"}
+		args := []string{"endpoint"}
+		status := models.PullReqStatus{
+			ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
+			MergeableStatus: models.MergeableStatus{IsMergeable: true},
+		}
+		fetcher := vcsmocks.NewMockPullReqStatusFetcher()
+		When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).ThenReturn(status, nil)
+		ac.PullReqStatusFetcher = fetcher
 		When(builder.BuildOutputCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(func(params []Param) ReturnValues {
+			ctx := params[0].(*command.Context)
 			cc := params[1].(*events.CommentCommand)
+			Equals(t, status, ctx.PullRequestStatus)
 			Equals(t, name, cc.Name)
 			Equals(t, args, cc.Flags)
 			return ReturnValues{[]command.ProjectContext{{CommandName: name, CommentArgs: cc.Flags, ProjectName: "app"}}, nil}
@@ -167,5 +177,26 @@ func TestOutputAPIIgnoredTargetReturnsEmptySuccess(t *testing.T) {
 	var result command.Result
 	Ok(t, json.Unmarshal(w.Body.Bytes(), &result))
 	Equals(t, 0, len(result.ProjectResults))
+	runner.VerifyWasCalled(Never()).Output(Any[command.ProjectContext]())
+}
+
+func TestOutputAPIRejectsTerraformFlags(t *testing.T) {
+	ac, builder, runner := setup(t)
+	ac.AllowAPICommands = []command.Name{command.Output}
+	ac.ProjectOutputCommandRunner = runner
+	body := `{"Repository":"Repo","Ref":"main","Type":"Gitlab","PR":1,"Projects":["app"],"arguments":["-raw","endpoint"]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/output", strings.NewReader(body))
+	req.Header.Set(atlantisTokenHeader, atlantisToken)
+	w := httptest.NewRecorder()
+
+	ac.Output(w, req)
+
+	Equals(t, http.StatusBadRequest, w.Code)
+	var response struct {
+		Error string
+	}
+	Ok(t, json.Unmarshal(w.Body.Bytes(), &response))
+	Equals(t, "inspection commands only accept positional Terraform arguments", response.Error)
+	builder.VerifyWasCalled(Never()).BuildOutputCommands(Any[*command.Context](), Any[*events.CommentCommand]())
 	runner.VerifyWasCalled(Never()).Output(Any[command.ProjectContext]())
 }

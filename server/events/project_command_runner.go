@@ -1096,48 +1096,52 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 }
 
 func (p *DefaultProjectCommandRunner) Output(ctx command.ProjectContext) command.ProjectCommandOutput {
-	output, err := p.runInspectionWorkflow(ctx, command.Output)
-	if err != nil {
-		return command.ProjectCommandOutput{Error: err}
+	output, failure, err := p.runInspectionWorkflow(ctx, command.Output)
+	if err != nil || failure != "" {
+		return command.ProjectCommandOutput{Error: err, Failure: failure}
 	}
 	return command.ProjectCommandOutput{OutputSuccess: &models.OutputSuccess{Output: output}}
 }
 
 func (p *DefaultProjectCommandRunner) StateList(ctx command.ProjectContext) command.ProjectCommandOutput {
-	output, err := p.runInspectionWorkflow(ctx, command.StateList)
-	if err != nil {
-		return command.ProjectCommandOutput{Error: err}
+	output, failure, err := p.runInspectionWorkflow(ctx, command.StateList)
+	if err != nil || failure != "" {
+		return command.ProjectCommandOutput{Error: err, Failure: failure}
 	}
 	return command.ProjectCommandOutput{StateListSuccess: &models.StateListSuccess{Output: output}}
 }
 
 func (p *DefaultProjectCommandRunner) StateShow(ctx command.ProjectContext) command.ProjectCommandOutput {
-	output, err := p.runInspectionWorkflow(ctx, command.StateShow)
-	if err != nil {
-		return command.ProjectCommandOutput{Error: err}
+	output, failure, err := p.runInspectionWorkflow(ctx, command.StateShow)
+	if err != nil || failure != "" {
+		return command.ProjectCommandOutput{Error: err, Failure: failure}
 	}
 	return command.ProjectCommandOutput{StateShowSuccess: &models.StateShowSuccess{Output: output}}
 }
 
-func (p *DefaultProjectCommandRunner) runInspectionWorkflow(ctx command.ProjectContext, name command.Name) (string, error) {
-	unlock, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, name, p.workingDirLockMetadata(ctx))
+func (p *DefaultProjectCommandRunner) runInspectionWorkflow(ctx command.ProjectContext, name command.Name) (string, string, error) {
+	unlock, err := p.WorkingDirLocker.TryLockCheckout(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, name, p.workingDirLockMetadata(ctx))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer unlock()
 	repoDir, err := p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, ctx.Workspace)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	absPath := filepath.Join(repoDir, ctx.RepoRelDir)
 	if err := checkProjectDir(ctx, repoDir, absPath); err != nil {
-		return "", err
+		return "", "", err
+	}
+	failure, err := p.CommandRequirementHandler.ValidatePlanProject(repoDir, ctx)
+	if err != nil || failure != "" {
+		return "", failure, err
 	}
 	outputs, err := p.runSteps(ctx.Steps, ctx, absPath)
 	if err != nil {
-		return "", errorWithStepOutput(err, outputs)
+		return "", "", errorWithStepOutput(err, outputs)
 	}
-	return strings.Join(outputs, "\n"), nil
+	return strings.Join(outputs, "\n"), "", nil
 }
 
 func (p *DefaultProjectCommandRunner) doVersion(ctx command.ProjectContext) (versionOut string, failure string, err error) {

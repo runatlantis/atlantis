@@ -20,8 +20,8 @@ func TestStateListStepRunner_Run(t *testing.T) {
 	t.Run("all resources", func(t *testing.T) {
 		assertStateListStepRunnerRunsCommand(t, []string{}, []string{"state", "list"})
 	})
-	t.Run("ID filter", func(t *testing.T) {
-		assertStateListStepRunnerRunsCommand(t, []string{"-id=i-123"}, []string{"state", "list", "-id=i-123"})
+	t.Run("address filters", func(t *testing.T) {
+		assertStateListStepRunnerRunsCommand(t, []string{"module.app", "aws_vpc.main"}, []string{"state", "list", "module.app", "aws_vpc.main"})
 	})
 }
 
@@ -43,7 +43,7 @@ func assertStateListStepRunnerRunsCommand(t *testing.T, args, want []string, ext
 	distributionName := "opentofu"
 	distribution := tf.NewDistribution(distributionName)
 	ctx := command.ProjectContext{Log: logging.NewNoopLogger(t), CommandName: command.StateList, Workspace: "production", CommentArgs: args, TerraformVersion: project, TerraformDistribution: &distributionName}
-	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "show"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("production\n", nil)
+	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "list"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("* production\n", nil)
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq(want), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("result", nil)
 	runner := runtime.NewStateListStepRunner(executor, tf.NewDistribution("terraform"), def)
 	out, err := runner.Run(ctx, extraArgs, dir, nil)
@@ -64,7 +64,7 @@ func assertStateListStepRunnerUsesDefaults(t *testing.T, args, want []string) {
 	tfVersion := version.Must(version.NewVersion("1.11.1"))
 	distribution := tf.NewDistribution("terraform")
 	ctx := command.ProjectContext{Log: logging.NewNoopLogger(t), CommandName: command.StateList, Workspace: "default", CommentArgs: args}
-	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "show"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("default", nil)
+	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "list"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("* default\n", nil)
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq(want), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("result", nil)
 	out, err := runtime.NewStateListStepRunner(executor, distribution, tfVersion).Run(ctx, nil, dir, nil)
 	Ok(t, err)

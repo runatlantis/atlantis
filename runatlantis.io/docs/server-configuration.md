@@ -73,7 +73,7 @@ enabled `/api/apply` request.
 
 Before enabling `output`, `state_list`, or `state_show`, read the [data exposure considerations](using-atlantis.md#enabling-inspection-commands).
 API token holders can request the selected project's outputs and state details,
-including sensitive values Terraform reveals for named outputs or JSON/raw output.
+including sensitive values Terraform reveals for named outputs.
 
 ### `--allow-commands`
 
@@ -91,7 +91,7 @@ Notes:
 - `version`, `plan`, `apply`, `unlock`, `approve_policies`, `cancel`, `import`, `state`, `output`, `state_list`, `state_show`, `policy_check` and `all` are available.
 - `policy_check` is an internal command that runs automatically after `plan` when [policy checking](policy-checking.md) is enabled. It must be explicitly allowlisted when using [`--gh-team-allowlist`](#gh-team-allowlist).
 - `output`, `state_list`, and `state_show` are disabled by default. `state` continues to enable only `state rm`; use the `state_list` or `state_show` entries to enable `state list` or `state show` without granting state removal. See [enabling inspection commands](using-atlantis.md#enabling-inspection-commands).
-- `all` is a special keyword that allows all commands. If pass `all` then all other commands will be ignored.
+- `all` enables the comment commands other than inspection. Append the inspection commands you want to enable, for example `all,state_list`.
 
 ### `--allow-draft-prs`
 

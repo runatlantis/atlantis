@@ -1417,10 +1417,15 @@ func TestInspectionCommentAuthorization(t *testing.T) {
 		{"atlantis state show aws_instance.web", []command.Name{command.State}, command.StateShow, true},
 		{"atlantis state rm aws_instance.web", []command.Name{command.StateList, command.StateShow}, command.State, true},
 		{"atlantis state show aws_instance.web", []command.Name{command.StateList}, command.StateShow, true},
-		{"atlantis state list -p app -- -id=i-123", []command.Name{command.StateList}, command.StateList, false},
+		{"atlantis state_list", []command.Name{command.StateList}, command.StateList, false},
+		{"atlantis state_show aws_instance.web", []command.Name{command.StateShow}, command.StateShow, false},
+		{"atlantis state list -p app module.app aws_instance.web", []command.Name{command.StateList}, command.StateList, false},
+		{"atlantis state list -p app -- -id=i-123", []command.Name{command.StateList}, command.StateList, true},
 		{`atlantis state -w production show 'aws_instance.web["blue"]'`, []command.Name{command.StateShow}, command.StateShow, false},
-		{"atlantis output endpoint -d . -- -raw", []command.Name{command.Output}, command.Output, false},
-		{"atlantis output -- -json", []command.Name{command.Output}, command.Output, false},
+		{"atlantis output endpoint -d .", []command.Name{command.Output}, command.Output, false},
+		{"atlantis output endpoint -d . -- -raw", []command.Name{command.Output}, command.Output, true},
+		{"atlantis output -- -json", []command.Name{command.Output}, command.Output, true},
+		{"atlantis state_show -p app aws_instance.web -- -no-color", []command.Name{command.StateShow}, command.StateShow, true},
 		{"atlantis output -- -state=/tmp/other", []command.Name{command.Output}, command.Output, true},
 		{"atlantis state show a -- b", []command.Name{command.StateShow}, command.StateShow, true},
 		{"atlantis output -- a b", []command.Name{command.Output}, command.Output, true},
@@ -1434,6 +1439,7 @@ func TestInspectionCommentAuthorization(t *testing.T) {
 			}
 			Assert(t, got.Command != nil, "parse error: %s", got.CommentResponse)
 			Equals(t, tc.want, got.Command.Name)
+			Equals(t, "", got.Command.SubName)
 		})
 	}
 }

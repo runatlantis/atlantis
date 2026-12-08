@@ -43,7 +43,7 @@ func assertStateShowStepRunnerRunsCommand(t *testing.T, args, want []string, ext
 	distributionName := "opentofu"
 	distribution := tf.NewDistribution(distributionName)
 	ctx := command.ProjectContext{Log: logging.NewNoopLogger(t), CommandName: command.StateShow, Workspace: "production", CommentArgs: args, TerraformVersion: project, TerraformDistribution: &distributionName}
-	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "show"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("production\n", nil)
+	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "list"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("* production\n", nil)
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq(want), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("result", nil)
 	runner := runtime.NewStateShowStepRunner(executor, tf.NewDistribution("terraform"), def)
 	out, err := runner.Run(ctx, extraArgs, dir, nil)
@@ -64,7 +64,7 @@ func assertStateShowStepRunnerUsesDefaults(t *testing.T, args, want []string) {
 	tfVersion := version.Must(version.NewVersion("1.11.1"))
 	distribution := tf.NewDistribution("terraform")
 	ctx := command.ProjectContext{Log: logging.NewNoopLogger(t), CommandName: command.StateShow, Workspace: "default", CommentArgs: args}
-	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "show"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("default", nil)
+	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq([]string{"workspace", "list"}), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("* default\n", nil)
 	When(executor.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Eq(want), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).ThenReturn("result", nil)
 	out, err := runtime.NewStateShowStepRunner(executor, distribution, tfVersion).Run(ctx, nil, dir, nil)
 	Ok(t, err)
