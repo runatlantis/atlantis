@@ -57,7 +57,7 @@ type APIController struct {
 	ProjectApplyCommandRunner       events.ProjectApplyCommandRunner `validate:"required"`
 	FailOnPreWorkflowHookError      bool
 	BlockedExtraArgs                []string
-	VarFileAllowlistChecker         *events.VarFileAllowlistChecker
+	VarFileAllowlistChecker         *events.VarFileAllowlistChecker       `validate:"required"`
 	PreWorkflowHooksCommandRunner   events.PreWorkflowHooksCommandRunner  `validate:"required"`
 	PostWorkflowHooksCommandRunner  events.PostWorkflowHooksCommandRunner `validate:"required"`
 	RepoAllowlistChecker            *events.RepoAllowlistChecker          `validate:"required"`
@@ -188,7 +188,9 @@ func (a *APIRequest) getCommands(ctx *command.Context, cmdName command.Name, cmd
 	ignoredCommands := 0
 	nonIgnoredCommands := 0
 	for _, commentCommand := range cc {
-		commentCommand.Flags = slices.Clone(a.Arguments)
+		if cmdName == command.Plan {
+			commentCommand.Flags = slices.Clone(a.Arguments)
+		}
 		projectCmds, err := cmdBuilder(ctx, commentCommand)
 		if err != nil {
 			if events.IsIgnoredTargetedDir(err) {
@@ -1119,7 +1121,18 @@ func (a *APIController) apiParseAndValidate(r *http.Request) (*APIRequest, *comm
 	if err := events.ValidateExtraArgs(request.Arguments, a.BlockedExtraArgs); err != nil {
 		return nil, nil, http.StatusBadRequest, err
 	}
-	if a.VarFileAllowlistChecker != nil {
+	// Older Terraform versions can treat a positional argument as a directory.
+	// Require flag values in the same token so no positionals reach Terraform.
+	for _, arg := range request.Arguments {
+		flag, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if !strings.HasPrefix(arg, "-") || flag == "" || (flag == "var-file" && !hasValue) {
+			return nil, nil, http.StatusBadRequest, errors.New("arguments must be Terraform flags with values joined by '='")
+		}
+	}
+	if len(request.Arguments) > 0 {
+		if a.VarFileAllowlistChecker == nil {
+			return nil, nil, http.StatusInternalServerError, errors.New("var-file allowlist checker is not configured")
+		}
 		if err := a.VarFileAllowlistChecker.Check(request.Arguments); err != nil {
 			return nil, nil, http.StatusBadRequest, err
 		}

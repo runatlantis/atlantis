@@ -1784,7 +1784,7 @@ If this argument is not provided, it defaults to Atlantis' data directory, deter
 Notes:
 
 - The allowlist is enforced for every comment command that passes `-var-file` to Terraform (`plan`, `apply`, `import` and `state rm`), and for both the `-var-file` and `--var-file` spellings.
-- Only `-var-file` values given in comment extra args are checked. Var files named in workflow `extra_args` are not.
+- The allowlist also applies to `-var-file` in API request `arguments`. Var files named in workflow `extra_args` are not checked.
 - A path inside the repository is always allowed as written, but once the repository is cloned the file is resolved with symbolic links followed. A link committed to the repository that points outside both the repository and the allowlisted directories is rejected, and so is a link whose target does not exist. A var file path may not contain a `..` element, because the operating system follows a symbolic link before applying `..`.
 
 ::: warning Behavior change
