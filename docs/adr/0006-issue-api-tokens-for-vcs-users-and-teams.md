@@ -14,7 +14,7 @@ Today every API integration uses the same secret. If one integration leaks its c
 
 ## Decision
 
-Atlantis issues an expiring token to a VCS user or to a named integration acting for a VCS team. A request must fit the token's scope and the user's or team's current grants. A team token can keep working after its issuer leaves. If the team loses a grant or is removed, the token loses that access within the same interval as other permission checks. Human review and approval still require a person. See [shared permissions proposal](https://github.com/runatlantis/atlantis/issues/7205).
+Atlantis issues an expiring token to a VCS user or to a named integration acting for a VCS team. Each request must fit the token's scope and the current grants of the user or team it represents. Atlantis verifies that user’s or team’s VCS access to the repository. Team tokens require an integration that can verify the team’s access. They keep working after their issuer leaves as long as the team retains access, subject to the same freshness window as other permission checks. Human review and approval still require a person. See [shared permissions proposal](https://github.com/runatlantis/atlantis/issues/7205).
 
 ### Issuance and scope
 
