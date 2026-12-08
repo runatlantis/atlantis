@@ -100,6 +100,24 @@ func TestWorkingDirLockErrorUsesOwnerMetadata(t *testing.T) {
 	}
 }
 
+func TestTryLockPullReportsAutoplanMetadata(t *testing.T) {
+	const repo = "owner/repo"
+	locker := NewDefaultWorkingDirLocker()
+	owner := WorkingDirLockMetadata{HeadCommit: "owner-sha", CommitURL: "owner-commit", Autoplan: true}
+	_, err := locker.TryLockPull(repo, 1, command.Plan, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = locker.TryLockPull(repo, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: "owner-sha"})
+	lockErr, ok := err.(*workingDirLockError)
+	if !ok {
+		t.Fatalf("expected typed lock error, got %T", err)
+	}
+	if lockErr.metadata != owner {
+		t.Fatalf("expected owner metadata %#v, got %#v", owner, lockErr.metadata)
+	}
+}
+
 func TestTryLockPullUsesBlockingPlanProjectMetadata(t *testing.T) {
 	locker := NewDefaultWorkingDirLocker()
 	owner := WorkingDirLockMetadata{HeadCommit: "owner-sha", CommitURL: "owner-commit", JobURL: "owner-job"}
