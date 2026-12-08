@@ -8,8 +8,6 @@ Proposed
 
 Related issue: [#7205](https://github.com/runatlantis/atlantis/issues/7205).
 
-This series proposes an alternative to [PR #7102](https://github.com/runatlantis/atlantis/pull/7102). It starts with web sign-in and the same permissions for the UI and PR comments.
-
 ## Context
 
 Atlantis knows who wrote a PR comment and can check the commenter's teams or ask an external authorization service. The web UI's optional basic auth uses a shared password. Anyone who gets in can see plans and discard them across repositories, even if Atlantis would refuse the same person's unlock comment. The experimental API also uses a shared secret with broad authority to operate.
@@ -106,7 +104,7 @@ A team can manage command access through the VCS groups it already uses, and an 
 
 ## Alternatives considered
 
-- The UI roles in #7102 give operators simple presets. Optional enforcement for unlock comments leaves that grant dependent on the interface.
+- Use role presets in the UI and separate rules for PR comments. Presets simplify setup, and a person may be able to unlock a project in one interface only.
 - Server-only grants simplify operation but every delegated change requires a server configuration edit.
 
 ## References
