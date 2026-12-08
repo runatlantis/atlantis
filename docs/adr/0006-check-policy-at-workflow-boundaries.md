@@ -109,9 +109,9 @@ Use `atlantis approve_policies` to record approval. If several evaluations match
 
 ### Configuration approval
 
-Atlantis checks protected configuration as a built-in policy and uses the same findings and approval records. It schedules the check before protected settings or files can affect a hook, plan, or apply. Repositories that delegate grants or policy ownership require this check even when custom policy evaluation is off. If the check ships behind an experiment, enabling delegation requires that experiment. Atlantis rejects delegation when the check is unavailable.
+Atlantis checks protected configuration as a built-in policy and uses the same findings and approval records. It schedules the check before protected settings or files can affect a hook, plan, or apply. The check is mandatory whenever a repository can change protected settings or files, even when custom policy evaluation is off. That includes changing the membership of a group targeted by a server policy. Atlantis rejects settings that require configuration approval when the check is unavailable, including when a required experiment is off.
 
-A person with the server-defined `approve_config` grant approves protected changes, including changes to policy owners or which projects a set covers. See [shared permissions proposal](https://github.com/runatlantis/atlantis/issues/7205) for when approved changes take effect.
+The [permissions ADR](https://github.com/runatlantis/atlantis/pull/7212) defines protected changes, who can approve them, and when approved changes take effect.
 
 Configuration approval contributes to the shared PR-level `policy_check` status, including for PRs that only change configuration. The result tells the author which changes require approval. Operators can use that same status in their VCS to gate merges that happen outside Atlantis.
 
