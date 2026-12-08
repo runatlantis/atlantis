@@ -70,7 +70,7 @@ vcs:
 
 ## Transition
 
-Roll out the new web UI behind a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). Start with VCS sign-in and shared permissions for existing pages and actions, then add views and operations incrementally. Operators could opt in with a flag such as `--experiments=web-ui` and configure VCS sign-in. Installs using the existing UI keep their current entry controls. A later proposal can cover identities outside the VCS.
+Roll out the new web UI behind a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). Start with VCS sign-in and shared permissions for existing pages and actions, then add views and operations incrementally. Operators could opt in with a flag such as `--experiments=web-ui` and configure VCS sign-in. Existing UI entry controls still govern admission. For repositories that enforce shared grants, any UI must verify the person’s VCS identity and check the grant before showing data or taking an action. A later proposal can cover identities outside the VCS.
 
 ## Consequences
 
