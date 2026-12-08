@@ -24,7 +24,7 @@ Operators can share groups through `repos.yaml`. A repo can define groups in `at
 
 | Setting | What it does |
 | --- | --- |
-| `run_after` | Orders work selected in the same invocation. A rule can apply to specific commands. Later work can still run after a failure. |
+| `run_after` | Orders work selected in the same invocation. A bare target name applies to `plan` and `apply`. A rule can limit ordering to specific commands. Later work can still run after a failure. |
 | `depends_on` | Uses the existing apply check, including for prerequisites outside the selection. A group name is shorthand for listing its member projects. |
 
 Projects and groups can name other projects or groups. Atlantis resolves names exactly and expands groups before validation. It rejects unknown ordering targets and cycles, including self-references. Cycle checks cover all projects on the target branch and run separately for `depends_on` and for each command's `run_after`. Cycle errors name the projects involved.
@@ -77,18 +77,16 @@ projects:
   - name: prod-api
     dir: terraform/prod/api
     group: prod
-    run_after:
-      - target: prod-database
-        commands: [apply]
+    run_after: [prod-database]
 ```
 
 Both projects in `prod` inherit the server's `guarded` workflow. `atlantis plan --group prod` selects both projects, and `atlantis apply --group prod` selects their pending plans.
 
-Both `run_after` rules apply only during apply, so the projects can plan in parallel. When a batch includes both groups, staging applies first. Within production, the API waits for the database if both are selected. A production-only apply still checks `depends_on`. Each staging project with a recorded result on the PR must have applied or have a plan with no changes.
+Staging runs before production when both groups are selected for apply. Plans for the two groups can run in parallel. Within production, the API waits for the database on both plan and apply when both projects are selected. A production-only apply still checks `depends_on`. Each staging project with a recorded result on the PR must have applied or have a plan with no changes.
 
 ## Transition
 
-Deprecate `execution_order_group` when `run_after` ships. A repo uses one ordering model at a time. Numeric ordering and `abort_on_execution_order_fail` stay available during deprecation. Groups and `depends_on` work with either. Removal follows Atlantis's deprecation policy.
+Mark `execution_order_group` as deprecated in the release that introduces `run_after`. Atlantis warns on use. A repo uses one ordering model at a time. Numeric ordering and `abort_on_execution_order_fail` stay available during deprecation. Groups and `depends_on` work with either. Removal follows Atlantis's deprecation policy.
 
 ## Consequences
 
