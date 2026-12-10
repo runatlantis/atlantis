@@ -28,6 +28,8 @@ VCS connections are named, so one server can reach several hosts and other setti
 
 For each run, Atlantis takes the active operator configuration, applies the matching repo rules, and reads repo-side settings from the revision being run. Settings that decide who can act, such as repo-side grants and policy owners, come from the target branch unless the PR's change is approved (see below).
 
+Each layer applies only within its scope. A `repos.yaml` entry can replace a server default for the repositories it matches, and later matching entries win. `atlantis.yaml` can replace a setting only for its own repository and only when `allowed_overrides` delegates it. Atlantis rejects any other repo-side setting, as it does today. Neither layer changes deployment-wide settings such as storage or VCS connections.
+
 Atlantis renders each target-branch revision once, running pre-workflow hooks and discovery, and stores the resulting projects and settings in [durable storage](0005-use-durable-storage-with-one-data-model.md). That rendering is the baseline for permissions and configuration approval, and the project list the UI and API use outside a PR. It's rebuilt when first needed after the target branch moves.
 
 Atlantis records the operator and repository configuration each run used.
