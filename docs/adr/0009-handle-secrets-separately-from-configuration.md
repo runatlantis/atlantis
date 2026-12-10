@@ -10,43 +10,45 @@ Related issue: [#7222](https://github.com/runatlantis/atlantis/issues/7222).
 
 ## Context
 
-Atlantis uses credentials supplied by operators and obtains others while it runs. A VCS connection might need a client secret, while a signed-in user might leave Atlantis with a token to check repository access later. Operators need to be able to review and export configuration without exposing those credentials.
+Atlantis uses credentials that operators supply, such as a VCS client secret, and credentials it obtains while running, such as a signed-in user's VCS token. Operators need to review, diff, and export configuration without exposing either kind.
 
 ## Decision
 
 ### Secret references
 
-Configuration names the secret a setting needs. The same reference works whether the setting comes from a file or a managed configuration revision. File-based deployments supply the value separately, for example through an environment variable or a mounted secret. Managed configuration can use operator-supplied secrets too. Whether Atlantis can also provision and store those values in durable storage remains open. See the [configuration model](0008-configure-atlantis-by-scope.md).
+Configuration names the secret a setting needs and never holds its value. The same reference works in files and in [managed configuration](0008-configure-atlantis-by-scope.md). The operator supplies the value separately, for example as an environment variable or a mounted file.
 
-For example, this VCS connection reads its sign-in secret from the environment variable the operator provides. The field name is illustrative.
+The example shows intended behavior. Field names may change.
 
 ```yaml
 vcs:
   public_github:
     type: github
     hostname: github.com
-    sign_in:
+    app:
       client_secret_env: GITHUB_APP_CLIENT_SECRET
 ```
 
-Use references in configuration reads, exports, diffs, and logs. Audit records identify who changed a reference and which setting changed. The operator controls which secrets a setting can use.
+Reads, exports, diffs, and logs show the reference. Audit records name who changed a reference and which setting it belongs to.
+
+Open question: whether managed mode should also let Atlantis store operator-supplied secret values itself.
 
 ### Secrets Atlantis stores
 
-When Atlantis needs a credential again, encrypt it before writing it to durable storage. The operator supplies access to the encryption keys separately from the database. For example, a VCS user token needed for later repository checks belongs with the session that uses it and is deleted when that session ends. See the [web sign-in proposal](0013-sign-in-and-manage-work-in-the-web-ui.md).
+When Atlantis needs a credential again, it encrypts the credential before writing it to durable storage. The operator supplies the encryption keys separately from the database. A VCS user token lives with the [web session](0013-sign-in-and-manage-work-in-the-web-ui.md) that uses it and is deleted when the session ends.
 
-When Atlantis only needs to verify a credential, store a one-way verifier. For example, an Atlantis API token can be checked against a hash. See the [API tokens proposal](0012-issue-api-tokens-for-vcs-users-and-teams.md).
+When Atlantis only needs to verify a credential, it stores a one-way hash. [API tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) work this way.
 
-Keep stored credentials with the record that uses them, such as a session or connection. Support rotation and remove credentials when they are no longer needed. Plans, logs, and other workflow artifacts follow the storage and retention rules in [ADR 0005](0005-use-durable-storage-with-one-data-model.md).
+Stored credentials can be rotated and are removed when no longer needed. Plans, logs, and other artifacts follow the rules in [ADR 0005](0005-use-durable-storage-with-one-data-model.md).
 
 ## Transition
 
-Introduce references alongside existing credential settings and document how to migrate them before deprecation.
+References ship alongside the existing credential settings. Each existing setting is deprecated once its migration is documented.
 
 ## Consequences
 
-Operators can review configuration and rotate credentials separately. Deployments that retain credentials need access to the keys used to encrypt them, including after a restore.
+Operators can review configuration and rotate credentials independently. Deployments that store credentials need their encryption keys, including after a restore.
 
 ## Alternatives considered
 
-- Put encrypted secret values directly in configuration. That would carry credentials into configuration history and exports, and tie each copy to the key used to encrypt it.
+- Put encrypted secret values in configuration. Credentials would end up in configuration history and exports, and each copy would be tied to the key that encrypted it.

@@ -10,28 +10,32 @@ Related issue: [#7221](https://github.com/runatlantis/atlantis/issues/7221).
 
 ## Context
 
-Atlantis has accumulated a long list of server flags, and its config file mirrors them. Operators need a clearer way to group related settings, control who changes them, and see which values govern a run.
+Most Atlantis settings are server flags, and the config file mirrors them one to one. Related settings can't be grouped, so a server connects to 1 GitHub host because there is 1 set of `--gh-*` flags. Operators also can't easily see which values governed a given run.
 
 ## Decision
 
-Put settings where the people responsible for them can manage them.
+Put each setting where the people responsible for it manage it.
 
 | Configuration | What belongs there |
 | --- | --- |
-| Server config | Deployment-wide settings such as storage, VCS connections, and command limits. |
-| Server-side repo config | Operator-managed repository rules, shared workflows, and defaults for repos, groups, and projects. This is where operators decide what a repository can override. |
-| Repo-side `atlantis.yaml` | Project definitions and selection, along with the settings the operator has delegated to the repository. |
+| Server config | Deployment-wide settings, such as storage, named VCS connections, and command limits |
+| Server-side repo config (`repos.yaml`) | Rules per repository, shared workflows, grants, and what each repository may override |
+| Repo-side `atlantis.yaml` | Projects, and the settings the operator delegates to the repository |
 
-Use scalars for individual settings and maps for related fields. Use a named map when operators may need several instances and must be able to refer to each one, such as two connections to different GitHub hosts. Use lists for collections such as allowed workflows and for entries that run or match in order, such as workflow steps and repository rules.
+VCS connections are named, so one server can reach several hosts and other settings can refer to a connection by name. Each configured VCS host has one connection, which holds its automation credentials, team lookup, and optional sign-in settings. Each connection has one automation credential, either an app or a token, and each secret comes from one source. Repositories use the connection for their host. During migration, the connection takes its automation credentials from the existing provider flags.
 
 ### Configuration for a run
 
-For each run, take the current operator configuration, apply the matching server-side repo rules, and resolve the settings from the repository revision used for the run. Each setting defines how it inherits and what an explicit empty value means. Repository overrides require permission from the server. See the [permissions](0010-use-one-permission-model-across-interfaces.md), [policy](0011-check-policy-at-workflow-boundaries.md), and [project groups](0007-group-related-projects.md) proposals.
+For each run, Atlantis takes the active operator configuration, applies the matching repo rules, and reads repo-side settings from the revision being run. Settings that decide who can act, such as repo-side grants and policy owners, come from the target branch unless the PR's change is approved (see below).
 
-In this example, the server names two connections. The matching repo rule chooses one and lets the repository select an approved workflow and manage its grants. Field names and layout are illustrative.
+Atlantis renders each target-branch revision once, running pre-workflow hooks and discovery, and stores the resulting projects and settings in [durable storage](0005-use-durable-storage-with-one-data-model.md). That rendering is the baseline for permissions and configuration approval, and the project list the UI and API use outside a PR. It's rebuilt when first needed after the target branch moves.
+
+Atlantis records the operator and repository configuration each run used.
+
+The examples show intended behavior. Field names and layout may change.
 
 ```yaml
-# Server config, with credentials omitted
+# Server config, credentials omitted
 vcs:
   public_github:
     type: github
@@ -45,66 +49,38 @@ vcs:
 # Server-side repos.yaml
 repos:
   - id: github.com/acme/payments
-    source: public_github
     allowed_overrides: [workflow]
     allowed_workflows: [reviewed]
-    enforce_access: true
-    allow_repo_access: true
-    config_approval:
-      activation: after_merge
-      files: [scripts/atlantis/**]
-
-workflows:
-  reviewed:
-    plan:
-      steps: [init, plan]
-    apply:
-      steps: [apply]
 ```
 
-```yaml
-# Repository atlantis.yaml
-version: 3
-projects:
-  - name: payments
-    dir: infra/payments
-    workflow: reviewed
-    access:
-      apply:
-        teams: [acme/payments-deployers]
-```
+Atlantis reaches `acme/payments` through the `github.com` connection, `public_github`, and the repository may choose the `reviewed` workflow.
 
-The `payments` project runs the `reviewed` workflow on `public_github`. Changes to its repo-side `apply` grant or files under `scripts/atlantis/` require approval.
+### Approve access changes
 
-### Approve protected repository changes
+A PR that changes who can act needs configuration approval before Atlantis uses the change. That covers repo-side grants, policy owners, and the project definitions and group membership those rules depend on. Atlantis compares the PR with the stored target-branch rendering. The approver holds `admin` over every affected scope under the target branch's rules and isn't the PR author.
 
-Configuration approval ships with the [policy experiment](0011-check-policy-at-workflow-boundaries.md#configuration-approval). Atlantis compares what the PR would merge with the current target branch. Changes to grants or policy owners require approval, as do changes to project selection, group membership, or dependencies that alter which protections apply. Moving a project out of a group covered by a server policy requires approval even though the policy itself is unchanged. Operators can protect workflows and files too.
+Once approved, the new rules govern that PR, so an apply can run under rules that never merge, and the audit record names the approved revision. Other PRs keep the target branch's rules until merge. A push or target-branch change that alters the result needs fresh approval.
 
-The approver must be someone other than the PR author and have `admin` authority over every affected scope under the current target-branch rules. Moving a project between groups requires authority over both groups. Atlantis checks protected files before running hooks and checks generated configuration before using its protected settings.
-
-The operator controls when approved changes take effect.
-
-- With `after_merge` (the default), the PR runs under the current target-branch rules after approval. The changes take effect when the PR merges.
-- With `after_approval`, the approved rules can govern that PR. Other PRs continue using their target-branch rules.
-
-Atlantis records who approved the change and what they approved. If an update to the PR or target branch changes the protected result, it needs fresh approval. A change that reaches the target branch becomes part of the baseline. Operators can require the shared `policy_check` status in the VCS and restrict direct pushes to enforce approval for merges outside Atlantis.
+Configuration approval is a built-in check in the [policy framework](0011-check-policy-at-workflow-boundaries.md). Each affected scope is a finding, an approval counts when the approver holds `admin` on that scope, and the result reports through `policy_check`. Operators who want approval to gate merges require `policy_check` in their VCS.
 
 ### Startup and runtime settings
 
-The operator supplies the configuration source, database connection, access to encryption keys, and all other restart-only settings at startup.
+Settings Atlantis needs to read managed config, or to recover from a bad managed change, are supplied at startup and never managed. These include the configuration source, the database connection, access to encryption keys, the listen address, and TLS settings. Startup config also names at least one server admin as a VCS user, along with the VCS connection and sign-in settings that user needs. Managed changes can add admins but can't remove or change these.
 
-Choose one source for the remaining operator settings. Use files or, later, [durable storage](0005-use-durable-storage-with-one-data-model.md) for settings Atlantis can activate while running. Both use the same schema, validation, and override rules. Both modes use the same [secret handling rules](0009-handle-secrets-separately-from-configuration.md).
-
-To switch to managed mode, explicitly import the runtime settings from the files. After that, Atlantis reads the active revision on startup. It validates changes before activating a new revision across replicas. New runs use the active revision, and Atlantis records the operator and repository configuration each run used. Managed edits require administrative authority under the active rules and produce an audit record.
+The remaining operator settings come from one source: files, or later [durable storage](0005-use-durable-storage-with-one-data-model.md) ("managed mode"). Both use the same schema, validation, and [secret handling](0009-handle-secrets-separately-from-configuration.md). To switch to managed mode, the operator imports the settings from the files once. After that, Atlantis validates each change and activates it on every replica, and new runs use the active revision. Managed edits require the `admin` grant and produce an audit record.
 
 ## Transition
 
-Make structured config the primary way to configure the server. Preserve existing flag and environment precedence during migration. Deprecate each flag once structured config covers its uses and operators have a documented migration path.
+Structured config becomes the primary way to configure the server. Existing flag and environment precedence stays the same during migration. Each flag is deprecated under [ADR 0004](0004-govern-feature-lifecycles.md) once structured config covers its uses and the migration is documented. Named VCS connections come first, because [web sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md) and [permissions](0010-use-one-permission-model-across-interfaces.md) refer to them.
+
+Configuration approval ships with the policy experiment in [ADR 0011](0011-check-policy-at-workflow-boundaries.md) and requires durable storage.
+
+Managed mode ships as its own experiment and requires durable storage. Turning it off returns Atlantis to its files.
 
 ## Consequences
 
-Operators can tell who owns a setting and trace the configuration a run used. Managed config adds the work of coordinating activation across replicas.
+Operators can tell who owns a setting and trace the configuration a run used. Managed mode adds the work of activating changes across replicas.
 
 ## Alternatives considered
 
-- Layer database edits over the operator's files. That would give a setting two possible sources and make it harder to predict which value a restart or a run would use.
+- Layer database edits over the operator's files. A setting would have 2 possible sources, and it would be harder to predict which value a restart or a run uses.

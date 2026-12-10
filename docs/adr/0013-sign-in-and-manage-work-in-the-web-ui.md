@@ -10,64 +10,68 @@ Related issue: [#7101](https://github.com/runatlantis/atlantis/issues/7101).
 
 ## Context
 
-The current web UI uses a shared password when basic auth is enabled. Otherwise, anyone who can reach it can use it. As Atlantis brings the same operations to PR comments, the web UI, and the API, it needs to know who's asking and which operations they're allowed to run.
+The web UI uses one shared password when basic auth is on, and is open to anyone who can reach it when basic auth is off. To offer the [same operations as PR comments and the API](0006-offer-the-same-core-operations-across-interfaces.md), it needs to know who is asking.
 
 ## Decision
 
-Let people follow a PR from the web UI. They can see project status and earlier runs, open plans and logs, and apply from the plan page if they have permission. A plan link takes the user back to that plan after sign-in. Each operation follows the same Atlantis permission checks and execution path as a PR comment or API request. See the [permissions proposal](0010-use-one-permission-model-across-interfaces.md) and the [shared operations proposal](0006-offer-the-same-core-operations-across-interfaces.md).
+People can follow a PR in the web UI: see project status and earlier runs, open plans and logs, and apply from the plan page if they have the grant. A link to a plan returns there after sign-in. Every operation goes through the same [permission checks](0010-use-one-permission-model-across-interfaces.md) and execution path as a PR comment or API request.
 
 ### Sign-in
 
-People sign in with their VCS account. Atlantis ties the account to the VCS connection that verified it. Operators can restrict sign-in to particular organizations and use basic auth or an SSO proxy to control who reaches the UI. The VCS owns identity mapping and SSO policy.
+People sign in with their VCS account, and Atlantis ties the account to the VCS connection that verified it. Operators can restrict sign-in to particular organizations, and can still put basic auth or an SSO proxy in front of the UI. The VCS owns identity mapping and SSO policy.
 
-Before showing protected data or running a repository action, Atlantis checks the user's current repository access and the applicable Atlantis permissions. Changes at the identity provider affect repository access once the VCS enforces them.
+Before showing protected data or running an action, Atlantis checks the user's current repository access with the VCS and their grants. A change at the identity provider takes effect once the VCS enforces it.
 
-Where Atlantis can't sign users in directly, a VCS connection may use a trusted sign-in broker. The broker authenticates the user with the VCS and reports the account that instance verified. Atlantis checks that the response came from the configured broker and belongs to that connection and sign-in attempt. The VCS still decides repository access. Azure DevOps Server's Windows authentication is a candidate. Each broker integration must be verified end to end before it is offered.
+Some VCS installs can't sign users in through OAuth, such as Azure DevOps Server with Windows authentication. A VCS connection can use a trusted sign-in broker instead. The broker authenticates the user against the VCS and reports the verified account. Atlantis checks that the response came from the configured broker for that connection and sign-in attempt. Each broker integration is tested end to end before it is offered.
+
+OAuth uses PKCE and state, and OIDC also checks the nonce. Browser actions use CSRF protection, and sign-in redirects stay within the UI.
 
 ### Sessions
 
-Keep sessions in [durable storage](0005-use-durable-storage-with-one-data-model.md) so any replica can handle a request. Sessions expire. Server administrators can revoke one session or all web sessions from the UI, and revocation applies across replicas.
+Sessions live in [durable storage](0005-use-durable-storage-with-one-data-model.md), so any replica can serve a request and revoking a session applies everywhere. Sessions expire. Server admins can revoke one session or all of them from the UI.
 
-If repository checks require a user access token, Atlantis encrypts it with a rotatable key before writing it to the session database. Atlantis deletes its copy when the token expires or the session ends. The first rollout retains only access tokens. When a token expires or the VCS requires reauthorization, the user signs in again through the VCS. Key rotation keeps active sessions usable.
-
-OAuth uses PKCE and state. OIDC also checks the nonce. Browser actions require CSRF protection, and sign-in redirects stay within the UI. Provider documentation explains when credential revocation takes effect.
+If repository checks need the user's VCS access token, Atlantis stores it [encrypted](0009-handle-secrets-separately-from-configuration.md) with the session and deletes it when the token expires or the session ends. The first rollout keeps only access tokens. When one expires, the user signs in again.
 
 ### Configuration
 
-Set up sign-in under the named VCS connections used by the experiment. Existing provider flags continue to configure automation. In this example, GitLab gets a sign-in client alongside its existing automation token, and a shared permissions rule can refer to the GitHub connection by name. Field names and layout are illustrative.
+Sign-in is configured on the named VCS connections from [ADR 0008](0008-configure-atlantis-by-scope.md). When the connection's automation credential is an app that also supports user sign-in, such as a GitHub App, sign-in uses that app. Otherwise `sign_in` names a separate OAuth client.
+
+The example shows intended behavior. Field names and layout may change.
 
 ```yaml
-# Server configuration
+# Server config
 vcs:
   public_github:
     type: github
     hostname: github.com
-    sign_in:
+    app:
+      id: 123456
+      private_key_file: /etc/atlantis/github-app.pem
       client_id_env: GITHUB_APP_CLIENT_ID
       client_secret_env: GITHUB_APP_CLIENT_SECRET
-
+    sign_in:
+      enabled: true        # uses the app above
   corporate_gitlab:
     type: gitlab
-    hostname: gitlab.acme.com
-    sign_in:
+    hostname: gitlab.acme.example
+    token_env: GITLAB_BOT_TOKEN
+    sign_in:               # GitLab needs its own OAuth application
       client_id_env: GITLAB_SIGN_IN_CLIENT_ID
       client_secret_env: GITLAB_SIGN_IN_CLIENT_SECRET
 ```
 
 ## Transition
 
-Roll out the new UI as a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). Start with VCS sign-in and shared permissions for existing pages and actions. Add views and operations incrementally. If durable storage is still experimental at rollout, document it as a prerequisite and require operators to enable both experiments. Every UI entry path to a repository that enforces shared grants requires a verified VCS account and the applicable grant.
-
-Before graduation, the structured VCS config must cover the automation settings of the flags it replaces and have a documented migration path. Mark those flags deprecated at graduation and follow the ADR 0004 notice period. The broader server config decision can proceed separately.
+The new UI ships as a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md) and requires durable storage. It starts with VCS sign-in and grants for the existing pages and actions, and adds views and operations over time. With the [grants](0010-use-one-permission-model-across-interfaces.md) experiment on, every UI path requires a verified account and the matching grant. Basic auth can still gate who reaches the UI, and it doesn't authorize any action.
 
 ## Consequences
 
-Operators need durable storage for the new UI. Deployments that retain user credentials also need a way to supply and rotate an encryption key.
+Operators can see who did what in the UI and revoke sessions across replicas, at the cost of running durable storage. Deployments that keep user tokens also need an encryption key they can rotate.
 
 ## Alternatives considered
 
-- Use proxy or identity-provider accounts for repository actions. Atlantis would have to link those accounts to VCS users and keep the links current. Stale links could change what users can do depending on where they make the request.
-- Store sessions in encrypted browser cookies. Replicas could serve requests without a shared session store. Revoking a single session before it expires would still require shared revocation state or a secret reset that signs everyone out. See [PR #7102](https://github.com/runatlantis/atlantis/pull/7102).
+- Use proxy or identity-provider accounts for actions. Atlantis would have to keep those accounts linked to VCS users, and a stale link could change what someone can do depending on where they ask.
+- Store sessions in encrypted browser cookies. No shared session store, and revoking one session early would need shared revocation state or a key reset that signs everyone out. See [PR #7102](https://github.com/runatlantis/atlantis/pull/7102).
 
 ## References
 

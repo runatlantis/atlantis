@@ -10,52 +10,47 @@ Related issue: [#7206](https://github.com/runatlantis/atlantis/issues/7206).
 
 ## Context
 
-Today every API integration uses the same secret. If one integration leaks its credential, the operator has to rotate it for every caller. Atlantis also has no way to say which integration made a request.
+Every API integration uses the same secret. If one integration leaks it, the operator has to rotate it for every caller, and Atlantis can't tell which integration made a request.
 
 ## Decision
 
-Atlantis issues an expiring token to a VCS user or to a named integration acting for a VCS team. Each request must fit the token's scope and the current grants of the user or team it represents. Atlantis authorizes a token request only if it can verify the user’s or team’s current access to the repository through the VCS. Team tokens can outlive their issuer as long as the team retains access. Human review and approval still require a person. See [shared permissions proposal](0010-use-one-permission-model-across-interfaces.md).
+Atlantis issues expiring tokens to a VCS user, or to a named integration that acts for a VCS team. A token carries an identity and nothing else. A personal token acts as its user, and a team token acts as its team, with that identity's current [grants](0010-use-one-permission-model-across-interfaces.md) and VCS repository access. For a team token, Atlantis checks the team's access to the repository. Which operations the API accepts at all is up to the operator, as described in [ADR 0006](0006-offer-the-same-core-operations-across-interfaces.md).
 
-### Issuance and scope
+### Issuance
 
-People can issue personal tokens for their own VCS accounts. An admin can list, issue, and revoke team tokens if their authority covers the token’s entire scope. The issuer can use the token to exercise the team’s existing grants within that scope.
+People issue personal tokens for their own accounts. Only server admins issue and revoke team tokens. A team token keeps working after its issuer leaves, until it expires or is revoked, and works wherever the team has grants. An integration that needs less than its team can do gets its own VCS team with narrower grants.
 
-Operators set the default and maximum token lifetime. To rotate a token, issue a replacement and switch callers to it while both tokens are valid, then revoke the old one.
+Operators set the default and maximum lifetime. To rotate, issue a replacement, move callers to it, then revoke the old token.
 
-The nightly job below can plan `prod-database` while `acme/engineering` keeps its plan grant. The same token cannot apply the plan or run against another project.
-
-The YAML examples illustrate the intended behavior. Field names and layout may change during implementation.
+The example shows intended behavior. Field names and layout may change.
 
 ```yaml
-# Illustrative team token issuance record
-name: nightly-drift
-team: acme/engineering
-scope:
-  repository: github.com/acme/payments-infra
-  projects: [prod-database]
-  actions: [plan]
-expires_in: 30d
+# Team token issuance record
+name: change-tickets
+team: acme/change-bot
+expires_in: 90d
 ```
 
-Atlantis generates a high-entropy secret with a recognizable prefix so secret scanners can detect leaked tokens. It shows the secret once and stores its hash alongside a public token ID in [durable storage](0005-use-durable-storage-with-one-data-model.md). Every replica reads the same revocation records. The audit log identifies the token, the user or team behind it, and who issued it.
+The change-management system uses this token to read plans and run status and attach them to change tickets. `acme/change-bot` holds only `view` on `payments-infra`, and the repository grants `plan`, `apply`, and `unlock` to other teams, so the token can read plans there and can't plan, apply, or unlock anything.
+
+Atlantis generates a high-entropy secret with a recognizable prefix, so secret scanners can catch leaks. It shows the secret once and stores only its [hash](0009-handle-secrets-separately-from-configuration.md) and a public token ID in [durable storage](0005-use-durable-storage-with-one-data-model.md), so revocation applies on every replica. The audit log names the token, the user or team behind it, and its issuer.
 
 ## Transition
 
-API tokens roll out under the existing `api` experiment and require shared permissions and durable storage to be enabled.
+Tokens ship under the existing `api` experiment and require grants and durable storage.
 
-Deprecate `--api-secret` when API tokens ship. Existing endpoints can still accept it for repositories that haven’t enabled shared permissions. Repositories that enforce shared permissions require scoped tokens for API requests, including drift detection and remediation. Drift on other repositories can migrate on its own schedule. See [ADR 0004](0004-govern-feature-lifecycles.md).
+`--api-secret` is deprecated when tokens ship, and keeps working with the grants experiment off. With grants on, every API request needs a token, including drift detection. See [ADR 0004](0004-govern-feature-lifecycles.md).
 
 ## Consequences
 
-Operators can rotate a single integration's credential and see which integration made a request. They have to choose the access each token needs, and Atlantis has to manage issuance, expiry, and revocation.
+Operators can rotate one integration's credential and see which integration made each request. A leaked team token exposes everything its team can do until it's revoked, so teams for integrations should stay narrow. Atlantis has to manage issuance, expiry, and revocation.
 
 ## Alternatives considered
 
-- Giving a token all of the account's permissions makes issuance simpler but exposes every current grant if it leaks.
-- Workload identity avoids stored secrets but depends on the caller's platform and a separate trust mapping.
-- Self-contained tokens can be checked locally, but revoking one immediately still needs shared state.
+- Give each token its own scope of repositories, projects, and actions. A leak would expose less, and every request would be checked against a second permission model on top of grants.
+- Workload identity. No stored secrets, and it depends on the caller's platform and a separate trust mapping.
+- Self-contained signed tokens. Atlantis could check them locally, and revoking one right away would still need shared state.
 
 ## References
 
-- [shared permissions proposal](0010-use-one-permission-model-across-interfaces.md)
 - [Atlantis API endpoints](https://www.runatlantis.io/docs/api-endpoints)
