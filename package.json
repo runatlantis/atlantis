@@ -4,7 +4,7 @@
   "devDependencies": {
     "@playwright/test": "1.63.0",
     "@types/node": "26.6.11",
-    "@vueuse/core": "12.8.2",
+    "@vueuse/core": "15.1.0",
     "esbuild": "0.28.2",
     "markdown-it-footnote": "4.0.0",
     "mermaid": "11.17.2",
