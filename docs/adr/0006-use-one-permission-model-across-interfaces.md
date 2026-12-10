@@ -62,7 +62,7 @@ repos:
         teams: [acme/payments-admins]
 ```
 
-Grants carry through from the server to the repository and then to projects, with a group in between where one is configured. Each operation grant adds to the inherited list unless it sets `inherit: false`. An empty replacement denies that action. A server-wide grant identifies the VCS connection for any user or team it names. Presets such as `viewer` and `operator` can expand to ordinary operation grants and follow the same inheritance rules.
+Grants carry through from the server to the repository and then to projects, with a group in between where one is configured. Each operation grant adds to the inherited list unless it sets `inherit: false`. An empty replacement denies that action. A server-wide grant identifies the VCS connection for any user or team it names.
 
 An `admin` grant lets someone manage permissions at its scope and below. Administrative authority from a broader scope continues to apply. Server admins also handle deployment-wide operations such as revoking sessions. Admins still need the applicable grant to plan, apply, or run other repository operations. An operator with access to server configuration can disable `allow_repo_access` and restore grants from the server.
 
