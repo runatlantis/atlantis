@@ -14,11 +14,13 @@ Today every API integration uses the same secret. If one integration leaks its c
 
 ## Decision
 
-Atlantis issues an expiring token to a VCS user or to a named integration acting for a VCS team. Each request must fit the token's scope and the current grants of the user or team it represents. Atlantis verifies that user’s or team’s VCS access to the repository. Team tokens require an integration that can verify the team’s access. They keep working after their issuer leaves as long as the team retains access, subject to the same freshness window as other permission checks. Human review and approval still require a person. See [shared permissions proposal](https://github.com/runatlantis/atlantis/issues/7205).
+Atlantis issues an expiring token to a VCS user or to a named integration acting for a VCS team. Each request must fit the token's scope and the current grants of the user or team it represents. Atlantis authorizes a token request only if it can verify the user’s or team’s current access to the repository through the VCS. Team tokens can outlive their issuer as long as the team retains access. Human review and approval still require a person. See [shared permissions proposal](https://github.com/runatlantis/atlantis/issues/7205).
 
 ### Issuance and scope
 
-People can issue personal tokens for their own VCS accounts. Issuing a team token requires membership in that team and the `issue_team_tokens` grant for every repository in scope. An operator with the server’s token revocation grant can revoke a token after its issuer leaves.
+People can issue personal tokens for their own VCS accounts. An admin can list, issue, and revoke team tokens if their authority covers the token’s entire scope. The issuer can use the token to exercise the team’s existing grants within that scope.
+
+Operators set the default and maximum token lifetime. To rotate a token, issue a replacement and switch callers to it while both tokens are valid, then revoke the old one.
 
 The nightly job below can plan `prod-database` while `acme/engineering` keeps its plan grant. The same token cannot apply the plan or run against another project.
 
@@ -35,11 +37,13 @@ scope:
 expires_in: 30d
 ```
 
-Atlantis shows the secret once. The token record in [durable storage](0005-use-durable-storage-with-one-data-model.md) contains a public ID and a hash of the secret. Every replica reads the same revocation records. The audit log identifies the token, the user or team behind it, and who issued it.
+Atlantis generates a high-entropy secret with a recognizable prefix so secret scanners can detect leaked tokens. It shows the secret once and stores its hash alongside a public token ID in [durable storage](0005-use-durable-storage-with-one-data-model.md). Every replica reads the same revocation records. The audit log identifies the token, the user or team behind it, and who issued it.
 
 ## Transition
 
-Replace `--api-secret` when tokens ship. The API is experimental, so integrations switch credentials when they upgrade. The upgrade instructions explain how to issue tokens, update callers, and remove the old setting and credential. See [ADR 0004](0004-govern-feature-lifecycles.md).
+API tokens roll out under the existing `api` experiment and require shared permissions and durable storage to be enabled.
+
+Deprecate `--api-secret` when API tokens ship. Existing endpoints can still accept it for repositories that haven’t enabled shared permissions. Repositories that enforce shared permissions require scoped tokens for API requests, including drift detection and remediation. Drift on other repositories can migrate on its own schedule. See [ADR 0004](0004-govern-feature-lifecycles.md).
 
 ## Consequences
 
