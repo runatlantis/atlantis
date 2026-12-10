@@ -10,26 +10,28 @@ Related issue: [#7138](https://github.com/runatlantis/atlantis/issues/7138). See
 
 ## Context
 
-A team may want to plan or apply its production database and services together. Today that takes one command per project or a run across the whole repository. Teams also repeat the workflow setting on each project that uses it.
+Planning or applying a production database and its services together takes one command per project or a run across the repository. Projects that share a workflow each have to name it.
 
-Numeric execution groups can put staging before production in a batch. To see what runs in each stage, you have to look up which projects share its number. `depends_on` checks prerequisites before apply, including when you target a single project.
+Numeric execution groups can put staging before production, but you have to look up which projects share each number. `depends_on` checks apply prerequisites even when you target a single project.
 
 ## Decision
 
-Give related projects a named group so operators can plan or apply them together. A project can belong to at most one group and override its defaults. The same workflow restrictions apply whether a repo chooses a workflow on a project or on a group. Atlantis still evaluates autoplan per project.
+A named group lets you plan or apply related projects together and give them shared defaults. A project can join at most one group and override its defaults, subject to the same workflow restrictions as a project configured on its own. Unnamed projects can join a group. Give a project a name to reference it directly in `run_after` or `depends_on`. Autoplan evaluates each project.
 
-Operators can share groups through `repos.yaml`. A repo can define groups in `atlantis.yaml` and use server groups listed in `allowed_project_groups`. As with workflows, the repo definition wins when both use the same name. Each config must have unique group names. After resolving groups, Atlantis requires unique names across those groups and the named projects on the PR's target branch.
+Repositories define groups in `atlantis.yaml` and can use groups made available through `allowed_project_groups` in `repos.yaml`. Group names must be unique in each file. As with workflows, a repo definition takes precedence over a server definition with the same name. Resolved group names must also be distinct from named projects on the PR's target branch. A collision error identifies both definitions. Changes to group membership or definitions require config approval when they affect which grants or policies apply.
 
 ### Order and dependencies
 
+Use `run_after` to put staging first when both environments are selected and still allow a production-only apply. Use `depends_on` when an API needs its database changes applied first.
+
 | Setting | What it does |
 | --- | --- |
-| `run_after` | Orders work selected in the same invocation. A bare target name applies to `plan` and `apply`. A rule can limit ordering to specific commands. Later work can still run after a failure. |
-| `depends_on` | Uses the existing apply check, including for prerequisites outside the selection. A group name is shorthand for listing its member projects. |
+| `run_after` | Waits for selected targets to finish. A bare name applies to `plan` and `apply`. A rule can specify which commands it orders. |
+| `depends_on` | Checks apply prerequisites, including those outside the selection. After the transition, it also orders selected applies under named ordering. |
 
-Projects and groups can name other projects or groups. Atlantis resolves names exactly and expands groups before validation. It rejects unknown ordering targets and cycles, including self-references. Cycle checks cover all projects on the target branch and run separately for `depends_on` and for each command's `run_after`. Cycle errors name the projects involved.
+Projects and groups can reference either by exact name. Atlantis expands groups to their members, rejects unknown ordering targets, and checks all projects on the target branch for cycles, including self-references. See Transition for when a cycle is a warning or an error. Diagnostics name the projects involved.
 
-Atlantis schedules only selected projects and reports unmet prerequisites. Independent projects can run in parallel. With `abort_on_failure`, a failure skips work that hasn't started.
+Atlantis runs only the selected projects and reports unmet prerequisites. When `parallel_plan` or `parallel_apply` is enabled, ready projects can run concurrently. The batch continues after a failure by default. With repo-level `abort_on_failure`, Atlantis stops starting new work and lets running work finish.
 
 ### Configuration
 
@@ -80,22 +82,27 @@ projects:
     run_after: [prod-database]
 ```
 
-Both projects in `prod` inherit the server's `guarded` workflow. `atlantis plan --group prod` selects both projects, and `atlantis apply --group prod` selects their pending plans.
+Both `prod` projects inherit `guarded`. `atlantis plan --group prod` selects both. `atlantis apply --group prod` selects their pending plans on the PR, skips members without one, and checks the usual apply requirements. `--group` is mutually exclusive with `-p`, `-d`, and `-w`.
 
-Staging runs before production when both groups are selected for apply. Plans for the two groups can run in parallel. Within production, the API waits for the database on both plan and apply when both projects are selected. A production-only apply still checks `depends_on`. Each staging project with a recorded result on the PR must have applied or have a plan with no changes.
+Staging runs first when both groups are selected for apply. `run_after` sets that order during the notice period, then `depends_on` can set it on its own. The groups can plan in parallel. Within production, the API waits for the database when both are selected for plan or apply. A production-only apply still checks that each staging project with a result on the PR has applied or has a no-change plan.
 
 ## Transition
 
-Mark `execution_order_group` as deprecated in the release that introduces `run_after`. Atlantis warns on use. A repo uses one ordering model at a time. Numeric ordering and `abort_on_execution_order_fail` stay available during deprecation. Groups and `depends_on` work with either. Removal follows Atlantis's deprecation policy.
+When `run_after` ships, deprecate `execution_order_group` and cyclic project-to-project `depends_on` configs. The notice period in [ADR 0004](0004-govern-feature-lifecycles.md) gives teams time to fix cycles and move off numeric ordering. A repo chooses either `execution_order_group` or `run_after`. Atlantis rejects configs that use both. Groups and apply prerequisite checks work with either.
+
+During the notice period, Atlantis warns about deprecated configurations and cycles that would arise from combining `run_after` and `depends_on` for apply. It rejects cycles within `run_after` or group dependencies from the start.
+
+After the notice period, Atlantis rejects dependency cycles. In repos using named ordering, `depends_on` then also orders selected applies as proposed in #6052. Atlantis checks the combined apply order for cycles. Numeric groups keep their scheduling and `abort_on_execution_order_fail` until removal. `abort_on_failure` serves the same purpose for named ordering.
 
 ## Consequences
 
-Locks and results stay per project. Repositories with existing `depends_on` cycles must fix them before upgrading.
+Locks and results stay per project.
 
 ## Alternatives considered
 
-- Keep numeric ordering and use groups for selection and defaults. This avoids an ordering migration and leaves operators using numbers to specify order.
-- Use `depends_on` for all ordering, as proposed in #6052. A team can use `run_after` to put staging first in a batch and still apply production on its own while staging has a pending plan. A `depends_on` rule would block that apply, so using it for ordering alone would require an option.
+- Keep numeric ordering and use groups for selection and defaults. This avoids a migration and keeps numeric stages.
+- Use `depends_on` for all ordering. Teams would need another way to order a batch and still apply a project independently.
+- Let projects join several groups. A database could join both `prod` and `database`, so Atlantis would need rules for competing defaults. Leave labels for a separate decision.
 
 ## References
 
