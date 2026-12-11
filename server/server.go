@@ -162,6 +162,10 @@ type WebhookConfig struct {
 	// URL is the URL where to deliver this webhook. It only applies to
 	// http webhooks.
 	URL string `mapstructure:"url"`
+	// IncludeBody determines whether the pull request description is included
+	// in the webhook message. It only applies to slack webhooks. If unset, the
+	// description is included.
+	IncludeBody *bool `mapstructure:"include-body"`
 }
 
 //go:embed static
@@ -398,6 +402,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			Kind:           c.Kind,
 			WorkspaceRegex: c.WorkspaceRegex,
 			URL:            c.URL,
+			IncludeBody:    c.IncludeBody,
 		}
 		webhooksConfig = append(webhooksConfig, config)
 	}
