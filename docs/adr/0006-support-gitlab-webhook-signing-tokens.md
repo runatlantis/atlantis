@@ -14,6 +14,29 @@ GitLab 19.0 introduced webhook signing tokens, and they became generally availab
 
 This ADR is needed because the change alters webhook validation and secret handling. The feature is opt-in. See issue #7226.
 
+### Webhook authentication across providers
+
+Every provider is configured through server flags, and each flag can also be set as `ATLANTIS_<FLAG>`. The table compares what Atlantis supports today with what this ADR proposes for GitLab.
+
+| | GitHub | GitLab today | GitLab proposed | Bitbucket Cloud and Server | Gitea | Azure DevOps |
+| --- | --- | --- | --- | --- | --- | --- |
+| Flags | `--gh-webhook-secret` | `--gitlab-webhook-secret` | `--gitlab-webhook-signing-tokens`, plus the secret as a fallback | `--bitbucket-webhook-secret`, shared by both | `--gitea-webhook-secret` | `--azuredevops-webhook-user` and `--azuredevops-webhook-password` |
+| Mechanism | HMAC of the body | Static token header | HMAC over `id.timestamp.body` | HMAC of the body | HMAC of the body | HTTP Basic auth |
+| Header | `X-Hub-Signature-256`, falling back to the legacy SHA-1 `X-Hub-Signature` | `X-Gitlab-Token` | `webhook-signature`, with `webhook-id` and `webhook-timestamp` | `X-Hub-Signature` (`sha1=`, `sha256=` or `sha512=`, hex) | `X-Gitea-Signature` (HMAC-SHA256, hex) | `Authorization` |
+| Bound to the payload | Yes | No | Yes | Yes | Yes | No |
+| Timestamp and replay protection | No | No | Yes, five minutes | No | No | No |
+| Constant-time comparison | Yes | Yes | Yes | Yes | Yes | Yes |
+| Several credentials at once | No | No | Yes, a list | No | No | No |
+| Authentication is skipped when | Secret is empty | Secret is empty | No tokens and no secret | Secret is empty | Secret is empty | User or password is empty |
+| Response to a failed check | 400 | 400 | 400 | 400 | 400 | 401 |
+| Startup warning when unset | `--gh-user` is set | `--gitlab-user` is set | `--gitlab-user` is set and neither option is | `--bitbucket-user` is set and the base URL is not Bitbucket Cloud | `--gitea-user` is set | Only when a webhook user is set without a password |
+| Credential format checked at startup | No | No | Yes, `whsec_` and base64 | No | No | No |
+| Warns if the value contains a newline | Yes | Yes | Yes | Yes | Yes | No |
+
+Bitbucket Server skips the signature check for `diagnostics:ping` events, because it does not sign them.
+
+Today Atlantis has one credential per provider, and none of them carry a timestamp. GitLab signing tokens would be the first scheme with replay protection and the first to accept several credentials.
+
 ## Decision
 
 Atlantis will verify GitLab signing tokens in addition to the existing secret token.
@@ -23,6 +46,12 @@ Atlantis will verify GitLab signing tokens in addition to the existing secret to
 - `--gitlab-webhook-secret` keeps working unchanged. When both are set, requests without `webhook-signature` fall back to the secret token check, as GitLab's migration guidance describes. When only signing tokens are set, unsigned requests are rejected.
 - When no signing tokens are configured, behaviour is identical to today.
 - Atlantis fails at startup if a configured token is not a valid `whsec_` value.
+
+Consistency with the other providers:
+
+- **Aligned.** The flag follows the `<provider>-webhook-<credential>` naming and has an `ATLANTIS_` environment variable. Its description recommends the environment variable and carries the same spoofing warning as the other flags. Verification is constant-time. A failed check returns 400, as GitHub, Bitbucket and Gitea do. The startup warning for a missing credential stays tied to the provider's user flag, and it counts either GitLab option as configured.
+- **Deliberately different.** Atlantis accepts a list because GitLab generates a token for each webhook. GitHub, Gitea and Bitbucket let the operator choose one secret for every repository, so they have no need for a list. The timestamp check exists because the Standard Webhooks scheme provides one, and the other schemes carry no timestamp to check. Tokens are validated at startup because they have a defined format, whereas the other secrets are opaque strings.
+- **Not changed here.** The table shows inconsistencies that already exist: Azure DevOps returns 401 where the rest return 400; its startup warning only fires for a user without a password; it silently skips authentication when only one of the two values is set; and its password is missing from the newline warning. Bitbucket warns only for non-Cloud base URLs. No provider other than GitLab supports rotation or replay protection. This ADR does not touch them, because each would change behaviour for existing deployments. They fit better under #6473 or follow-up issues.
 
 Alternatives considered:
 
