@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -23,6 +24,7 @@ const DefaultTFDownloadURL = "https://" + defaultTFDownloadHost
 // the config is parsed from a YAML file.
 type UserConfig struct {
 	AllowForkPRs                bool   `mapstructure:"allow-fork-prs"`
+	AllowAPICommands            string `mapstructure:"allow-api-commands"`
 	AllowCommands               string `mapstructure:"allow-commands"`
 	BlockedExtraArgs            string `mapstructure:"blocked-extra-args"`
 	AtlantisURL                 string `mapstructure:"atlantis-url"`
@@ -195,7 +197,14 @@ func (u UserConfig) ToAllowCommandNames() ([]command.Name, error) {
 		allowCommands = append(allowCommands, cmd)
 	}
 	if hasAll {
-		return command.AllCommentCommands, nil
+		// Preserve the comment permissions of existing deployments using all.
+		allowed := make([]command.Name, 0, len(command.AllCommentCommands))
+		for _, cmd := range command.AllCommentCommands {
+			if !cmd.IsInspection() || slices.Contains(allowCommands, cmd) {
+				allowed = append(allowed, cmd)
+			}
+		}
+		return allowed, nil
 	}
 	return allowCommands, nil
 }

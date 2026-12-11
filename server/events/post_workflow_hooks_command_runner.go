@@ -5,7 +5,6 @@ package events
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
@@ -55,7 +54,14 @@ func (w *DefaultPostWorkflowHooksCommandRunner) RunPostHooks(ctx *command.Contex
 
 	ctx.Log.Info("Post-workflow hooks configured, running...")
 
-	unlockFn, err := w.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, DefaultRepoRelDir, "", cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
+	metadata := WorkingDirLockMetadataForPull(ctx.Pull)
+	var unlockFn func()
+	var err error
+	if cmd.Name.IsInspection() {
+		unlockFn, err = w.WorkingDirLocker.TryLockCheckout(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, cmd.Name, metadata)
+	} else {
+		unlockFn, err = w.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, DefaultRepoRelDir, "", cmd.Name, metadata)
+	}
 	if err != nil {
 		return err
 	}
@@ -114,7 +120,7 @@ func (w *DefaultPostWorkflowHooksCommandRunner) runHooks(
 
 		ctx.Log.Debug("Processing post workflow hook '%s', Command '%s', Target commands [%s]",
 			ctx.HookDescription, ctx.CommandName, hook.Commands)
-		if hook.Commands != "" && !strings.Contains(hook.Commands, ctx.CommandName) {
+		if !hook.MatchesCommand(ctx.CommandName) {
 			ctx.Log.Debug("Skipping post workflow hook '%s' as command '%s' is not in Commands [%s]",
 				ctx.HookDescription, ctx.CommandName, hook.Commands)
 			continue

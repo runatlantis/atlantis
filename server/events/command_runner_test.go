@@ -308,6 +308,7 @@ func setup(t *testing.T, options ...func(testConfig *TestConfig)) *vcsmocks.Mock
 		PreWorkflowHooksCommandRunner:  preWorkflowHooksCommandRunner,
 		PostWorkflowHooksCommandRunner: postWorkflowHooksCommandRunner,
 		PullStatusFetcher:              testConfig.database,
+		PullReqStatusFetcher:           pullReqStatusFetcher,
 		CommitStatusUpdater:            commitUpdater,
 	}
 
@@ -367,6 +368,31 @@ func TestRunCommentCommand_CommentPreWorkflowHookFailure(t *testing.T) {
 		Any[logging.SimpleLogging](), Any[models.Repo](), Any[int](), Any[string](), Any[string]()).GetCapturedArguments()
 
 	Assert(t, strings.Contains(comment, "Error: Pre-workflow hook failed"), fmt.Sprintf("comment should be about a pre-workflow hook failure but was %q", comment))
+}
+
+func TestRunCommentCommandOutputPassesPullRequestStatus(t *testing.T) {
+	setup(t)
+	ch.CommentCommandRunnerByCmd[command.Output] = events.NewOutputCommandRunner(pullUpdater, projectCommandBuilder, projectCommandRunner, true)
+	pull := models.PullRequest{
+		Num:      testdata.Pull.Num,
+		BaseRepo: testdata.GithubRepo,
+		State:    models.OpenPullState,
+	}
+	status := models.PullReqStatus{
+		ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
+		MergeableStatus: models.MergeableStatus{IsMergeable: true},
+	}
+	When(pullReqStatusFetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).ThenReturn(status, nil)
+	When(projectCommandBuilder.BuildOutputCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(func(params []Param) ReturnValues {
+		ctx := params[0].(*command.Context)
+		Equals(t, status, ctx.PullRequestStatus)
+		return ReturnValues{[]command.ProjectContext{}, nil}
+	})
+
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, &pull, testdata.User, pull.Num, &events.CommentCommand{Name: command.Output})
+
+	pullReqStatusFetcher.VerifyWasCalledOnce().FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
+	projectCommandBuilder.VerifyWasCalledOnce().BuildOutputCommands(Any[*command.Context](), Any[*events.CommentCommand]())
 }
 
 func TestRunCommentCommand_TeamAllowListChecker(t *testing.T) {
