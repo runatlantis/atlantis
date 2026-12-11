@@ -1216,6 +1216,7 @@ Notes:
 
 - If set to `boltdb`, only one process may have access to the boltdb instance.
 - If set to `redis`, use `--redis-host` and `--redis-port` for single-node mode, or `--redis-cluster-addresses` for Redis Cluster mode. Use `--redis-password` and (optionally) `--redis-username` only if your Redis deployment requires authentication.
+- If set to `redis`, Atlantis also keeps its working dir locks in Redis. These locks stop two commands, for example an autoplan and an `apply`, from running at the same time on the same pull request. Keeping them in Redis lets several Atlantis instances that share one `--data-dir` serialize those commands. Each lock is a lease that its instance renews while the command runs. If the instance dies, the pull request is blocked for at most 60 seconds.
 
 ### `--log-level`
 
