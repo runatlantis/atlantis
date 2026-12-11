@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-github/v93/github"
 	. "github.com/petergtz/pegomock/v4"
@@ -1841,4 +1843,49 @@ func (a assertApplyLockDB) GetPullStatus(pull models.PullRequest) (*models.PullS
 	*a.called = true
 	Assert(a.t, a.locker.HasCommandLock(a.repoFullName, a.pullNum, command.Apply), "expected apply lock during pull status refresh")
 	return a.Database.GetPullStatus(pull)
+}
+
+func TestApplyCommandRunner_ParallelismFlagLimitsConcurrency(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	RegisterMockTestingT(t)
+	setup(t, func(tc *TestConfig) { tc.parallelPoolSize = 3 })
+
+	pull := &github.PullRequest{State: github.Ptr("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	cmd := &events.CommentCommand{Name: command.Apply, Parallelism: 1}
+	ctx := &command.Context{
+		User:     testdata.User,
+		Log:      logger,
+		Scope:    metricstest.NewLoggingScope(t, logger, "atlantis"),
+		Pull:     modelPull,
+		HeadRepo: testdata.GithubRepo,
+		Trigger:  command.CommentTrigger,
+	}
+	projectCtxs := []command.ProjectContext{
+		{ProjectName: "a", ParallelApplyEnabled: true},
+		{ProjectName: "b", ParallelApplyEnabled: true},
+		{ProjectName: "c", ParallelApplyEnabled: true},
+	}
+
+	When(githubGetter.GetPullRequest(logger, testdata.GithubRepo, testdata.Pull.Num)).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(logger, pull)).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	When(projectCommandBuilder.BuildApplyCommands(ctx, cmd)).ThenReturn(projectCtxs, nil)
+	var inFlight, maxInFlight atomic.Int32
+	When(projectCommandRunner.Apply(Any[command.ProjectContext]())).Then(func([]Param) ReturnValues {
+		n := inFlight.Add(1)
+		for {
+			m := maxInFlight.Load()
+			if n <= m || maxInFlight.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		inFlight.Add(-1)
+		return ReturnValues{command.ProjectCommandOutput{ApplySuccess: "ok"}}
+	})
+
+	applyCommandRunner.Run(ctx, cmd)
+
+	projectCommandRunner.VerifyWasCalled(Times(3)).Apply(Any[command.ProjectContext]())
+	Equals(t, int32(1), maxInFlight.Load())
 }
