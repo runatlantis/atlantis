@@ -14,11 +14,11 @@ import (
 // Call explicitly; a query from GORM's NowFunc would re-enter SQLite's single connection.
 func databaseNow(tx *gorm.DB) (time.Time, error) {
 	var query string
-	switch tx.Dialector.Name() {
+	switch dialect := tx.Name(); dialect {
 	case "sqlite":
 		query = "SELECT strftime('%Y-%m-%d %H:%M:%f', 'now')"
 	default:
-		return time.Time{}, fmt.Errorf("unsupported database clock %q", tx.Dialector.Name())
+		return time.Time{}, fmt.Errorf("unsupported database clock %q", dialect)
 	}
 	var value any
 	if err := tx.Raw(query).Row().Scan(&value); err != nil {
