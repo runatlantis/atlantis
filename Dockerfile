@@ -6,7 +6,7 @@ ARG DEBIAN_TAG=13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af
 ARG GOLANG_TAG=1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 
 # renovate: datasource=github-releases depName=open-policy-agent/conftest
-ARG DEFAULT_CONFTEST_VERSION=0.70.1
+ARG DEFAULT_CONFTEST_VERSION=0.71.1
 
 # Stage 1: build artifact and download deps
 
