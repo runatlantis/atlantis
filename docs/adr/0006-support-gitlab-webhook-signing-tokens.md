@@ -67,3 +67,4 @@ Alternatives considered:
 - Verification depends on reasonable clock sync between GitLab and Atlantis.
 - Atlantis gains a second GitLab validation path to maintain, and the docs must explain migration and rotation.
 - This does not make webhook authentication mandatory. That remains the subject of #6473.
+- Accepting several secrets for GitHub, Gitea, Bitbucket and Azure DevOps, mainly to allow rotation without updating every webhook at once, is out of scope and should be proposed separately. It would need new flags, because their secrets can be any string and an existing secret containing a comma would break if the current flags became lists. Azure DevOps would need a list of user and password pairs. The plural name of `--gitlab-webhook-signing-tokens` reflects GitLab generating one token per webhook and does not set a naming convention for those providers.
