@@ -1256,7 +1256,7 @@ func prelockProject(name string, mode valid.RepoLocksMode) command.ProjectContex
 // prelockCommandContext returns a plan command context for the pre-locking
 // tests, with the VCS lookups the command runner performs already stubbed.
 func prelockCommandContext(t *testing.T, logger logging.SimpleLogging) (*command.Context, *events.CommentCommand) {
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
