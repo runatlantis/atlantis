@@ -1,0 +1,22 @@
+.github/markdown-toc/package-lock.json
+  h_9df9c32c3f321d 1-637
+.github/markdown-toc/package.json
+  h_9df9c32c3f321d 1-11
+.github/workflows/go-lint.yml
+  h_9df9c32c3f321d 50-54
+.github/workflows/markdown-lint.yml
+  h_9df9c32c3f321d 46,68-69,73
+.github/workflows/release.yml
+  h_9df9c32c3f321d 10,14-15,47-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "93fc991d0e5b5fdff30ad091f973cac5dca2184f",
+  "prompts": {},
+  "humans": {
+    "h_9df9c32c3f321d": {
+      "author": "Rui Chen <rui@chenrui.dev>"
+    }
+  }
+}
