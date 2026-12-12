@@ -60,6 +60,9 @@ ENV DEBIAN_GIT_VERSION="1:2.47.3-0+deb13u1"
 ENV DEBIAN_UNZIP_VERSION="6.0-29+deb13u1"
 # renovate: datasource=deb depName=openssh-client
 ENV DEBIAN_OPENSSH_CLIENT_VERSION="1:10.0p1-7+deb13u4"
+# Keep ps and pgrep available to custom workflows after dropping openssh-server.
+# renovate: datasource=deb depName=procps
+ENV DEBIAN_PROCPS_VERSION="2:4.0.4-9"
 # renovate: datasource=deb depName=dumb-init
 ENV DEBIAN_DUMB_INIT_VERSION="1.2.5-3"
 # renovate: datasource=deb depName=gnupg
@@ -83,6 +86,7 @@ RUN apt-get update && \
     git=${DEBIAN_GIT_VERSION} \
     unzip=${DEBIAN_UNZIP_VERSION} \
     openssh-client=${DEBIAN_OPENSSH_CLIENT_VERSION} \
+    procps=${DEBIAN_PROCPS_VERSION} \
     dumb-init=${DEBIAN_DUMB_INIT_VERSION} \
     gnupg=${DEBIAN_GNUPG_VERSION} \
     openssl=${DEBIAN_OPENSSL_VERSION} && \
