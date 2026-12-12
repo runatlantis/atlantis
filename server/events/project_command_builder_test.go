@@ -4135,6 +4135,10 @@ func TestDefaultProjectCommandBuilder_EscapeArgs(t *testing.T) {
 			ExpEscapedArgs: []string{`\a\r\g\1`, `\a\r\g\2`},
 		},
 		{
+			ExtraArgs:      []string{"-var=owner=José"},
+			ExpEscapedArgs: []string{`\-\v\a\r\=\o\w\n\e\r\=\J\o\s\é`},
+		},
+		{
 			ExtraArgs:      []string{"-var=$(touch bad)"},
 			ExpEscapedArgs: []string{`\-\v\a\r\=\$\(\t\o\u\c\h\ \b\a\d\)`},
 		},

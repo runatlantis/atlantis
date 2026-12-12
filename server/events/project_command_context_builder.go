@@ -344,8 +344,9 @@ func escapeArgs(args []string) []string {
 	var escaped []string
 	for _, arg := range args {
 		var escapedArg strings.Builder
-		for i := range arg {
-			escapedArg.WriteString("\\" + string(arg[i]))
+		for _, r := range arg {
+			escapedArg.WriteByte('\\')
+			escapedArg.WriteRune(r)
 		}
 		escaped = append(escaped, escapedArg.String())
 	}

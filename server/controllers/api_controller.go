@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +56,8 @@ type APIController struct {
 	ProjectPolicyCheckCommandRunner events.ProjectPolicyCheckCommandRunner
 	ProjectApplyCommandRunner       events.ProjectApplyCommandRunner `validate:"required"`
 	FailOnPreWorkflowHookError      bool
+	BlockedExtraArgs                []string
+	VarFileAllowlistChecker         *events.VarFileAllowlistChecker       `validate:"required"`
 	PreWorkflowHooksCommandRunner   events.PreWorkflowHooksCommandRunner  `validate:"required"`
 	PostWorkflowHooksCommandRunner  events.PostWorkflowHooksCommandRunner `validate:"required"`
 	RepoAllowlistChecker            *events.RepoAllowlistChecker          `validate:"required"`
@@ -139,6 +142,7 @@ type APIRequest struct {
 	BaseBranch string `json:"base_branch,omitempty"`
 	Type       string `validate:"required"`
 	PR         int
+	Arguments  []string `json:"arguments,omitempty"`
 	Projects   []string
 	Paths      []APIRequestPath
 	// DiscoverProjects enables all-project discovery when no projects or paths
@@ -184,6 +188,9 @@ func (a *APIRequest) getCommands(ctx *command.Context, cmdName command.Name, cmd
 	ignoredCommands := 0
 	nonIgnoredCommands := 0
 	for _, commentCommand := range cc {
+		if cmdName == command.Plan {
+			commentCommand.Flags = slices.Clone(a.Arguments)
+		}
 		projectCmds, err := cmdBuilder(ctx, commentCommand)
 		if err != nil {
 			if events.IsIgnoredTargetedDir(err) {
@@ -1109,6 +1116,26 @@ func (a *APIController) apiParseAndValidate(r *http.Request) (*APIRequest, *comm
 	}
 	if err = validator.New().Struct(request); err != nil {
 		return nil, nil, http.StatusBadRequest, fmt.Errorf("request %q is missing fields", string(bytes))
+	}
+
+	if err := events.ValidateExtraArgs(request.Arguments, a.BlockedExtraArgs); err != nil {
+		return nil, nil, http.StatusBadRequest, err
+	}
+	// Older Terraform versions can treat a positional argument as a directory.
+	// Require flag values in the same token so no positionals reach Terraform.
+	for _, arg := range request.Arguments {
+		flag, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if !strings.HasPrefix(arg, "-") || flag == "" || (flag == "var-file" && !hasValue) {
+			return nil, nil, http.StatusBadRequest, errors.New("arguments must be Terraform flags with values joined by '='")
+		}
+	}
+	if len(request.Arguments) > 0 {
+		if a.VarFileAllowlistChecker == nil {
+			return nil, nil, http.StatusInternalServerError, errors.New("var-file allowlist checker is not configured")
+		}
+		if err := a.VarFileAllowlistChecker.Check(request.Arguments); err != nil {
+			return nil, nil, http.StatusBadRequest, err
+		}
 	}
 
 	// A workspace becomes a Terraform command argument, which Atlantis runs

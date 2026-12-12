@@ -67,8 +67,7 @@ func TestRun_AddsEnvVarFile(t *testing.T) {
 		"args",
 		"comment",
 		"args",
-		"-var-file",
-		envVarsFile,
+		"-var-file=" + envVarsFile,
 	}
 	ctx := command.ProjectContext{
 		Log:                logger,
