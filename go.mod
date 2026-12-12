@@ -18,7 +18,7 @@ require (
 	github.com/cyphar/filepath-securejoin v0.7.0
 	github.com/drmaxgit/go-azuredevops v0.13.2
 	github.com/glebarez/sqlite v1.11.0
-	github.com/go-ozzo/ozzo-validation v3.6.0+incompatible
+	github.com/go-ozzo/ozzo-validation/v4 v4.5.0
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/go-test/deep v1.1.1
 	github.com/go-viper/mapstructure/v2 v2.4.0
