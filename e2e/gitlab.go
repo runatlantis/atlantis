@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"slices"
 
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 type GitlabClient struct {
@@ -21,8 +21,8 @@ type GitlabClient struct {
 	ownerName  string
 	repoName   string
 	token      string
-	projectId  int
-	branchToMR map[string]int
+	projectId  int64
+	branchToMR map[string]int64
 }
 
 func NewGitlabClient() *GitlabClient {
@@ -60,7 +60,7 @@ func NewGitlabClient() *GitlabClient {
 		repoName:   repoName,
 		token:      gitlabToken,
 		projectId:  project.ID,
-		branchToMR: make(map[string]int),
+		branchToMR: make(map[string]int64),
 	}
 }
 
@@ -77,27 +77,27 @@ func (g GitlabClient) Clone(cloneDir string) error {
 func (g GitlabClient) CreateAtlantisWebhook(ctx context.Context, hookURL string) (int64, error) {
 	hook, _, err := g.client.Projects.AddProjectHook(g.projectId, &gitlab.AddProjectHookOptions{
 		URL:                 &hookURL,
-		IssuesEvents:        gitlab.Ptr(true),
-		MergeRequestsEvents: gitlab.Ptr(true),
-		PushEvents:          gitlab.Ptr(true),
+		IssuesEvents:        new(true),
+		MergeRequestsEvents: new(true),
+		PushEvents:          new(true),
 	})
 	if err != nil {
 		return 0, err
 	}
 	log.Printf("created webhook for %s", hook.URL)
-	return int64(hook.ID), err
+	return hook.ID, nil
 }
 
 func (g GitlabClient) ListAtlantisHooks(ctx context.Context) ([]Webhook, error) {
 	var out []Webhook
-	opts := &gitlab.ListProjectHooksOptions{PerPage: 100, Page: 1}
+	opts := &gitlab.ListProjectHooksOptions{ListOptions: gitlab.ListOptions{PerPage: 100, Page: 1}}
 	for {
 		hooks, resp, err := g.client.Projects.ListProjectHooks(g.projectId, opts, gitlab.WithContext(ctx))
 		if err != nil {
 			return nil, err
 		}
 		for _, h := range hooks {
-			out = append(out, Webhook{ID: int64(h.ID), URL: h.URL})
+			out = append(out, Webhook{ID: h.ID, URL: h.URL})
 		}
 		if resp.NextPage == 0 {
 			return out, nil
@@ -107,7 +107,7 @@ func (g GitlabClient) ListAtlantisHooks(ctx context.Context) ([]Webhook, error) 
 }
 
 func (g GitlabClient) DeleteAtlantisHook(ctx context.Context, hookID int64) error {
-	_, err := g.client.Projects.DeleteProjectHook(g.projectId, int(hookID))
+	_, err := g.client.Projects.DeleteProjectHook(g.projectId, hookID)
 	if err != nil {
 		return err
 	}
@@ -117,20 +117,20 @@ func (g GitlabClient) DeleteAtlantisHook(ctx context.Context, hookID int64) erro
 
 func (g GitlabClient) CreatePullRequest(ctx context.Context, title, branchName string) (string, int, error) {
 	mr, _, err := g.client.MergeRequests.CreateMergeRequest(g.projectId, &gitlab.CreateMergeRequestOptions{
-		Title:        gitlab.Ptr(title),
-		SourceBranch: gitlab.Ptr(branchName),
-		TargetBranch: gitlab.Ptr("main"),
+		Title:        &title,
+		SourceBranch: &branchName,
+		TargetBranch: new("main"),
 	})
 	if err != nil {
 		return "", 0, fmt.Errorf("error while creating new pull request: %v", err)
 	}
 	g.branchToMR[branchName] = mr.IID
-	return mr.WebURL, mr.IID, nil
+	return mr.WebURL, int(mr.IID), nil
 }
 
 func (g GitlabClient) PostPRComment(ctx context.Context, pullNumber int, body string) error {
-	_, _, err := g.client.Notes.CreateMergeRequestNote(g.projectId, pullNumber, &gitlab.CreateMergeRequestNoteOptions{
-		Body: gitlab.Ptr(body),
+	_, _, err := g.client.Notes.CreateMergeRequestNote(g.projectId, int64(pullNumber), &gitlab.CreateMergeRequestNoteOptions{
+		Body: &body,
 	})
 	if err != nil {
 		return fmt.Errorf("creating MR note: %w", err)
@@ -182,7 +182,7 @@ func (g GitlabClient) GetProjectStatuses(ctx context.Context, branchName string)
 
 // GetPRComments returns all MR note bodies for the merge request.
 func (g GitlabClient) GetPRComments(ctx context.Context, pullNumber int) ([]string, error) {
-	notes, _, err := g.client.Notes.ListMergeRequestNotes(g.projectId, pullNumber, &gitlab.ListMergeRequestNotesOptions{
+	notes, _, err := g.client.Notes.ListMergeRequestNotes(g.projectId, int64(pullNumber), &gitlab.ListMergeRequestNotesOptions{
 		ListOptions: gitlab.ListOptions{PerPage: 100},
 	})
 	if err != nil {
@@ -196,8 +196,8 @@ func (g GitlabClient) GetPRComments(ctx context.Context, pullNumber int) ([]stri
 }
 
 func (g GitlabClient) ClosePullRequest(ctx context.Context, pullRequestNumber int) error {
-	_, _, err := g.client.MergeRequests.UpdateMergeRequest(g.projectId, pullRequestNumber, &gitlab.UpdateMergeRequestOptions{
-		StateEvent: gitlab.Ptr("close"),
+	_, _, err := g.client.MergeRequests.UpdateMergeRequest(g.projectId, int64(pullRequestNumber), &gitlab.UpdateMergeRequestOptions{
+		StateEvent: new("close"),
 	})
 	if err != nil {
 		return fmt.Errorf("error while closing new pull request: %v", err)
