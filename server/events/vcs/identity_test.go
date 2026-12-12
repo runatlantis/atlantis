@@ -28,7 +28,7 @@ import (
 	atlantisgitlab "github.com/runatlantis/atlantis/server/events/vcs/gitlab"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 func newIdentityClient(t *testing.T, host models.VCSHostType, configuredUser, identity string, status int) vcs.Client {

@@ -11,7 +11,7 @@ import (
 	models "github.com/runatlantis/atlantis/server/events/models"
 	gitea0 "github.com/runatlantis/atlantis/server/events/vcs/gitea"
 	logging "github.com/runatlantis/atlantis/server/logging"
-	client_go "gitlab.com/gitlab-org/api/client-go"
+	client_go "gitlab.com/gitlab-org/api/client-go/v3"
 	"reflect"
 	"time"
 )

@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"slices"
 
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 type GitlabClient struct {
