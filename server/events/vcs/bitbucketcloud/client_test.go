@@ -668,3 +668,38 @@ func TestClient_HidePRComments(t *testing.T) {
 	Ok(t, err)
 	Equals(t, 2, called)
 }
+
+func TestClient_MergePullHTTPStatuses(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		wantErr bool
+	}{
+		{name: "accepted by merge queue", status: http.StatusAccepted, wantErr: false},
+		{name: "server error", status: http.StatusInternalServerError, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := logging.NewNoopLogger(t)
+			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				Assert(t, r.Method == http.MethodPost, "expected POST, got %s", r.Method)
+				Assert(t, r.RequestURI == "/2.0/repositories/owner/repo/pullrequests/1/merge", "unexpected request URI %q", r.RequestURI)
+				w.WriteHeader(tc.status)
+			}))
+			defer testServer.Close()
+
+			client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
+			client.BaseURL = testServer.URL
+			err := client.MergePull(logger, models.PullRequest{
+				Num:      1,
+				BaseRepo: models.Repo{FullName: "owner/repo"},
+			}, models.PullRequestOptions{})
+			if tc.wantErr {
+				Assert(t, err != nil, "expected an error for HTTP %d", tc.status)
+				return
+			}
+			Ok(t, err)
+		})
+	}
+}
