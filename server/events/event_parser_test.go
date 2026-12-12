@@ -678,7 +678,7 @@ func TestParseGitlabMergeCommentEvent(t *testing.T) {
 			Type:     models.Gitlab,
 		},
 	}, headRepo)
-	Equals(t, 1244, commentID)
+	Equals(t, int64(1244), commentID)
 	Equals(t, models.User{
 		Username: "root",
 	}, user)
@@ -717,7 +717,7 @@ func TestParseGitlabMergeCommentEvent_Subgroup(t *testing.T) {
 			Type:     models.Gitlab,
 		},
 	}, headRepo)
-	Equals(t, 96056916, commentID)
+	Equals(t, int64(4960569160), commentID)
 	Equals(t, models.User{
 		Username: "lkysow",
 	}, user)

@@ -259,7 +259,7 @@ type EventParsing interface {
 	// headRepo is the repo the merge request branch is from.
 	// user is the pull request author.
 	ParseGitlabMergeRequestCommentEvent(event gitlab.MergeCommentEvent) (
-		baseRepo models.Repo, headRepo models.Repo, commentID int, user models.User, err error)
+		baseRepo models.Repo, headRepo models.Repo, commentID int64, user models.User, err error)
 
 	// ParseGitlabMergeRequest parses the response from the GitLab API endpoint
 	// that returns a merge request.
@@ -708,7 +708,7 @@ func (e *EventParser) ParseGitlabMergeRequestEvent(event gitlab.MergeEvent) (pul
 		URL:        event.ObjectAttributes.URL,
 		Author:     event.User.Username,
 		Body:       event.ObjectAttributes.Description,
-		Num:        event.ObjectAttributes.IID,
+		Num:        int(event.ObjectAttributes.IID),
 		HeadCommit: event.ObjectAttributes.LastCommit.ID,
 		HeadBranch: event.ObjectAttributes.SourceBranch,
 		BaseBranch: event.ObjectAttributes.TargetBranch,
@@ -745,7 +745,7 @@ func (e *EventParser) ParseGitlabMergeRequestEvent(event gitlab.MergeEvent) (pul
 // ParseGitlabMergeRequestCommentEvent parses GitLab merge request comment
 // events.
 // See EventParsing for return value docs.
-func (e *EventParser) ParseGitlabMergeRequestCommentEvent(event gitlab.MergeCommentEvent) (baseRepo models.Repo, headRepo models.Repo, commentID int, user models.User, err error) {
+func (e *EventParser) ParseGitlabMergeRequestCommentEvent(event gitlab.MergeCommentEvent) (baseRepo models.Repo, headRepo models.Repo, commentID int64, user models.User, err error) {
 	// Parse the base repo first.
 
 	repoFullName := event.Project.PathWithNamespace
@@ -803,7 +803,7 @@ func (e *EventParser) ParseGitlabMergeRequest(mr *gitlab.MergeRequest, baseRepo 
 		URL:        mr.WebURL,
 		Author:     mr.Author.Username,
 		Body:       mr.Description,
-		Num:        mr.IID,
+		Num:        int(mr.IID),
 		HeadCommit: mr.SHA,
 		HeadBranch: mr.SourceBranch,
 		BaseBranch: mr.TargetBranch,

@@ -28,7 +28,7 @@ import (
 
 var projectID = 4580910
 
-const gitlabPipelineSuccessMrID = 488598
+const gitlabPipelineSuccessMrID int64 = 488598
 
 const updateStatusDescription = "description"
 const updateStatusTargetUrl = "https://google.com"
@@ -41,13 +41,13 @@ type UpdateStatusJsonBody struct {
 	Context     string `json:"context"`
 	TargetUrl   string `json:"target_url"`
 	Description string `json:"description"`
-	PipelineId  int    `json:"pipeline_id"`
+	PipelineId  int64  `json:"pipeline_id"`
 	Ref         string `json:"ref"`
 }
 
 /* GetCommit response last_pipeline JSON object */
 type GetCommitResponseLastPipeline struct {
-	ID     int    `json:"id"`
+	ID     int64  `json:"id"`
 	SHA    string `json:"sha,omitempty"`
 	Ref    string `json:"ref,omitempty"`
 	Source string `json:"source,omitempty"`
@@ -762,7 +762,7 @@ func TestClient_UpdateStatusWithRetryEnabled(t *testing.T) {
 							Equals(t, gitlabPipelineSuccessMrID, updateStatusJsonBody.PipelineId)
 							Equals(t, "", updateStatusJsonBody.Ref)
 						} else {
-							Equals(t, 0, updateStatusJsonBody.PipelineId)
+							Equals(t, int64(0), updateStatusJsonBody.PipelineId)
 							Equals(t, updateStatusHeadBranch, updateStatusJsonBody.Ref)
 						}
 
@@ -903,7 +903,7 @@ func TestClient_UpdateStatusPipelineAdoption(t *testing.T) {
 	cases := []struct {
 		name          string
 		lastPipeline  GetCommitResponseLastPipeline
-		expPipelineId int
+		expPipelineId int64
 		expRef        string
 	}{
 		{
