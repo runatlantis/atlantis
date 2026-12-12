@@ -5,9 +5,13 @@ package events_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 
 	. "github.com/petergtz/pegomock/v4"
+	"github.com/runatlantis/atlantis/server/core/config"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	runtime_mocks "github.com/runatlantis/atlantis/server/core/runtime/mocks"
 	"github.com/runatlantis/atlantis/server/events"
@@ -562,6 +566,206 @@ func TestRunPreHooks_Clone(t *testing.T) {
 			Eq(testHookWithPlanApplyCommands.RunCommand), Any[string](), Any[string](), Eq(repoDir))
 		Assert(t, *unlockCalled == true, "unlock function called")
 	})
+}
+
+func TestRunPreHooks_MultipleMatchingRepos(t *testing.T) {
+	repoID := testdata.GithubRepo.ID()
+	defaultHook := &valid.WorkflowHook{RunCommand: "echo default"}
+	repoHook := &valid.WorkflowHook{RunCommand: "echo repo"}
+	extraHook := &valid.WorkflowHook{RunCommand: "echo extra"}
+
+	cases := []struct {
+		description string
+		repos       []valid.Repo
+		expRun      []string
+	}{
+		{
+			description: "later matching repo overrides hooks of earlier matching repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{repoHook.RunCommand},
+		},
+		{
+			description: "later matching regex repo overrides hooks of catch-all repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{IDRegex: regexp.MustCompile(".*atlantis"), PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{repoHook.RunCommand},
+		},
+		{
+			description: "last of several matching repos wins",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{IDRegex: regexp.MustCompile("github.com/.*"), PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+				{ID: repoID, PreWorkflowHooks: []*valid.WorkflowHook{extraHook}},
+			},
+			expRun: []string{extraHook.RunCommand},
+		},
+		{
+			description: "all hooks of the overriding repo run in order",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, PreWorkflowHooks: []*valid.WorkflowHook{repoHook, extraHook}},
+			},
+			expRun: []string{repoHook.RunCommand, extraHook.RunCommand},
+		},
+		{
+			description: "last match wins regardless of match specificity",
+			repos: []valid.Repo{
+				{ID: repoID, PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later matching repo without hooks inherits hooks of earlier matching repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, ApplyRequirements: []string{valid.ApprovedCommandReq}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later matching repo with empty hooks disables hooks of earlier matching repo",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: repoID, PreWorkflowHooks: []*valid.WorkflowHook{}},
+			},
+		},
+		{
+			description: "later matching repo with hooks overrides earlier empty hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{IDRegex: regexp.MustCompile("github.com/.*"), PreWorkflowHooks: []*valid.WorkflowHook{}},
+				{ID: repoID, PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{repoHook.RunCommand},
+		},
+		{
+			description: "later non-matching repo does not override hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: "github.com/runatlantis/other", PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "later non-matching repo with empty hooks does not disable hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*"), PreWorkflowHooks: []*valid.WorkflowHook{defaultHook}},
+				{ID: "github.com/runatlantis/other", PreWorkflowHooks: []*valid.WorkflowHook{}},
+			},
+			expRun: []string{defaultHook.RunCommand},
+		},
+		{
+			description: "no hooks run when no matching repo defines hooks",
+			repos: []valid.Repo{
+				{IDRegex: regexp.MustCompile(".*")},
+				{ID: "github.com/runatlantis/other", PreWorkflowHooks: []*valid.WorkflowHook{repoHook}},
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.description, func(t *testing.T) {
+			ran, hasHooks := runPreHooksCapturingCommands(t, valid.GlobalCfg{Repos: c.repos})
+			Equals(t, c.expRun, ran)
+			Equals(t, len(c.expRun) > 0, hasHooks)
+		})
+	}
+}
+
+func TestRunPreHooks_ParsedRepoConfig(t *testing.T) {
+	cases := []struct {
+		description string
+		repoCfg     string
+		expRun      []string
+	}{
+		{
+			description: "later matching repo overrides hooks",
+			repoCfg: `
+repos:
+- id: /.*/
+  pre_workflow_hooks:
+  - run: echo 'running default flow...'
+  apply_requirements: [approved, mergeable, undiverged]
+  allowed_overrides: [workflow]
+  allow_custom_workflows: true
+- id: /.*atlantis/
+  pre_workflow_hooks:
+  - run: echo 'running atlantis flow'
+`,
+			expRun: []string{"echo 'running atlantis flow'"},
+		},
+		{
+			description: "later matching repo with empty hooks disables hooks",
+			repoCfg: `
+repos:
+- id: /.*/
+  pre_workflow_hooks:
+  - run: echo 'running default flow...'
+- id: /.*atlantis/
+  pre_workflow_hooks: []
+`,
+		},
+		{
+			description: "later matching repo with null hooks inherits hooks",
+			repoCfg: `
+repos:
+- id: /.*/
+  pre_workflow_hooks:
+  - run: echo 'running default flow...'
+- id: /.*atlantis/
+  pre_workflow_hooks:
+`,
+			expRun: []string{"echo 'running default flow...'"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.description, func(t *testing.T) {
+			cfgPath := filepath.Join(t.TempDir(), "repos.yaml")
+			Ok(t, os.WriteFile(cfgPath, []byte(c.repoCfg), 0600))
+			globalCfg, err := (&config.ParserValidator{}).ParseGlobalCfg(cfgPath, valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{}))
+			Ok(t, err)
+
+			ran, hasHooks := runPreHooksCapturingCommands(t, globalCfg)
+			Equals(t, c.expRun, ran)
+			Equals(t, len(c.expRun) > 0, hasHooks)
+		})
+	}
+}
+
+func runPreHooksCapturingCommands(t *testing.T, globalCfg valid.GlobalCfg) ([]string, bool) {
+	t.Helper()
+	preWorkflowHooksSetup(t)
+	preWh.GlobalCfg = globalCfg
+
+	pull := testdata.Pull
+	pull.BaseRepo = testdata.GithubRepo
+	ctx := &command.Context{
+		Pull:     pull,
+		HeadRepo: testdata.GithubRepo,
+		User:     testdata.User,
+		Log:      logging.NewNoopLogger(t),
+	}
+	repoDir := "path/to/repo"
+	When(preWhWorkingDirLocker.TryLock(testdata.GithubRepo.FullName, pull.Num, events.DefaultWorkspace,
+		events.DefaultRepoRelDir, "", command.Plan, events.WorkingDirLockMetadataForPull(pull))).ThenReturn(func() {}, nil)
+	When(preWhWorkingDir.Clone(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(pull),
+		Eq(events.DefaultWorkspace))).ThenReturn(repoDir, nil)
+	var ran []string
+	When(whPreWorkflowHookRunner.Run(Any[models.WorkflowHookCommandContext](), Any[string](),
+		Any[string](), Any[string](), Eq(repoDir))).Then(func(args []Param) ReturnValues {
+		ran = append(ran, args[1].(string))
+		return ReturnValues{"", "", nil}
+	})
+
+	Ok(t, preWh.RunPreHooks(ctx, &events.CommentCommand{Name: command.Plan}))
+	return ran, preWh.HasPreWorkflowHooks(ctx)
 }
 
 func TestRunPreHooksSuppressesVCSStatus(t *testing.T) {
