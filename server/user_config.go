@@ -214,6 +214,18 @@ func (u UserConfig) ToBlockedExtraArgs() []string {
 	return args
 }
 
+// ToIgnoreVCSStatusNames parses IgnoreVCSStatusNames into the names of the
+// statuses to ignore.
+func (u UserConfig) ToIgnoreVCSStatusNames() []string {
+	var names []string
+	for name := range strings.SplitSeq(u.IgnoreVCSStatusNames, ",") {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			names = append(names, trimmed)
+		}
+	}
+	return names
+}
+
 // ToWebhookHttpHeaders parses WebhookHttpHeaders into a map of HTTP headers.
 func (u UserConfig) ToWebhookHttpHeaders() (map[string][]string, error) {
 	if u.WebhookHttpHeaders == "" {
