@@ -6,57 +6,64 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/logging"
 )
 
+const defaultTFDownloadHost = "releases.hashicorp.com"
+
+// DefaultTFDownloadURL is the public HashiCorp release endpoint for Terraform.
+const DefaultTFDownloadURL = "https://" + defaultTFDownloadHost
+
 // UserConfig holds config values passed in by the user.
 // The mapstructure tags correspond to flags in cmd/server.go and are used when
 // the config is parsed from a YAML file.
 type UserConfig struct {
-	AllowForkPRs                bool   `mapstructure:"allow-fork-prs"`
-	AllowCommands               string `mapstructure:"allow-commands"`
-	BlockedExtraArgs            string `mapstructure:"blocked-extra-args"`
-	AtlantisURL                 string `mapstructure:"atlantis-url"`
-	AutoDiscoverModeFlag        string `mapstructure:"autodiscover-mode"`
-	Automerge                   bool   `mapstructure:"automerge"`
-	AutomergeMethod             string `mapstructure:"automerge-method"`
-	AutoplanFileList            string `mapstructure:"autoplan-file-list"`
-	AutoplanModules             bool   `mapstructure:"autoplan-modules"`
-	AutoplanModulesFromProjects string `mapstructure:"autoplan-modules-from-projects"`
-	AzureDevopsToken            string `mapstructure:"azuredevops-token"`
-	AzureDevopsUser             string `mapstructure:"azuredevops-user"`
-	AzureDevopsWebhookPassword  string `mapstructure:"azuredevops-webhook-password"`
-	AzureDevopsWebhookUser      string `mapstructure:"azuredevops-webhook-user"`
-	AzureDevOpsHostname         string `mapstructure:"azuredevops-hostname"`
-	BitbucketApiUser            string `mapstructure:"bitbucket-api-user"`
-	BitbucketBaseURL            string `mapstructure:"bitbucket-base-url"`
-	BitbucketToken              string `mapstructure:"bitbucket-token"`
-	BitbucketUser               string `mapstructure:"bitbucket-user"`
-	BitbucketWebhookSecret      string `mapstructure:"bitbucket-webhook-secret"`
-	CheckoutDepth               int    `mapstructure:"checkout-depth"`
-	CheckoutStrategy            string `mapstructure:"checkout-strategy"`
-	DataDir                     string `mapstructure:"data-dir"`
-	SharePlanDir                string `mapstructure:"share-plan-dir"`
-	DisableApplyAll             bool   `mapstructure:"disable-apply-all"`
-	DisableAutoplan             bool   `mapstructure:"disable-autoplan"`
-	DisableAutoplanLabel        string `mapstructure:"disable-autoplan-label"`
-	DisableAutomergeLabel       string `mapstructure:"disable-automerge-label"`
-	DisableMarkdownFolding      bool   `mapstructure:"disable-markdown-folding"`
-	DisableRepoLocking          bool   `mapstructure:"disable-repo-locking"`
-	DisableGlobalApplyLock      bool   `mapstructure:"disable-global-apply-lock"`
-	DisableUnlockLabel          string `mapstructure:"disable-unlock-label"`
-	DiscardApprovalOnPlanFlag   bool   `mapstructure:"discard-approval-on-plan"`
-	EmojiReaction               string `mapstructure:"emoji-reaction"`
-	EnablePolicyChecksFlag      bool   `mapstructure:"enable-policy-checks"`
-	EnableRegExpCmd             bool   `mapstructure:"enable-regexp-cmd"`
-	EnableProfilingAPI          bool   `mapstructure:"enable-profiling-api"`
-	EnableDiffMarkdownFormat    bool   `mapstructure:"enable-diff-markdown-format"`
-	EnableDriftDetection        bool   `mapstructure:"enable-drift-detection"`
-	EnableDriftRemediation      bool   `mapstructure:"enable-drift-remediation"`
-	ExecutableName              string `mapstructure:"executable-name"`
+	Storage                     *StorageConfig `mapstructure:"storage" flag:"false"`
+	AllowForkPRs                bool           `mapstructure:"allow-fork-prs"`
+	AllowCommands               string         `mapstructure:"allow-commands"`
+	BlockedExtraArgs            string         `mapstructure:"blocked-extra-args"`
+	AtlantisURL                 string         `mapstructure:"atlantis-url"`
+	AutoDiscoverModeFlag        string         `mapstructure:"autodiscover-mode"`
+	Automerge                   bool           `mapstructure:"automerge"`
+	AutomergeMethod             string         `mapstructure:"automerge-method"`
+	AutoplanFileList            string         `mapstructure:"autoplan-file-list"`
+	AutoplanModules             bool           `mapstructure:"autoplan-modules"`
+	AutoplanModulesFromProjects string         `mapstructure:"autoplan-modules-from-projects"`
+	AzureDevopsToken            string         `mapstructure:"azuredevops-token"`
+	AzureDevopsUser             string         `mapstructure:"azuredevops-user"`
+	AzureDevopsWebhookPassword  string         `mapstructure:"azuredevops-webhook-password"`
+	AzureDevopsWebhookUser      string         `mapstructure:"azuredevops-webhook-user"`
+	AzureDevOpsHostname         string         `mapstructure:"azuredevops-hostname"`
+	BitbucketApiUser            string         `mapstructure:"bitbucket-api-user"`
+	BitbucketBaseURL            string         `mapstructure:"bitbucket-base-url"`
+	BitbucketToken              string         `mapstructure:"bitbucket-token"`
+	BitbucketUser               string         `mapstructure:"bitbucket-user"`
+	BitbucketWebhookSecret      string         `mapstructure:"bitbucket-webhook-secret"`
+	CheckoutDepth               int            `mapstructure:"checkout-depth"`
+	CheckoutStrategy            string         `mapstructure:"checkout-strategy"`
+	DataDir                     string         `mapstructure:"data-dir"`
+	SharePlanDir                string         `mapstructure:"share-plan-dir"`
+	DisableApplyAll             bool           `mapstructure:"disable-apply-all"`
+	DisableAutoplan             bool           `mapstructure:"disable-autoplan"`
+	DisableAutoplanLabel        string         `mapstructure:"disable-autoplan-label"`
+	DisableAutomergeLabel       string         `mapstructure:"disable-automerge-label"`
+	DisableMarkdownFolding      bool           `mapstructure:"disable-markdown-folding"`
+	DisableRepoLocking          bool           `mapstructure:"disable-repo-locking"`
+	DisableGlobalApplyLock      bool           `mapstructure:"disable-global-apply-lock"`
+	DisableUnlockLabel          string         `mapstructure:"disable-unlock-label"`
+	DiscardApprovalOnPlanFlag   bool           `mapstructure:"discard-approval-on-plan"`
+	EmojiReaction               string         `mapstructure:"emoji-reaction"`
+	EnablePolicyChecksFlag      bool           `mapstructure:"enable-policy-checks"`
+	EnableRegExpCmd             bool           `mapstructure:"enable-regexp-cmd"`
+	EnableProfilingAPI          bool           `mapstructure:"enable-profiling-api"`
+	EnableDiffMarkdownFormat    bool           `mapstructure:"enable-diff-markdown-format"`
+	EnableDriftDetection        bool           `mapstructure:"enable-drift-detection"`
+	EnableDriftRemediation      bool           `mapstructure:"enable-drift-remediation"`
+	ExecutableName              string         `mapstructure:"executable-name"`
 	// Fail and do not run the Atlantis command request if any of the pre workflow hooks error.
 	FailOnPreWorkflowHookError      bool   `mapstructure:"fail-on-pre-workflow-hook-error"`
 	HideUnchangedPlanComments       bool   `mapstructure:"hide-unchanged-plan-comments"`
@@ -133,6 +140,9 @@ type UserConfig struct {
 	TFDistribution             string          `mapstructure:"tf-distribution"` // deprecated in favor of DefaultTFDistribution
 	TFDownload                 bool            `mapstructure:"tf-download"`
 	TFDownloadURL              string          `mapstructure:"tf-download-url"`
+	TFDownloadUsername         string          `mapstructure:"tf-download-username"`
+	TFDownloadPassword         string          `mapstructure:"tf-download-password"`
+	TFDownloadToken            string          `mapstructure:"tf-download-token"`
 	TFEHostname                string          `mapstructure:"tfe-hostname"`
 	TFELocalExecutionMode      bool            `mapstructure:"tfe-local-execution-mode"`
 	TFEToken                   string          `mapstructure:"tfe-token"`
@@ -151,6 +161,20 @@ type UserConfig struct {
 
 	// Experiments grants server-only permissions for experimental settings and routes.
 	Experiments []string `mapstructure:"experiments"`
+}
+
+// ValidateTFDownloadMirror requires a custom mirror host when credentials are set.
+func (u UserConfig) ValidateTFDownloadMirror() error {
+	if u.TFDownloadUsername == "" && u.TFDownloadPassword == "" && u.TFDownloadToken == "" {
+		return nil
+	}
+
+	mirrorURL, err := url.Parse(u.TFDownloadURL)
+	if err != nil || (mirrorURL.Scheme != "https" && mirrorURL.Scheme != "http") ||
+		mirrorURL.Hostname() == "" || strings.EqualFold(strings.TrimSuffix(mirrorURL.Hostname(), "."), defaultTFDownloadHost) {
+		return fmt.Errorf("a custom --tf-download-url is required when Terraform mirror credentials are set")
+	}
+	return nil
 }
 
 // ToAllowCommandNames parse AllowCommands into a slice of CommandName

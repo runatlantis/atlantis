@@ -17,7 +17,7 @@ import (
 
 	"github.com/drmaxgit/go-azuredevops/azuredevops"
 	"github.com/go-playground/validator/v10"
-	"github.com/google/go-github/v88/github"
+	"github.com/google/go-github/v93/github"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -25,7 +25,7 @@ import (
 	"github.com/runatlantis/atlantis/server/events/vcs/bitbucketserver"
 	"github.com/runatlantis/atlantis/server/events/vcs/gitea"
 	"github.com/runatlantis/atlantis/server/logging"
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 const gitlabPullOpened = "opened"
@@ -259,7 +259,7 @@ type EventParsing interface {
 	// headRepo is the repo the merge request branch is from.
 	// user is the pull request author.
 	ParseGitlabMergeRequestCommentEvent(event gitlab.MergeCommentEvent) (
-		baseRepo models.Repo, headRepo models.Repo, commentID int, user models.User, err error)
+		baseRepo models.Repo, headRepo models.Repo, commentID int64, user models.User, err error)
 
 	// ParseGitlabMergeRequest parses the response from the GitLab API endpoint
 	// that returns a merge request.
@@ -478,6 +478,9 @@ func (e *EventParser) parseCommonBitbucketCloudEventData(event bitbucketcloud.Co
 	}
 	user = models.User{
 		Username: *event.Actor.AccountID,
+	}
+	if event.Actor.UUID != nil {
+		user.ID = *event.Actor.UUID
 	}
 	return
 }
@@ -705,7 +708,7 @@ func (e *EventParser) ParseGitlabMergeRequestEvent(event gitlab.MergeEvent) (pul
 		URL:        event.ObjectAttributes.URL,
 		Author:     event.User.Username,
 		Body:       event.ObjectAttributes.Description,
-		Num:        event.ObjectAttributes.IID,
+		Num:        int(event.ObjectAttributes.IID),
 		HeadCommit: event.ObjectAttributes.LastCommit.ID,
 		HeadBranch: event.ObjectAttributes.SourceBranch,
 		BaseBranch: event.ObjectAttributes.TargetBranch,
@@ -742,7 +745,7 @@ func (e *EventParser) ParseGitlabMergeRequestEvent(event gitlab.MergeEvent) (pul
 // ParseGitlabMergeRequestCommentEvent parses GitLab merge request comment
 // events.
 // See EventParsing for return value docs.
-func (e *EventParser) ParseGitlabMergeRequestCommentEvent(event gitlab.MergeCommentEvent) (baseRepo models.Repo, headRepo models.Repo, commentID int, user models.User, err error) {
+func (e *EventParser) ParseGitlabMergeRequestCommentEvent(event gitlab.MergeCommentEvent) (baseRepo models.Repo, headRepo models.Repo, commentID int64, user models.User, err error) {
 	// Parse the base repo first.
 
 	repoFullName := event.Project.PathWithNamespace
@@ -800,7 +803,7 @@ func (e *EventParser) ParseGitlabMergeRequest(mr *gitlab.MergeRequest, baseRepo 
 		URL:        mr.WebURL,
 		Author:     mr.Author.Username,
 		Body:       mr.Description,
-		Num:        mr.IID,
+		Num:        int(mr.IID),
 		HeadCommit: mr.SHA,
 		HeadBranch: mr.SourceBranch,
 		BaseBranch: mr.TargetBranch,

@@ -237,16 +237,23 @@ func TestParse_UnusedArguments(t *testing.T) {
 		comment := fmt.Sprintf("atlantis %s %s", c.Command.String(), c.Args)
 		t.Run(comment, func(t *testing.T) {
 			r := commentParser.Parse(comment, models.Github)
-			var usage string
+			assert.Nil(t, r.Command)
+			assert.False(t, r.Ignore)
+
+			// Errors must include the same flag usage as --help, without its trailing blank line.
+			help := commentParser.Parse(fmt.Sprintf("atlantis %s --help", c.Command.String()), models.Github)
+			usage := strings.TrimSuffix(strings.TrimPrefix(help.CommentResponse, "```\n"), "\n```")
+			assert.Contains(t, usage, fmt.Sprintf("Usage of %s:\n", c.Command.DefaultUsage()))
+			for _, flag := range []string{"--dir", "--project", "--verbose", "--workspace"} {
+				assert.Contains(t, usage, flag)
+			}
 			switch c.Command {
-			case command.Plan:
-				usage = PlanUsage
 			case command.Apply:
-				usage = ApplyUsage
+				assert.Contains(t, usage, "--auto-merge-disabled")
+				assert.Contains(t, usage, "--auto-merge-method")
 			case command.ApprovePolicies:
-				usage = ApprovePolicyUsage
-			case command.Import:
-				usage = ImportUsage
+				assert.Contains(t, usage, "--clear-policy-approval")
+				assert.Contains(t, usage, "--policy-set")
 			}
 			Equals(t, fmt.Sprintf("```\nError: unknown argument(s) – %s.\n%s```", c.Unused, usage), r.CommentResponse)
 		})
@@ -1338,47 +1345,6 @@ func TestParse_VCSUsername(t *testing.T) {
 	}
 }
 
-var PlanUsage = `Usage of plan:
-  -d, --dir string         Which directory to run plan in relative to root of repo,
-                           ex. 'child/dir'.
-  -p, --project string     Which project to run plan for. Refers to the name of the
-                           project configured in a repo config file. Cannot be used
-                           at same time as workspace or dir flags.
-      --verbose            Append Atlantis log to comment.
-  -w, --workspace string   Switch to this Terraform workspace before planning.
-`
-
-var ApplyUsage = `Usage of apply:
-      --auto-merge-disabled        Disable automerge after apply.
-      --auto-merge-method string   Specifies the merge method for the VCS if
-                                   automerge is enabled. (Currently only implemented
-                                   for GitHub)
-  -d, --dir string                 Apply the plan for this directory, relative to
-                                   root of repo, ex. 'child/dir'.
-  -p, --project string             Apply the plan for this project. Refers to the
-                                   name of the project configured in a repo config
-                                   file. Cannot be used at same time as workspace or
-                                   dir flags.
-      --verbose                    Append Atlantis log to comment.
-  -w, --workspace string           Apply the plan for this Terraform workspace.
-`
-
-var ApprovePolicyUsage = `Usage of approve_policies:
-      --clear-policy-approval   Clear any existing policy approvals.
-  -d, --dir string              Approve policies for this directory, relative to
-                                root of repo, ex. 'child/dir'.
-      --policy-set string       Approve policies for this project. Refers to the
-                                name of the project configured in a repo config
-                                file. Cannot be used at same time as workspace or
-                                dir flags.
-  -p, --project string          Approve policies for this project. Refers to the
-                                name of the project configured in a repo config
-                                file. Cannot be used at same time as workspace or
-                                dir flags.
-      --verbose                 Append Atlantis log to comment.
-  -w, --workspace string        Approve policies for this Terraform workspace.
-`
-
 var UnlockUsage = "`Usage of unlock:`\n\n ```cmake\n" +
 	`atlantis unlock
 
@@ -1386,13 +1352,3 @@ var UnlockUsage = "`Usage of unlock:`\n\n ```cmake\n" +
   Arguments or flags are not supported at the moment.
   If you need to unlock a specific project please use the atlantis UI.` +
 	"\n```"
-
-var ImportUsage = `Usage of import ADDRESS ID:
-  -d, --dir string         Which directory to run import in relative to root of
-                           repo, ex. 'child/dir'.
-  -p, --project string     Which project to run import for. Refers to the name of
-                           the project configured in a repo config file. Cannot be
-                           used at same time as workspace or dir flags.
-      --verbose            Append Atlantis log to comment.
-  -w, --workspace string   Switch to this Terraform workspace before importing.
-`

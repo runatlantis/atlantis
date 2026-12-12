@@ -6,7 +6,9 @@
     'security:openssf-scorecard',
   ],
   commitMessageSuffix: ' in {{packageFile}}',
-  dependencyDashboardAutoclose: true,
+  dependencyDashboard: {
+    autoclose: true,
+  },
   automerge: true,
   baseBranchPatterns: [
     'main',
@@ -85,10 +87,26 @@
       groupName: 'go',
     },
     {
-      "matchFileNames": ["Dockerfile"],
-      "matchPackageNames": ["golang"],
-      "versioning": "docker",
-      "allowedVersions": "/-alpine3\\.24$/"
+      matchManagers: [
+        'gomod',
+      ],
+      matchDepNames: [
+        'go',
+      ],
+      matchDepTypes: [
+        'golang',
+      ],
+      rangeStrategy: 'bump',
+    },
+    {
+      matchFileNames: [
+        'Dockerfile',
+      ],
+      matchPackageNames: [
+        'golang',
+      ],
+      versioning: 'docker',
+      allowedVersions: '/-alpine3\\.24$/',
     },
     // Registries for the Dockerfile apk/apt pins. Keep the Alpine branch and
     // Debian suite in sync with ALPINE_TAG / DEBIAN_TAG in Dockerfile.
@@ -97,15 +115,23 @@
     // the Packages.gz index the deb datasource reads (trixie-updates and
     // trixie-security ship Packages.xz only).
     {
-      matchFileNames: ['Dockerfile'],
-      matchDatasources: ['apk'],
+      matchFileNames: [
+        'Dockerfile',
+      ],
+      matchDatasources: [
+        'apk',
+      ],
       registryUrls: [
         'https://dl-cdn.alpinelinux.org/alpine?branch=v3.24&components=main,community&arch=x86_64',
       ],
     },
     {
-      matchFileNames: ['Dockerfile'],
-      matchDatasources: ['deb'],
+      matchFileNames: [
+        'Dockerfile',
+      ],
+      matchDatasources: [
+        'deb',
+      ],
       registryUrls: [
         'https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64',
       ],

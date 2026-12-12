@@ -11,7 +11,7 @@
 
 # Go toolchain matching go.mod. Renovate groups golang with go.mod, so they bump together: the
 # tests below run with GOTOOLCHAIN=local and fail if this falls behind go.mod.
-FROM golang:1.27.3-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates git make unzip curl \
@@ -30,7 +30,7 @@ ENV GOPATH=/go \
 # renovate: datasource=github-releases depName=hashicorp/terraform versioning=hashicorp
 ENV TERRAFORM_VERSION=1.16.6
 # renovate: datasource=github-releases depName=open-policy-agent/conftest
-ENV CONFTEST_VERSION=0.69.0
+ENV CONFTEST_VERSION=0.71.1
 RUN case "$(uname -m)" in x86_64) TF_ARCH=amd64 CFT_ARCH=x86_64 ;; aarch64) TF_ARCH=arm64 CFT_ARCH=arm64 ;; \
       *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; esac \
     && cd /tmp \

@@ -22,7 +22,7 @@ import (
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/events/vcs/common"
 	"github.com/runatlantis/atlantis/server/logging"
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 // maxCommentLength is the maximum number of chars allowed by Gitlab in a
@@ -31,7 +31,8 @@ import (
 const maxCommentLength = 1000000 - 100
 
 type Client struct {
-	Client *gitlab.Client
+	Client   *gitlab.Client
+	identity common.IdentityCache
 	// Version is set to the server version.
 	Version *version.Version
 	// All GitLab groups configured in allowlists and policies
@@ -142,11 +143,11 @@ func (g *Client) GetModifiedFiles(logger logging.SimpleLogging, repo models.Repo
 	logger.Debug("Getting modified files for GitLab merge request %d", pull.Num)
 	const maxPerPage = 100
 	var files []string
-	nextPage := 1
+	nextPage := int64(1)
 	apiURL := fmt.Sprintf("/projects/%s/merge_requests/%d", repo.FullName, pull.Num)
 	pollingStart := time.Now()
 	for {
-		mr, resp, err := g.Client.MergeRequests.GetMergeRequest(repo.FullName, pull.Num, nil)
+		mr, resp, err := g.Client.MergeRequests.GetMergeRequest(repo.FullName, int64(pull.Num), nil)
 		if resp != nil {
 			logger.Debug("GET %s returned: %d", apiURL, resp.StatusCode)
 		}
@@ -168,7 +169,7 @@ func (g *Client) GetModifiedFiles(logger logging.SimpleLogging, repo models.Repo
 				PerPage: maxPerPage,
 			},
 		}
-		diffs, resp, err := g.Client.MergeRequests.ListMergeRequestDiffs(repo.FullName, pull.Num, opts)
+		diffs, resp, err := g.Client.MergeRequests.ListMergeRequestDiffs(repo.FullName, int64(pull.Num), opts)
 		if resp != nil {
 			logger.Debug("GET /projects/%s/merge_requests/%d/diffs returned: %d", repo.FullName, pull.Num, resp.StatusCode)
 		}
@@ -199,7 +200,7 @@ func (g *Client) CreateComment(logger logging.SimpleLogging, repo models.Repo, p
 	logger.Debug("Creating comment on GitLab merge request %d", pullNum)
 	comments := common.SplitComment(logger, comment, maxCommentLength, 0, command)
 	for _, c := range comments {
-		_, resp, err := g.Client.Notes.CreateMergeRequestNote(repo.FullName, pullNum, &gitlab.CreateMergeRequestNoteOptions{Body: gitlab.Ptr(c)})
+		_, resp, err := g.Client.Notes.CreateMergeRequestNote(repo.FullName, int64(pullNum), &gitlab.CreateMergeRequestNoteOptions{Body: &c})
 		if resp != nil {
 			logger.Debug("POST /projects/%s/merge_requests/%d/notes returned: %d", repo.FullName, pullNum, resp.StatusCode)
 		}
@@ -213,24 +214,45 @@ func (g *Client) CreateComment(logger logging.SimpleLogging, repo models.Repo, p
 // ReactToComment adds a reaction to a comment.
 func (g *Client) ReactToComment(logger logging.SimpleLogging, repo models.Repo, pullNum int, commentID int64, reaction string) error {
 	logger.Debug("Adding reaction '%s' to comment %d on GitLab merge request %d", reaction, commentID, pullNum)
-	_, resp, err := g.Client.AwardEmoji.CreateMergeRequestAwardEmojiOnNote(repo.FullName, pullNum, int(commentID), &gitlab.CreateAwardEmojiOptions{Name: reaction})
+	_, resp, err := g.Client.AwardEmoji.CreateMergeRequestAwardEmojiOnNote(repo.FullName, int64(pullNum), commentID, &gitlab.CreateAwardEmojiOptions{Name: reaction})
 	if resp != nil {
 		logger.Debug("POST /projects/%s/merge_requests/%d/notes/%d/award_emoji returned: %d", repo.FullName, pullNum, commentID, resp.StatusCode)
 	}
 	return err
 }
 
+func (g *Client) IsAtlantisUser(_ models.Repo, user models.User) (bool, error) {
+	if user.Username == "" {
+		return false, nil
+	}
+	username, err := g.identity.Get("", g.fetchCurrentUsername)
+	return strings.EqualFold(username, user.Username), err
+}
+
+func (g *Client) fetchCurrentUsername() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	currentUser, _, err := g.Client.Users.CurrentUser(gitlab.WithContext(ctx))
+	if err != nil {
+		return "", fmt.Errorf("getting current user: %w", err)
+	}
+	if currentUser == nil {
+		return "", nil
+	}
+	return currentUser.Username, nil
+}
+
 func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo models.Repo, pullNum int, command string, dir string) error {
 	logger.Debug("Hiding previous command comments on GitLab merge request %d", pullNum)
 	var allComments []*gitlab.Note
 
-	nextPage := 0
+	var nextPage int64
 	for {
 		logger.Debug("/projects/%v/merge_requests/%d/notes", repo.FullName, pullNum)
-		comments, resp, err := g.Client.Notes.ListMergeRequestNotes(repo.FullName, pullNum,
+		comments, resp, err := g.Client.Notes.ListMergeRequestNotes(repo.FullName, int64(pullNum),
 			&gitlab.ListMergeRequestNotesOptions{
-				Sort:        gitlab.Ptr("asc"),
-				OrderBy:     gitlab.Ptr("created_at"),
+				Sort:        new("asc"),
+				OrderBy:     new("created_at"),
 				ListOptions: gitlab.ListOptions{Page: nextPage},
 			})
 		if resp != nil {
@@ -279,7 +301,7 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 		logger.Debug("Updating merge request note: Repo: '%s', MR: '%d', comment ID: '%d'", repo.FullName, pullNum, comment.ID)
 		supersededComment := summaryHeader + lineFeed + comment.Body + lineFeed + summaryFooter + lineFeed
 
-		_, resp, err := g.Client.Notes.UpdateMergeRequestNote(repo.FullName, pullNum, comment.ID, &gitlab.UpdateMergeRequestNoteOptions{Body: &supersededComment})
+		_, resp, err := g.Client.Notes.UpdateMergeRequestNote(repo.FullName, int64(pullNum), comment.ID, &gitlab.UpdateMergeRequestNoteOptions{Body: &supersededComment})
 		if resp != nil {
 			logger.Debug("PUT /projects/%s/merge_requests/%d/notes/%d returned: %d", repo.FullName, pullNum, comment.ID, resp.StatusCode)
 		}
@@ -294,7 +316,7 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 // PullIsApproved returns true if the merge request was approved.
 func (g *Client) PullIsApproved(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest) (approvalStatus models.ApprovalStatus, err error) {
 	logger.Debug("Checking if GitLab merge request %d is approved", pull.Num)
-	approvals, resp, err := g.Client.MergeRequests.GetMergeRequestApprovals(repo.FullName, pull.Num)
+	approvals, resp, err := g.Client.MergeRequests.GetMergeRequestApprovals(repo.FullName, int64(pull.Num))
 	if resp != nil {
 		logger.Debug("GET /projects/%s/merge_requests/%d/approvals returned: %d", repo.FullName, pull.Num, resp.StatusCode)
 	}
@@ -357,7 +379,7 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	// defeated by a noisy MR pushing the MR-owned status past the first page.
 	const maxPerPage = 100
 	var statuses []*gitlab.CommitStatus
-	nextPage := 1
+	nextPage := int64(1)
 	for {
 		statusOpts := &gitlab.GetCommitStatusesOptions{
 			ListOptions: gitlab.ListOptions{Page: nextPage, PerPage: maxPerPage},
@@ -607,8 +629,8 @@ func (g *Client) UpdateStatus(logger logging.SimpleLogging, repo models.Repo, pu
 
 	setCommitStatusOptions := &gitlab.SetCommitStatusOptions{
 		State:       gitlabState,
-		Context:     gitlab.Ptr(src),
-		Description: gitlab.Ptr(description),
+		Context:     &src,
+		Description: &description,
 		TargetURL:   &url,
 	}
 
@@ -651,18 +673,18 @@ func (g *Client) UpdateStatus(logger logging.SimpleLogging, repo models.Repo, pu
 				logger.Info("ignoring pipeline %d for commit %q (sha %q, ref %q, source %q) since it does not belong to this pull request, setting Ref to %q (an external pipeline is adopted only on ref %q, any other on one of %q)",
 					commit.LastPipeline.ID, pull.HeadCommit, commit.LastPipeline.SHA, commit.LastPipeline.Ref, commit.LastPipeline.Source,
 					pull.HeadBranch, pull.HeadBranch, adoptablePipelineRefs(pull))
-				setCommitStatusOptions.Ref = gitlab.Ptr(pull.HeadBranch)
+				setCommitStatusOptions.Ref = new(pull.HeadBranch)
 				break
 			}
 			logger.Info("Pipeline found for commit %s, setting pipeline ID to %d", pull.HeadCommit, commit.LastPipeline.ID)
 			// Set the pipeline ID to the last pipeline that ran for the commit
-			setCommitStatusOptions.PipelineID = gitlab.Ptr(commit.LastPipeline.ID)
+			setCommitStatusOptions.PipelineID = &commit.LastPipeline.ID
 			break
 		}
 		if attempt == pipelineMaxAttempts {
 			// If we've exhausted all retries, set the Ref to the branch name
 			logger.Info("No pipeline found for commit %s, setting Ref to %s", pull.HeadCommit, pull.HeadBranch)
-			setCommitStatusOptions.Ref = gitlab.Ptr(pull.HeadBranch)
+			setCommitStatusOptions.Ref = new(pull.HeadBranch)
 			break
 		}
 		sleep := pipelineRetryer.Duration()
@@ -735,7 +757,7 @@ func (g *Client) UpdateStatus(logger logging.SimpleLogging, repo models.Repo, pu
 
 func (g *Client) GetMergeRequest(logger logging.SimpleLogging, repoFullName string, pullNum int) (*gitlab.MergeRequest, error) {
 	logger.Debug("Getting GitLab merge request %d", pullNum)
-	mr, resp, err := g.Client.MergeRequests.GetMergeRequest(repoFullName, pullNum, nil)
+	mr, resp, err := g.Client.MergeRequests.GetMergeRequest(repoFullName, int64(pullNum), nil)
 	if resp != nil {
 		logger.Debug("GET /projects/%s/merge_requests/%d returned: %d", repoFullName, pullNum, resp.StatusCode)
 	}
@@ -788,7 +810,7 @@ func (g *Client) MergePull(logger logging.SimpleLogging, pull models.PullRequest
 
 	_, resp, err = g.Client.MergeRequests.AcceptMergeRequest(
 		pull.BaseRepo.FullName,
-		pull.Num,
+		int64(pull.Num),
 		&gitlab.AcceptMergeRequestOptions{
 			MergeCommitMessage:       &commitMsg,
 			ShouldRemoveSourceBranch: &pullOptions.DeleteSourceBranchOnMerge,
@@ -812,7 +834,7 @@ func (g *Client) MarkdownPullLink(pull models.PullRequest) (string, error) {
 // https://docs.gitlab.com/api/merge_request_approvals/#reset-approvals-of-a-merge-request
 func (g *Client) DiscardReviews(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest) error {
 	logger.Debug("Reset approvals for merge request %d", pull.Num)
-	resp, err := g.Client.MergeRequestApprovals.ResetApprovalsOfMergeRequest(repo.FullName, pull.Num)
+	resp, err := g.Client.MergeRequestApprovals.ResetApprovalsOfMergeRequest(repo.FullName, int64(pull.Num))
 	if resp != nil {
 		logger.Debug("PUT /projects/%s/merge_requests/%d/reset_approvals returned: %d", repo.FullName, pull.Num, resp.StatusCode)
 	}
@@ -902,7 +924,7 @@ func (g *Client) GetTeamNamesForUser(logger logging.SimpleLogging, _ models.Repo
 // if BaseRepo had a file, its content will placed on the second return value
 func (g *Client) GetFileContent(logger logging.SimpleLogging, repo models.Repo, branch string, fileName string) (bool, []byte, error) {
 	logger.Debug("Getting GitLab file content for file '%s'", fileName)
-	opt := gitlab.GetRawFileOptions{Ref: gitlab.Ptr(branch)}
+	opt := gitlab.GetRawFileOptions{Ref: &branch}
 
 	bytes, resp, err := g.Client.RepositoryFiles.GetRawFile(repo.FullName, fileName, &opt)
 	if resp != nil {
@@ -937,7 +959,7 @@ func (g *Client) GetCloneURL(logger logging.SimpleLogging, _ models.VCSHostType,
 
 func (g *Client) GetPullLabels(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest) ([]string, error) {
 	logger.Debug("Getting GitLab labels for merge request %d", pull.Num)
-	mr, resp, err := g.Client.MergeRequests.GetMergeRequest(repo.FullName, pull.Num, nil)
+	mr, resp, err := g.Client.MergeRequests.GetMergeRequest(repo.FullName, int64(pull.Num), nil)
 	if resp != nil {
 		logger.Debug("GET /projects/%s/merge_requests/%d returned: %d", repo.FullName, pull.Num, resp.StatusCode)
 	}

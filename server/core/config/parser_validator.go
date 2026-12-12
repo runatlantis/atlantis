@@ -14,11 +14,12 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
-	validation "github.com/go-ozzo/ozzo-validation"
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	shlex "github.com/google/shlex"
 
 	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
+	"github.com/runatlantis/atlantis/server/utils"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -173,6 +174,9 @@ func decodeYAML(decoder *yaml.Decoder, out any) (err error) {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := utils.ValidateYAMLMappingKeys(&node); err != nil {
 		return err
 	}
 

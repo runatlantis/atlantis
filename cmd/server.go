@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/runatlantis/atlantis/server"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/vcs/bitbucketcloud"
@@ -151,6 +152,9 @@ const (
 	TFDistributionFlag               = "tf-distribution" // deprecated for DefaultTFDistributionFlag
 	TFDownloadFlag                   = "tf-download"
 	TFDownloadURLFlag                = "tf-download-url"
+	TFDownloadUsernameFlag           = "tf-download-username"
+	TFDownloadPasswordFlag           = "tf-download-password"
+	TFDownloadTokenFlag              = "tf-download-token" // #nosec G101 -- CLI flag name, not a credential
 	UseTFPluginCache                 = "use-tf-plugin-cache"
 	VarFileAllowlistFlag             = "var-file-allowlist"
 	VCSStatusName                    = "vcs-status-name"
@@ -200,7 +204,7 @@ const (
 	DefaultRedisTLSEnabled              = false
 	DefaultRedisInsecureSkipVerify      = false
 	DefaultTFDistribution               = TFDistributionTerraform
-	DefaultTFDownloadURL                = "https://releases.hashicorp.com"
+	DefaultTFDownloadURL                = server.DefaultTFDownloadURL
 	DefaultTFDownload                   = true
 	DefaultTFEHostname                  = "app.terraform.io"
 	DefaultVCSStatusName                = "atlantis"
@@ -485,6 +489,18 @@ var stringFlags = map[string]stringFlag{
 	TFDownloadURLFlag: {
 		description:  "Base URL to download Terraform versions from.",
 		defaultValue: DefaultTFDownloadURL,
+	},
+	TFDownloadUsernameFlag: {
+		description: "Username for HTTP basic auth when downloading Terraform from a custom --tf-download-url mirror.",
+	},
+	TFDownloadPasswordFlag: {
+		description: "Password for HTTP basic auth when downloading Terraform from a custom --tf-download-url mirror." +
+			" For security, set via the ATLANTIS_TF_DOWNLOAD_PASSWORD environment variable.",
+	},
+	TFDownloadTokenFlag: {
+		description: "Bearer token for authenticating against a custom --tf-download-url mirror." +
+			" Takes precedence over basic auth when both are set." +
+			" For security, set via the ATLANTIS_TF_DOWNLOAD_TOKEN environment variable.",
 	},
 	TFEHostnameFlag: {
 		description:  "Hostname of your Terraform Enterprise installation. If using Terraform Cloud no need to set.",
@@ -946,6 +962,15 @@ func (s *ServerCmd) run() error {
 	if err := s.Viper.Unmarshal(&userConfig); err != nil {
 		return err
 	}
+	if userConfig.Storage != nil {
+		if err := s.Viper.UnmarshalKey("storage", userConfig.Storage, func(c *mapstructure.DecoderConfig) { c.ErrorUnused = true }); err != nil {
+			return fmt.Errorf("invalid storage configuration: %w", err)
+		}
+		if s.Viper.IsSet(LockingDBType) || s.Viper.IsSet(SharePlanDirFlag) || userConfig.EnableExternalStores {
+			return fmt.Errorf("storage cannot be combined with legacy locking-db-type, share-plan-dir, or enable-external-stores settings")
+		}
+	}
+
 	s.setDefaults(&userConfig, s.Viper)
 
 	// Now that we've parsed the config we can set our local logger to the
@@ -1093,6 +1118,9 @@ func (s *ServerCmd) setDefaults(c *server.UserConfig, v *viper.Viper) {
 func (s *ServerCmd) validate(userConfig server.UserConfig) error {
 	// Check before preparing directories; NewServer also validates direct callers.
 	if err := userConfig.ValidateExperiments(); err != nil {
+		return err
+	}
+	if err := userConfig.ValidateTFDownloadMirror(); err != nil {
 		return err
 	}
 	userConfig.LogLevel = strings.ToLower(userConfig.LogLevel)
