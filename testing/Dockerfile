@@ -1,4 +1,21 @@
-FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+# renovate: datasource=docker depName=golang versioning=docker
+ARG GOLANG_TAG=1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+# renovate: datasource=github-releases depName=open-policy-agent/conftest
+ARG CONFTEST_VERSION=0.71.1
+
+# Upstream has no ARM32 release. Use the native builder and the Go checksum
+# database, not an ARM64 archive that happens to run under binfmt.
+FROM --platform=$BUILDPLATFORM golang:${GOLANG_TAG} AS arm-conftest
+ARG TARGETPLATFORM
+ARG CONFTEST_VERSION
+RUN mkdir /out && if [ "$TARGETPLATFORM" = linux/arm/v7 ]; then \
+    module="github.com/open-policy-agent/conftest@v${CONFTEST_VERSION}" && \
+    go mod download "$module" && cd "$(go env GOMODCACHE)/$module" && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -mod=readonly -trimpath \
+      -ldflags "-s -w -X github.com/open-policy-agent/conftest/internal/version.Version=${CONFTEST_VERSION}" \
+      -o /out/conftest ./main.go; fi
+
+FROM golang:${GOLANG_TAG}
 
 RUN apt-get update && apt-get --no-install-recommends -y install unzip \
     && apt-get clean \
@@ -9,11 +26,12 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Install Terraform
 # renovate: datasource=github-releases depName=hashicorp/terraform versioning=hashicorp
 ENV TERRAFORM_VERSION=1.16.6
-RUN case "$(uname -m)" in \
-        x86_64|amd64) ARCH="amd64" ;; \
-        aarch64|arm64) ARCH="arm64" ;; \
-        armv7l) ARCH="arm" ;; \
-        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+ARG TARGETPLATFORM
+RUN case "$TARGETPLATFORM" in \
+        linux/amd64) ARCH=amd64 ;; \
+        linux/arm64|linux/arm64/v8) ARCH=arm64 ;; \
+        linux/arm/v7) ARCH=arm ;; \
+        *) echo "unsupported platform: $TARGETPLATFORM" >&2; exit 1 ;; \
     esac && \
     TERRAFORM_ARCHIVE="terraform_${TERRAFORM_VERSION}_linux_${ARCH}.zip" && \
     wget -nv "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/${TERRAFORM_ARCHIVE}" && \
@@ -25,9 +43,15 @@ RUN case "$(uname -m)" in \
     rm "${TERRAFORM_ARCHIVE}" terraform_SHA256SUMS
 
 # Install conftest
-# renovate: datasource=github-releases depName=open-policy-agent/conftest
-ENV CONFTEST_VERSION=0.71.1
-RUN case $(uname -m) in x86_64|amd64) ARCH="x86_64" ;; aarch64|arm64|armv7l) ARCH="arm64" ;; esac && \
+ARG CONFTEST_VERSION
+ENV CONFTEST_VERSION=${CONFTEST_VERSION}
+COPY --from=arm-conftest /out/ /usr/local/bin/
+RUN case "$TARGETPLATFORM" in \
+        linux/amd64) ARCH=x86_64 ;; \
+        linux/arm64|linux/arm64/v8) ARCH=arm64 ;; \
+        linux/arm/v7) exit 0 ;; \
+        *) echo "unsupported platform: $TARGETPLATFORM" >&2; exit 1 ;; \
+    esac && \
     curl -LOs https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_${ARCH}.tar.gz && \
     curl -LOs https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/checksums.txt && \
     awk -v archive="conftest_${CONFTEST_VERSION}_Linux_${ARCH}.tar.gz" '$2 == archive' checksums.txt | sha256sum -c && \
@@ -39,6 +63,6 @@ RUN case $(uname -m) in x86_64|amd64) ARCH="x86_64" ;; aarch64|arm64|armv7l) ARC
     rm conftest_${CONFTEST_VERSION}_Linux_${ARCH}.tar.gz && \
     rm checksums.txt
 
-RUN useradd -u 1001 -m atlantis
+RUN CHECKPOINT_DISABLE=1 terraform version && conftest --version && useradd -u 1001 -m atlantis
 
 USER atlantis

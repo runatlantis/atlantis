@@ -34,9 +34,9 @@ check() {
 check Dockerfile \
   "$(sed -n 's/^ARG GOLANG_TAG=\([0-9][0-9.]*\)-alpine.*/\1/p' Dockerfile | head -1)"
 
-# testing/Dockerfile: FROM golang:<version>@sha256:...
+# testing/Dockerfile: ARG GOLANG_TAG=<version>@sha256:...
 check testing/Dockerfile \
-  "$(sed -n 's/^FROM golang:\([0-9][0-9.]*\)[@ ].*/\1/p' testing/Dockerfile | head -1)"
+  "$(sed -n 's/^ARG GOLANG_TAG=\([0-9][0-9.]*\)@.*/\1/p' testing/Dockerfile | head -1)"
 
 # The nested modules must not require a newer toolchain than the images provide.
 for mod in e2e/go.mod .github/scripts/update_top_issues_ranking/go.mod; do
