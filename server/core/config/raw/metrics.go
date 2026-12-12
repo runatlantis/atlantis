@@ -45,20 +45,17 @@ func (m Metrics) Validate() error {
 
 func (m Metrics) ToValid() valid.Metrics {
 	// we've already validated at this point
+	var out valid.Metrics
 	if m.Statsd != nil {
-		return valid.Metrics{
-			Statsd: &valid.Statsd{
-				Host: m.Statsd.Host,
-				Port: m.Statsd.Port,
-			},
+		out.Statsd = &valid.Statsd{
+			Host: m.Statsd.Host,
+			Port: m.Statsd.Port,
 		}
 	}
 	if m.Prometheus != nil {
-		return valid.Metrics{
-			Prometheus: &valid.Prometheus{
-				Endpoint: m.Prometheus.Endpoint,
-			},
+		out.Prometheus = &valid.Prometheus{
+			Endpoint: m.Prometheus.Endpoint,
 		}
 	}
-	return valid.Metrics{}
+	return out
 }
