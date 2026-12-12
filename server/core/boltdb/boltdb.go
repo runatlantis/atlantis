@@ -7,6 +7,7 @@ package boltdb
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -89,7 +89,7 @@ func New(dataDir string) (*BoltDB, error) {
 			if err != nil {
 				var currLock models.ProjectLock
 				if err := json.Unmarshal(oldValue, &currLock); err != nil {
-					return errors.Wrap(err, "failed to deserialize current lock")
+					return fmt.Errorf("failed to deserialize current lock: %w", err)
 				}
 				newKey := models.GenerateLockKey(currLock.Project, currLock.Workspace)
 				migrations = append(migrations, migration{

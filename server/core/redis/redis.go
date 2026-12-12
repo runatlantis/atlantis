@@ -8,12 +8,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/redis/go-redis/v9"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -161,10 +161,10 @@ func migrateOldLockKeys(ctx context.Context, rdb redis.Cmdable) error {
 			var currLock models.ProjectLock
 			oldValue, err := rdb.Get(ctx, oldKey).Result()
 			if err != nil {
-				return errors.Wrap(err, "failed to get current lock")
+				return fmt.Errorf("failed to get current lock: %w", err)
 			}
 			if err := json.Unmarshal([]byte(oldValue), &currLock); err != nil {
-				return errors.Wrap(err, "failed to deserialize current lock")
+				return fmt.Errorf("failed to deserialize current lock: %w", err)
 			}
 			newKey := fmt.Sprintf("pr/%s", models.GenerateLockKey(currLock.Project, currLock.Workspace))
 
@@ -176,10 +176,10 @@ func migrateOldLockKeys(ctx context.Context, rdb redis.Cmdable) error {
 			}
 
 			if err := rdb.Set(ctx, newKey, oldValue, 0).Err(); err != nil {
-				return errors.Wrapf(err, "failed to set new lock key %s", newKey)
+				return fmt.Errorf("failed to set new lock key %s: %w", newKey, err)
 			}
 			if err := rdb.Del(ctx, oldKey).Err(); err != nil {
-				return errors.Wrapf(err, "failed to delete old lock key %s", oldKey)
+				return fmt.Errorf("failed to delete old lock key %s: %w", oldKey, err)
 			}
 		}
 	}
