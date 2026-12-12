@@ -1,0 +1,89 @@
+# 10. Use one permission model across interfaces
+
+Date: 2026-11-24
+
+## Status
+
+Proposed
+
+Related issue: [#7205](https://github.com/runatlantis/atlantis/issues/7205).
+
+## Context
+
+Atlantis checks PR comments against team allowlists such as `--gh-team-allowlist`, or asks an external `team_authz` service. The web UI's optional basic auth uses one shared password, and anyone who gets in can discard locks in any repository, even if Atlantis would refuse the same person's unlock comment. The API uses one shared secret with full authority. Each interface has its own rules for the same action.
+
+## Decision
+
+Operators use one set of grants to say who can do what, and Atlantis checks those grants for PR comments, the web UI, and the API alike.
+
+### Grants
+
+Each operation is granted on its own, for example `view`, `plan`, `apply`, `unlock`, state operations, policy approval, and `admin`. A new operation comes with its own grant. A person qualifies by being a listed VCS user or a member of a listed VCS team. Holding one grant doesn't imply another.
+
+Grants apply to a repository, and optionally to a [project group](0007-group-related-projects.md) or a project within it. A grant at a narrower scope adds to the inherited list, or replaces it with `inherit: false`. An empty replacement denies the action. When no grant covers an operation, anyone with access to the repository can perform it, as when no allowlist is set today. `admin` has no default.
+
+`admin` lets someone manage grants at its scope and below. It doesn't let them plan or apply without those grants.
+
+Server config can also hold server-wide grants, such as `admin` for deployment-wide operations like issuing team tokens and revoking sessions. Each user or team in a server-wide grant names its VCS connection.
+
+Server-side repo config holds grants by default. With `allowed_overrides: [access]`, a repository can also define grants in `atlantis.yaml`. Allowing `access` overrides requires the [policy experiment](0011-check-policy-at-workflow-boundaries.md). A PR that changes them needs [configuration approval](0008-configure-atlantis-by-scope.md#approve-access-changes).
+
+Group and project grants prevent mistakes, such as one team applying another team's project by accident. They don't isolate projects from each other. Projects in a repository share the server's credentials, and a PR controls each project's backend and provider configuration. A project that needs isolation belongs in its own repository.
+
+### Identity
+
+Atlantis identifies a VCS account by its provider ID and VCS connection. PR comments carry that identity, the UI gets it from [web sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md), and the API from [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md). Autoplan runs as the account that triggered it. If that account can't be verified or lacks `plan`, Atlantis skips autoplan and says so on the PR.
+
+For each request, Atlantis checks the caller's current repository access with the VCS, and team membership when a grant depends on it. Team grants require a VCS connection that supports team lookup. If a lookup fails, another verified grant can still authorize the action.
+
+### Enforcement
+
+Before cloning or running hooks, Atlantis checks that the caller holds the requested action somewhere in the repository, as the allowlist check does today. After discovery, it skips and reports each project the caller can't act on. It checks again when queued work starts.
+
+Atlantis checks `view` for the plans, logs, and run history it serves, including lists and direct links. PR comments stay visible to anyone the VCS lets read the PR. The audit log names the account, action, and interface for each request.
+
+### Example
+
+The examples show intended behavior. Field names and layout may change.
+
+```yaml
+# Server-side repos.yaml
+repos:
+  - id: github.com/acme/payments-infra
+    allowed_overrides: [access]
+    access:
+      view:  { teams: [acme/payments-auditors] }
+      plan:  { teams: [acme/engineering] }
+      apply: { teams: [acme/platform-ops] }
+      unlock: { teams: [acme/platform-ops] }
+      admin: { teams: [acme/payments-admins] }
+```
+
+```yaml
+# Repository atlantis.yaml
+version: 3
+projects:
+  - name: prod-database
+    dir: terraform/prod/database
+    access:
+      apply:
+        inherit: false
+        teams: [acme/database-ops]
+```
+
+Auditors can read plans and logs. Engineering plans, and platform-ops applies and unlocks everything, except that only database-ops applies `prod-database`. Operations the example doesn't list, such as `import`, stay open to anyone with access to the repository.
+
+## Transition
+
+Grants ship behind a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). With it enabled, Atlantis rejects `--gh-team-allowlist`, `--gitlab-group-allowlist`, and `team_authz` at startup, and checks grants on every repository. Those settings are deprecated in the release where grants cover what they do, and stay available with the experiment off. The legacy settings are server-wide, so the migration guide maps each one to server-wide grants, or to a [workflow policy](0011-check-policy-at-workflow-boundaries.md) for `team_authz` rules that grants can't express.
+
+With grants on, the API accepts only [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) and the UI requires [sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md), so the grants experiment needs the token and UI experiments on too. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
+
+## Consequences
+
+Teams manage access through the VCS teams they already have. An auditor can read one repository's plans without permission to change infrastructure. Operators move their allowlists to grants in one server config change, and repositories without grants behave as they do today.
+
+## Alternatives considered
+
+- Separate rules for each interface. Operators could tailor each one, and would have to keep them in sync.
+- Server-only grants. Simpler, and every delegated change needs a server config edit.

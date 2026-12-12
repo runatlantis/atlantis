@@ -11,6 +11,14 @@ Architecture Decision Records (ADRs) preserve important design choices and their
 | [0003](0003-govern-architecture-proposals.md) | Govern architecture proposals | Accepted |
 | [0004](0004-govern-feature-lifecycles.md) | Govern feature lifecycles | Accepted |
 | [0005](0005-use-durable-storage-with-one-data-model.md) | Use durable storage with one data model | Accepted |
+| [0006](0006-offer-the-same-core-operations-across-interfaces.md) | Offer the same operations across interfaces | Proposed |
+| [0007](0007-group-related-projects.md) | Group related projects | Proposed |
+| [0008](0008-configure-atlantis-by-scope.md) | Configure Atlantis by scope | Proposed |
+| [0009](0009-handle-secrets-separately-from-configuration.md) | Handle secrets separately from configuration | Proposed |
+| [0010](0010-use-one-permission-model-across-interfaces.md) | Use one permission model across interfaces | Proposed |
+| [0011](0011-check-policy-at-workflow-boundaries.md) | Check policy at workflow boundaries | Proposed |
+| [0012](0012-issue-api-tokens-for-vcs-users-and-teams.md) | Issue API tokens for VCS users and teams | Proposed |
+| [0013](0013-sign-in-and-manage-work-in-the-web-ui.md) | Sign in and manage work in the web UI | Proposed |
 
 Update this table when adding or changing an ADR.
 
