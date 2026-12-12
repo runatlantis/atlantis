@@ -242,7 +242,7 @@ func (g *Client) fetchCurrentUsername() (string, error) {
 	return currentUser.Username, nil
 }
 
-func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo models.Repo, pullNum int, command string, dir string) error {
+func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo models.Repo, pullNum int, command string, dir string, project string) error {
 	logger.Debug("Hiding previous command comments on GitLab merge request %d", pullNum)
 	var allComments []*gitlab.Note
 
@@ -277,26 +277,59 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 	summaryFooter := "</details>"
 	lineFeed := "\n"
 
+	// prevHidden tracks whether the previous note in creation order was hidden
+	// by this run. A continuation comment ("Continued <command> output from
+	// previous comment.") carries no dir or project, so it can only be hidden
+	// when it follows a note hidden by this run. A note from another user, or
+	// a system note, doesn't break the chain: the continuation still follows
+	// the bot note it continues. Any of our own notes that is not a followed
+	// continuation ends the chain, so a continuation belonging to a different
+	// project's plan is never hidden by accident.
+	prevHidden := false
 	for _, comment := range allComments {
-		// Only process non-system comments authored by the Atlantis user
-		if comment.System || (comment.Author.Username != "" && !strings.EqualFold(comment.Author.Username, currentUser.Username)) {
-			continue
-		}
-
 		body := strings.Split(comment.Body, "\n")
 		if len(body) == 0 {
+			prevHidden = false
 			continue
 		}
 		firstLine := strings.ToLower(body[0])
-		// Skip processing comments that don't contain the command or contain the summary header in the first line
-		if !strings.Contains(firstLine, strings.ToLower(command)) || firstLine == strings.ToLower(summaryHeader) {
+
+		// Only process non-system comments authored by the Atlantis user
+		isOwn := !comment.System && (comment.Author.Username == "" || strings.EqualFold(comment.Author.Username, currentUser.Username))
+
+		// A note from another user, or a system note, doesn't break the
+		// continuation chain.
+		if !isOwn {
 			continue
 		}
 
-		// If dir was specified, skip processing comments that don't contain the dir in the first line
-		if dir != "" && !strings.Contains(firstLine, strings.ToLower(dir)) {
-			continue
+		// hide is true when this note should be hidden by this run.
+		hide := false
+		// A continuation of a hidden note is hidden with it.
+		if prevHidden && strings.HasPrefix(firstLine, "continued ") && strings.Contains(firstLine, strings.ToLower(command)) {
+			hide = true
 		}
+		// Any of our own notes that is not a followed continuation ends the chain.
+		prevHidden = false
+		if !hide {
+			// Skip processing comments that don't contain the command or contain the summary header in the first line
+			if !strings.Contains(firstLine, strings.ToLower(command)) || firstLine == strings.ToLower(summaryHeader) {
+				continue
+			}
+
+			// If dir was specified, skip processing comments that don't contain the dir in the first line
+			if dir != "" && !strings.Contains(firstLine, strings.ToLower(dir)) {
+				continue
+			}
+
+			// If project was specified, skip processing comments that don't
+			// name the project in the first line, in any embedded locale.
+			if project != "" && !common.ContainsProjectLabel(firstLine, project) {
+				continue
+			}
+			hide = true
+		}
+		prevHidden = true
 
 		logger.Debug("Updating merge request note: Repo: '%s', MR: '%d', comment ID: '%d'", repo.FullName, pullNum, comment.ID)
 		supersededComment := summaryHeader + lineFeed + comment.Body + lineFeed + summaryFooter + lineFeed

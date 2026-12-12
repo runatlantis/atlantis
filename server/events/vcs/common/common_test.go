@@ -372,3 +372,56 @@ func TestAutomergeCommitMsg(t *testing.T) {
 		})
 	}
 }
+
+func TestContainsProjectLabel(t *testing.T) {
+	tests := []struct {
+		name    string
+		line    string
+		project string
+		want    bool
+	}{
+		{
+			name:    "English label matches",
+			line:    "ran plan for project: `projecta` dir: `.` workspace: `default`",
+			project: "projecta",
+			want:    true,
+		},
+		{
+			name:    "Spanish label matches",
+			line:    "ran plan for proyecto: `projecta` dir: `.` workspace: `default`",
+			project: "projecta",
+			want:    true,
+		},
+		{
+			name:    "different project does not match",
+			line:    "ran plan for project: `projectb` dir: `.` workspace: `default`",
+			project: "projecta",
+			want:    false,
+		},
+		{
+			name:    "Spanish label with different project does not match",
+			line:    "ran plan for proyecto: `projectb` dir: `.` workspace: `default`",
+			project: "projecta",
+			want:    false,
+		},
+		{
+			name:    "multi-project header names no project",
+			line:    "ran plan for 2 projects:",
+			project: "projecta",
+			want:    false,
+		},
+		{
+			name:    "project name match is case-insensitive",
+			line:    "ran plan for project: `projecta` dir: `.` workspace: `default`",
+			project: "ProjectA",
+			want:    true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := common.ContainsProjectLabel(tt.line, tt.project); got != tt.want {
+				t.Errorf("ContainsProjectLabel(%q, %q) = %v, want %v", tt.line, tt.project, got, tt.want)
+			}
+		})
+	}
+}
