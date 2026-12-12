@@ -41,24 +41,16 @@
       ],
       enabled: false,
     },
+    // Keep Vite's direct dependency and its VitePress override in one PR.
     {
-      matchBaseBranches: [
-        'main',
+      matchManagers: [
+        'npm',
       ],
-      matchFileNames: [
-        'package.json',
-        'package-lock.json',
-      ],
-    },
-    {
-      matchFileNames: [
-        'testing/**',
-      ],
-      additionalBranchPrefix: '{{packageFileDir}}-',
-      groupName: 'conftest-testing',
       matchPackageNames: [
-        '/conftest/',
+        'vite',
       ],
+      groupName: 'vite',
+      rangeStrategy: 'bump',
     },
     {
       matchFileNames: [
