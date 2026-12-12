@@ -91,10 +91,6 @@ docker/dev: ## Build dev Dockerfile as atlantis-dev
 	GOOS=linux GOARCH=amd64 go build -o atlantis .
 	docker build -f Dockerfile.dev -t atlantis-dev .
 
-.PHONY: release
-release: ## Create packages for a release
-	docker run -v $$(pwd):/go/src/github.com/runatlantis/atlantis cimg/go:1.20 sh -c 'cd /go/src/github.com/runatlantis/atlantis && scripts/binary-release.sh'
-
 .PHONY: fmt
 fmt: ## Run goimports (which also formats)
 	goimports -w $$(find . -type f -name '*.go' ! -path "./vendor/*" ! -path "**/mocks/*")
@@ -110,10 +106,6 @@ check-fmt: ## Fail if not formatted
 .PHONY: check-go-toolchain
 check-go-toolchain: ## Fail if the golang image pins drift from go.mod
 	./scripts/verify-go-toolchain.sh
-
-.PHONY: end-to-end-deps
-end-to-end-deps: ## Install e2e dependencies
-	./scripts/e2e-deps.sh
 
 .PHONY: end-to-end-tests
 end-to-end-tests: ## Run e2e tests
