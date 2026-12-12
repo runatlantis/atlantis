@@ -22,7 +22,7 @@ import (
 	githubtestdata "github.com/runatlantis/atlantis/server/events/vcs/github/testdata"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 var parser = events.EventParser{ // #nosec G101 -- test fixture, not real credentials
@@ -678,7 +678,7 @@ func TestParseGitlabMergeCommentEvent(t *testing.T) {
 			Type:     models.Gitlab,
 		},
 	}, headRepo)
-	Equals(t, 1244, commentID)
+	Equals(t, int64(1244), commentID)
 	Equals(t, models.User{
 		Username: "root",
 	}, user)
@@ -717,7 +717,7 @@ func TestParseGitlabMergeCommentEvent_Subgroup(t *testing.T) {
 			Type:     models.Gitlab,
 		},
 	}, headRepo)
-	Equals(t, 96056916, commentID)
+	Equals(t, int64(4960569160), commentID)
 	Equals(t, models.User{
 		Username: "lkysow",
 	}, user)
