@@ -783,6 +783,12 @@ func TestParse_UsingProjectAtSameTimeAsWorkspaceOrDir(t *testing.T) {
 	}
 }
 
+func TestParse_ExtraArgBoundaries(t *testing.T) {
+	r := commentParser.Parse(`atlantis plan -- -var label=blue(qa) -var 'note=two words' # review`, models.Github)
+	Assert(t, r.Command != nil, "expected a command, got %q", r.CommentResponse)
+	Equals(t, []string{"-var", "label=blue(qa)", "-var", "note=two words"}, r.Command.Flags)
+}
+
 func TestParse_Parsing(t *testing.T) {
 	cases := []struct {
 		flags        string

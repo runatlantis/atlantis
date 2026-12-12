@@ -1975,6 +1975,10 @@ func TestParseRepoCfg_V2ShellParsing(t *testing.T) {
 			expV2: "echo a b",
 		},
 		{
+			in:    `echo blue(qa) "$LABEL"`,
+			expV2: `echo blue(qa) $LABEL`,
+		},
+		{
 			in:       "echo 'a b",
 			expV2Err: "unable to parse \"echo 'a b\": EOF found when expecting closing quote",
 		},
