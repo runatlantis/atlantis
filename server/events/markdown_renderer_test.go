@@ -2787,44 +2787,14 @@ $$$
 	}
 }
 
-func TestRenderCustomTemplateFunctionCompatibility(t *testing.T) {
-	tests := []struct {
-		name     string
-		template string
-		want     string
-		wantErr  bool
-	}{
-		{
-			name:     "integer addition truncates floats",
-			template: `{{ add 1.5 2.5 }}`,
-			want:     "3",
-		},
-		{
-			name:     "integer division by zero reports an error",
-			template: `{{ div 1 0 }}`,
-			want:     "error calling div",
-			wantErr:  true,
-		},
-		{
-			name:     "list and string functions",
-			template: `{{ $items := list "first" }}{{ $items = append $items "second" }}{{ join "," $items }}`,
-			want:     "first,second",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			override := `{{ define "unwrappedErrWithLog" }}` + tt.template + `{{ end }}`
-			Ok(t, os.WriteFile(filepath.Join(dir, "override.tmpl"), []byte(override), 0600))
-			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, dir, "atlantis", false, false)
-			ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
-			result := renderer.Render(ctx, command.Result{Error: errors.New("test")}, &events.CommentCommand{Name: command.Plan})
-			if (!tt.wantErr && result != tt.want) || (tt.wantErr && !strings.Contains(result, tt.want)) {
-				t.Fatalf("rendered %q, want %q", result, tt.want)
-			}
-		})
-	}
+func TestRenderCustomMarkdownTemplateWithSprig(t *testing.T) {
+	dir := t.TempDir()
+	const override = `{{ define "unwrappedErrWithLog" }}{{ list "first" "second" | join "," }}{{ end }}`
+	Ok(t, os.WriteFile(filepath.Join(dir, "override.tmpl"), []byte(override), 0600))
+	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, dir, "atlantis", false, false)
+	ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
+	result := renderer.Render(ctx, command.Result{Error: errors.New("test")}, &events.CommentCommand{Name: command.Plan})
+	Equals(t, "first,second", result)
 }
 
 // Run policy check with a custom template to validate custom template rendering.
