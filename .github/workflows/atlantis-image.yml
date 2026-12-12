@@ -50,6 +50,7 @@ jobs:
               - '.dockerignore'
               - 'docker-entrypoint.sh'
               - 'goss.yaml'
+              - 'scripts/test-image.sh'
               - '.github/workflows/atlantis-image.yml'
               - 'cmd/**'
               - 'server/**'
@@ -61,12 +62,9 @@ jobs:
   build:
     needs: [changes]
     if: needs.changes.outputs.should-run-build == 'true'
-    name: Build Image
+    name: Package Image
     permissions:
       contents: read
-      id-token: write
-      packages: write
-      attestations: write
     strategy:
       matrix:
         # Neither image carries Terraform or OpenTofu binaries since v0.49.0;
@@ -76,8 +74,6 @@ jobs:
     env:
       # Set docker repo to either the fork or the main repo where the branch exists
       DOCKER_REPO: ghcr.io/${{ github.repository }}
-      # Push if not a pull request and references the main branch
-      PUSH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
 
     steps:
     - name: Harden Runner
@@ -94,11 +90,6 @@ jobs:
         dockerfile: "Dockerfile"
         failure-threshold: error
 
-    - name: Set up Go
-      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      with:
-        go-version-file: "go.mod"
-
     - name: Set up QEMU
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
       with:
@@ -107,10 +98,6 @@ jobs:
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-    - name: "Install cosign"
-      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      if: env.PUSH == 'true' && github.event_name != 'pull_request'
 
     # release version is the name of the tag i.e. v0.10.0
     # release version also has the image type appended i.e. v0.10.0-alpine
@@ -151,119 +138,146 @@ jobs:
           latest=false
           # Suffix is not used here since there's no way to disable it above
 
-    - name: Login to Packages Container registry
-      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-
-    # Publish release to container registry
     - name: Populate release version
-      if: contains(fromJson('["push", "pull_request"]'), github.event_name)
-      run: echo "RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/') && '${GITHUB_REF#refs/*/}' || 'dev' }}" >> $GITHUB_ENV
+      run: echo "RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/') && '${GITHUB_REF#refs/*/}' || 'dev' }}" >> "$GITHUB_ENV"
 
-    - name: "Build ${{ env.PUSH == 'true' && 'and push' || '' }} ${{ env.DOCKER_REPO }} image"
+    - name: Build multi-platform OCI archive
       id: build
-      if: contains(fromJson('["push", "pull_request"]'), github.event_name)
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
       with:
-        cache-from: type=gha
-        cache-to: type=gha,mode=max
+        cache-from: type=gha,scope=atlantis-${{ matrix.image_type }}
+        cache-to: type=gha,scope=atlantis-${{ matrix.image_type }},mode=max
         context: .
         build-args: |
-          ATLANTIS_BASE_TAG_TYPE=${{ matrix.image_type }}
           ATLANTIS_VERSION=${{ env.RELEASE_VERSION }}
           ATLANTIS_COMMIT=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.revision'] }}
           ATLANTIS_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
         platforms: linux/arm64/v8, linux/amd64, linux/arm/v7
-        push: ${{ env.PUSH }}
-        tags: ${{ steps.meta.outputs.tags }}
+        tags: ${{ env.DOCKER_REPO }}:candidate
         target: ${{ matrix.image_type }}
         labels: ${{ steps.meta.outputs.labels }}
-        outputs: type=image,name=target,annotation-index.org.opencontainers.image.description=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.description'] }}
+        outputs: type=oci,dest=image.tar,annotation-index.org.opencontainers.image.description=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.description'] }}
 
-    - name: "Create Image Attestation"
-      if: env.PUSH == 'true' && github.event_name != 'pull_request'
-      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-      with:
-        subject-digest: ${{ steps.build.outputs.digest }}
-        subject-name: ghcr.io/${{ github.repository }}
-        push-to-registry: true
-
-    - name: "Sign images with environment annotations"
-      # no key needed, we're using the GitHub OIDC flow
-      if: env.PUSH == 'true' && github.event_name != 'pull_request'
-      run: |
-        # Sign dev tags, version tags, and latest tags
-        echo "${TAGS}" | xargs -I {} cosign sign \
-          --yes \
-          -a "actor=${ACTOR}" \
-          -a "ref_name=${REF_NAME}" \
-          -a "ref=${SHA}" \
-          {}@${DIGEST}
+    - name: Save digest and intended tags
       env:
-        TAGS: ${{ steps.meta.outputs.tags }}
         DIGEST: ${{ steps.build.outputs.digest }}
-        ACTOR: ${{ github.actor }}
-        REF_NAME: ${{ github.ref_name }}
-        SHA: ${{ github.sha }}
+        TAGS: ${{ steps.meta.outputs.tags }}
+      run: |
+        printf '%s\n' "$DIGEST" > digest
+        printf '%s\n' "$TAGS" > tags
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: image-${{ matrix.image_type }}
+        path: |
+          image.tar
+          digest
+          tags
+        compression-level: 0
+        if-no-files-found: error
+        retention-days: 1
 
   test:
-    needs: [changes]
-    if: needs.changes.outputs.should-run-build == 'true'
+    needs: build
     name: Test Image With Goss
-    runs-on: ubuntu-26.04
+    runs-on: ${{ matrix.platform == 'linux/arm64/v8' && 'ubuntu-24.04-arm' || 'ubuntu-26.04' }}
     permissions:
       contents: read
     strategy:
+      fail-fast: false
       matrix:
         image_type: [alpine, debian]
         platform: [linux/arm64/v8, linux/amd64, linux/arm/v7]
-    env:
-      # Set docker repo to either the fork or the main repo where the branch exists
-      DOCKER_REPO: ghcr.io/${{ github.repository }}
-
     steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: "Build and load into Docker"
-        if: contains(fromJson('["push", "pull_request"]'), github.event_name)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          context: .
-          build-args: |
-            ATLANTIS_BASE_TAG_TYPE=${{ matrix.image_type }}
-          push: false
-          load: true
-          tags: "${{ env.DOCKER_REPO }}:goss-test"
-          target: ${{ matrix.image_type }}
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        if: matrix.platform == 'linux/arm/v7'
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.1@sha256:d3b963f787999e6c0219a48dba02978769286ff61a5f4d26245cb6a6e5567ea3
+          platforms: arm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.image_type }}
+      - name: Validate the packaged platform
+        run: bash scripts/test-image.sh "ghcr.io/${{ github.repository }}:candidate" "${{ matrix.platform }}"
 
-      - name: "Setup Goss"
+  # Keep the required Build Image checks downstream of all six platform tests.
+  publish:
+    needs: [changes, build, test]
+    if: ${{ !cancelled() && needs.changes.outputs.should-run-build == 'true' }}
+    name: Build Image
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+      attestations: write
+    strategy:
+      matrix:
+        image_type: [alpine, debian]
+    env:
+      DOCKER_REPO: ghcr.io/${{ github.repository }}
+      PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Require successful builds and all platform tests
+        if: needs.build.result != 'success' || needs.test.result != 'success'
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.image_type }}
+      - name: Verify index before tagging
         run: |
-          release=https://github.com/goss-org/goss/releases/download/v0.4.7
-          mkdir -p "$RUNNER_TEMP/goss-bin"
-          curl --fail --silent --show-error --location --retry 3 \
-            -o "$RUNNER_TEMP/goss-bin/goss" "$release/goss-linux-amd64"
-          curl --fail --silent --show-error --location --retry 3 \
-            -o "$RUNNER_TEMP/goss-bin/dgoss" "$release/dgoss"
-          echo "1206cc17af6d529baefae79c0cad6383c75f3cc68dc152632d393be827b13d5f  $RUNNER_TEMP/goss-bin/goss" | sha256sum --check
-          echo "7ee35d6ccbe1440eb2a08984a43e8b3742f2e849abdc0d7384ac08de55682d7c  $RUNNER_TEMP/goss-bin/dgoss" | sha256sum --check
-          chmod 755 "$RUNNER_TEMP/goss-bin/goss" "$RUNNER_TEMP/goss-bin/dgoss"
-          echo "$RUNNER_TEMP/goss-bin" >> "$GITHUB_PATH"
-
-      - name: Execute Goss tests
+          docker load -i image.tar
+          digest=$(cat digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect "$DOCKER_REPO:candidate" | jq -r '.[0].Descriptor.digest')" = "$digest"
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+          if [[ "$PUSH" == true ]]; then grep -q '[^[:space:]]' tags; fi
+          while read -r tag; do
+            [[ -n "$tag" ]] || continue
+            [[ "$tag" == "$DOCKER_REPO:"* ]]
+            docker tag "$DOCKER_REPO:candidate" "$tag"
+          done < tags
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tested index
+        if: env.PUSH == 'true'
+        shell: bash
         run: |
-          dgoss run --rm ${{ env.DOCKER_REPO }}:goss-test bash -c 'while true; do sleep 1; done;'
+          while read -r tag; do
+            docker push "$tag" | tee push.log
+            grep -F "digest: $DIGEST " push.log
+          done < tags
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.PUSH == 'true'
+        with:
+          subject-digest: ${{ env.DIGEST }}
+          subject-name: ghcr.io/${{ github.repository }}
+          push-to-registry: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUSH == 'true'
+      - name: Sign images with environment annotations
+        if: env.PUSH == 'true'
+        env:
+          ACTOR: ${{ github.actor }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          while read -r tag; do
+            cosign sign --yes -a "actor=${ACTOR}" -a "ref_name=${REF_NAME}" -a "ref=${SHA}" "$tag@$DIGEST"
+          done < tags
 
   skip-build:
     needs: [changes]
