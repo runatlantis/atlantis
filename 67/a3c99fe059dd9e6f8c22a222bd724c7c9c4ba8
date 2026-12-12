@@ -1,0 +1,220 @@
+.github/workflows/atlantis-image.yml
+  h_9df9c32c3f321d 188
+.github/workflows/renovate-config.yml
+  h_9df9c32c3f321d 28
+.github/workflows/scorecard.yml
+  h_9df9c32c3f321d 23
+.github/workflows/test.yml
+  h_9df9c32c3f321d 53
+.github/workflows/translate-docs.yml
+  h_9df9c32c3f321d 70
+.github/workflows/website.yml
+  h_9df9c32c3f321d 122
+.lycheeignore
+  h_9df9c32c3f321d 12-16
+.oss-scanner/Dockerfile
+  h_9df9c32c3f321d 33
+Dockerfile
+  h_9df9c32c3f321d 9,112
+cmd/server.go
+  h_9df9c32c3f321d 20,965-973
+cmd/server_test.go
+  h_9df9c32c3f321d 24-26,1579-1637
+e2e/gitlab.go
+  h_9df9c32c3f321d 15,24-25,63,80-82,88,93,100,110,120-122,128,132-133,185,199-200
+e2e/go.mod
+  h_9df9c32c3f321d 6,9,14,19-20
+e2e/go.sum
+  h_9df9c32c3f321d 1-2,10-11,31-42
+go.mod
+  h_9df9c32c3f321d 14,18,20-21,24,26,49,55,57,61,68,106,110,118,128-129,134,136,140,146-147,151,164-166,168-169,172,174-178
+go.sum
+  h_9df9c32c3f321d 120-121,148-149,160-161,176-179,199-202,220-221,274-275,343-346,379-380,384-385,407-408,427-428,451-452,455-456,469-470,493-494,503-504,530-531,552-553,567-568,579-580,643-644,653-654,740-741,866-867,884-885,893-920
+package-lock.json
+  h_9df9c32c3f321d 11,1744-1746,1926-1928,1932-1937,1941-1943,1947-1949,1952-1953,1957-1959,2063-2065,2068-2070,4770-4815
+package.json
+  h_9df9c32c3f321d 7,19
+runatlantis.io/docs/experiments.md
+  h_9df9c32c3f321d 41,43,45,105-197
+runatlantis.io/docs/security.md
+  h_9df9c32c3f321d 63-79
+runatlantis.io/docs/server-configuration.md
+  h_9df9c32c3f321d 41,44-67,1239-1245,1251-1252
+runatlantis.io/e2e/experiments.spec.js
+  h_9df9c32c3f321d 35,83-84
+server/controllers/api_controller.go
+  h_9df9c32c3f321d 309,346,719,1404,1484,1579,2318
+server/controllers/api_remediation_executor_internal_test.go
+  h_9df9c32c3f321d 271,346,490,591,714,877,943,1046,1124,1306
+server/controllers/events/durable_storage_e2e_test.go
+  h_9df9c32c3f321d 1-129
+server/controllers/events/events_controller.go
+  h_9df9c32c3f321d 30,664
+server/controllers/events/events_controller_e2e_test.go
+  h_9df9c32c3f321d 29,1345-1346,1353-1361,1400-1409,1411,1421
+server/controllers/events/events_controller_test.go
+  h_9df9c32c3f321d 32
+server/controllers/events/gitlab_request_parser_validator.go
+  h_9df9c32c3f321d 14
+server/controllers/events/gitlab_request_parser_validator_test.go
+  h_9df9c32c3f321d 18
+server/controllers/locks_controller.go
+  h_9df9c32c3f321d 24,134-137
+server/core/config/parser_validator.go
+  h_9df9c32c3f321d 17
+server/core/config/raw/autodiscover.go
+  h_9df9c32c3f321d 12
+server/core/config/raw/global_cfg.go
+  h_9df9c32c3f321d 13
+server/core/config/raw/metrics.go
+  h_9df9c32c3f321d 7-8
+server/core/config/raw/policies.go
+  h_9df9c32c3f321d 7
+server/core/config/raw/project.go
+  h_9df9c32c3f321d 16
+server/core/config/raw/project_test.go
+  h_9df9c32c3f321d 11
+server/core/config/raw/repo_cfg.go
+  h_9df9c32c3f321d 9
+server/core/config/raw/repo_cfg_test.go
+  h_9df9c32c3f321d 9
+server/core/config/raw/repo_locks.go
+  h_9df9c32c3f321d 7
+server/core/config/raw/stage.go
+  h_9df9c32c3f321d 7
+server/core/config/raw/stage_test.go
+  h_9df9c32c3f321d 9
+server/core/config/raw/step.go
+  h_9df9c32c3f321d 16
+server/core/config/raw/workflow.go
+  h_9df9c32c3f321d 7
+server/core/config/raw/workflow_step.go
+  h_9df9c32c3f321d 13
+server/core/config/raw/workflow_test.go
+  h_9df9c32c3f321d 9
+server/core/config/valid/repo_cfg_test.go
+  h_9df9c32c3f321d 9
+server/core/db/db.go
+  h_9df9c32c3f321d 38-55
+server/core/locking/locking.go
+  h_9df9c32c3f321d 37,39,66,74,78-80,85-88,101,107-111,119,124-125,127,130-133,137-144,182,194
+server/core/locking/locking_test.go
+  h_9df9c32c3f321d 14,87,97,110,141,197,203,376-417
+server/core/locking/mocks/mock_locker.go
+  h_9df9c32c3f321d 105,107,114,116,120,122,129,131
+server/core/planstore/repo_scoped.go
+  h_9df9c32c3f321d 1-51
+server/core/planstore/repo_scoped_test.go
+  h_9df9c32c3f321d 1-80
+server/core/sqlstore/README.md
+  h_9df9c32c3f321d 1-47
+server/core/sqlstore/claims.go
+  h_9df9c32c3f321d 1-39
+server/core/sqlstore/clock.go
+  h_9df9c32c3f321d 1-43
+server/core/sqlstore/clock_internal_test.go
+  h_9df9c32c3f321d 1-57
+server/core/sqlstore/keys.go
+  h_9df9c32c3f321d 1-57
+server/core/sqlstore/locking_internal_test.go
+  h_9df9c32c3f321d 1-39
+server/core/sqlstore/locks.go
+  h_9df9c32c3f321d 1-238
+server/core/sqlstore/migrations/00001_initial.sql
+  h_9df9c32c3f321d 1-84
+server/core/sqlstore/records.go
+  h_9df9c32c3f321d 1-132
+server/core/sqlstore/records_internal_test.go
+  h_9df9c32c3f321d 1-42
+server/core/sqlstore/status.go
+  h_9df9c32c3f321d 1-185
+server/core/sqlstore/status_internal_test.go
+  h_9df9c32c3f321d 1-65
+server/core/sqlstore/store.go
+  h_9df9c32c3f321d 1-149
+server/core/sqlstore/store_internal_test.go
+  h_9df9c32c3f321d 1-183
+server/core/sqlstore/store_test.go
+  h_9df9c32c3f321d 1-252
+server/deprecation.go
+  h_9df9c32c3f321d 1-13
+server/deprecation_internal_test.go
+  h_9df9c32c3f321d 1-23
+server/events/command_runner.go
+  h_9df9c32c3f321d 25
+server/events/command_runner_test.go
+  h_9df9c32c3f321d 150,1894,1899,2109,2130,2154,2178,2204
+server/events/comment_parser_test.go
+  h_9df9c32c3f321d 240-249,252-253,255-256
+server/events/delete_lock_command.go
+  h_9df9c32c3f321d 21,50,59-60,80-87,92
+server/events/delete_lock_command_test.go
+  h_9df9c32c3f321d 93,98,113,118,141,157,181,204
+server/events/event_parser.go
+  h_9df9c32c3f321d 28,262,711,748,806
+server/events/event_parser_test.go
+  h_9df9c32c3f321d 25,681,720
+server/events/mocks/mock_delete_lock_command.go
+  h_9df9c32c3f321d 48,52,139-140,150-152,155,165,167
+server/events/mocks/mock_event_parsing.go
+  h_9df9c32c3f321d 14,493,508,513,516,527,539,574,1161,1172,1177,1181,1183,1196,1207,1212,1216,1218,1225,1236,1241,1245,1247,1254,1265,1270,1274,1276
+server/events/mocks/mock_gitlab_merge_request_getter.go
+  h_9df9c32c3f321d 9
+server/events/models/storage_identity.go
+  h_9df9c32c3f321d 1-61
+server/events/models/storage_identity_test.go
+  h_9df9c32c3f321d 1-36
+server/events/plan_command_runner.go
+  h_9df9c32c3f321d 576
+server/events/plan_command_runner_internal_test.go
+  h_9df9c32c3f321d 333,345-346
+server/events/project_command_builder.go
+  h_9df9c32c3f321d 21,1259,1284
+server/events/project_locker.go
+  h_9df9c32c3f321d 83
+server/events/project_locker_test.go
+  h_9df9c32c3f321d 126,165,201
+server/events/pull_closed_executor.go
+  h_9df9c32c3f321d 20,105,117
+server/events/pull_closed_executor_test.go
+  h_9df9c32c3f321d 98,123,225,315,383
+server/events/testdata/gitlab-merge-request-comment-event-subgroup.json
+  h_9df9c32c3f321d 35,52
+server/events/unlock_command_runner.go
+  h_9df9c32c3f321d 62
+server/events/vcs/gitlab/client.go
+  h_9df9c32c3f321d 25,146,150,172,203,217,249,252,254-255,304,319,382,632-633,676,681,687,760,813,837,927,962
+server/events/vcs/gitlab/client_test.go
+  h_9df9c32c3f321d 24,31,44,50,765,906
+server/events/vcs/identity_test.go
+  h_9df9c32c3f321d 31
+server/events/working_dir.go
+  h_9df9c32c3f321d 89-90,1004-1008,1023-1025
+server/events/working_dir_internal_test.go
+  h_9df9c32c3f321d 10,39-52
+server/experiments.go
+  h_9df9c32c3f321d 16-18,21,53-67
+server/experiments_test.go
+  h_9df9c32c3f321d 15,27-28,60
+server/server.go
+  h_9df9c32c3f321d 43,171-176,187-192,199-201,244-246,524-528,559-565,567,586,588,1092
+server/server_internal_test.go
+  h_9df9c32c3f321d 9-11,18-20,22,101-168
+server/storage_config.go
+  h_9df9c32c3f321d 1-26
+server/storage_config_test.go
+  h_9df9c32c3f321d 1-23
+server/user_config.go
+  h_9df9c32c3f321d 25-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "67a3c99fe059dd9e6f8c22a222bd724c7c9c4ba8",
+  "prompts": {},
+  "humans": {
+    "h_9df9c32c3f321d": {
+      "author": "Rui Chen <rui@chenrui.dev>"
+    }
+  }
+}
