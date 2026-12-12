@@ -14,9 +14,6 @@
     'main',
     '/^release-.*/',
   ],
-  ignorePaths: [
-    'server/controllers/events/testdata/**',
-  ],
   platformAutomerge: true,
   labels: [
     'dependencies',
@@ -36,6 +33,11 @@
     ],
   },
   packageRules: [
+    // Event integration tests pin their own Terraform fixtures.
+    {
+      matchFileNames: ['server/controllers/events/testdata/**'],
+      enabled: false,
+    },
     // Disable release branches. Vulnerability-fix PRs still open there,
     // because vulnerabilityAlerts.enabled overrides this rule.
     {
