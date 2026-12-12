@@ -15,8 +15,6 @@
     "vue": "3.5.47"
   },
   "overrides": {
-    "minimatch": "^11.0.0",
-    "markdown-it": "^15.0.0",
     "dompurify": "^3.5.1",
     "katex": "^0.18.2",
     "vitepress": {
