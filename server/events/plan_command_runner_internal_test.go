@@ -6,6 +6,7 @@ package events
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/locking"
@@ -404,4 +405,182 @@ func equalStringSlices(a, b []string) bool {
 
 func equalUnlockIfOwnedByPullCalls(calls []unlockIfOwnedByPullCall, expected []unlockIfOwnedByPullCall) bool {
 	return slices.Equal(calls, expected)
+}
+
+func TestPlanCommandRunner_TryLockPullWaitsForAutoplanLock(t *testing.T) {
+	repo := models.Repo{FullName: "owner/repo"}
+	const headCommit = "abc1234567890"
+	locker := NewDefaultWorkingDirLocker()
+	unlockAutoplan, err := locker.TryLockPull(repo.FullName, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: headCommit, Autoplan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &PlanCommandRunner{
+		workingDirLocker:         locker,
+		autoplanLockWaitTimeout:  5 * time.Second,
+		autoplanLockPollInterval: 10 * time.Millisecond,
+	}
+	ctx := &command.Context{
+		Log:  logging.NewNoopLogger(t),
+		Pull: models.PullRequest{BaseRepo: repo, Num: 1, HeadCommit: headCommit},
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		unlockAutoplan()
+	}()
+	start := time.Now()
+	unlock, err := runner.tryLockPull(ctx, &CommentCommand{}, WorkingDirLockMetadata{HeadCommit: headCommit})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("expected comment plan to acquire the lock once autoplan released it, got error: %s", err)
+	}
+	defer unlock()
+	if elapsed < 50*time.Millisecond {
+		t.Fatalf("expected the comment plan to wait for autoplan, it returned after %s", elapsed)
+	}
+}
+
+func TestPlanCommandRunner_TryLockPullDoesNotWaitForCommentLock(t *testing.T) {
+	repo := models.Repo{FullName: "owner/repo"}
+	const headCommit = "abc1234567890"
+	locker := NewDefaultWorkingDirLocker()
+	_, err := locker.TryLockPull(repo.FullName, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: headCommit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &PlanCommandRunner{
+		workingDirLocker:         locker,
+		autoplanLockWaitTimeout:  5 * time.Second,
+		autoplanLockPollInterval: 10 * time.Millisecond,
+	}
+	ctx := &command.Context{
+		Log:  logging.NewNoopLogger(t),
+		Pull: models.PullRequest{BaseRepo: repo, Num: 1, HeadCommit: headCommit},
+	}
+	start := time.Now()
+	_, err = runner.tryLockPull(ctx, &CommentCommand{}, WorkingDirLockMetadata{HeadCommit: headCommit})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected a lock error, got nil")
+	}
+	if _, ok := err.(*workingDirLockError); !ok {
+		t.Fatalf("expected typed lock error, got %T", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("expected no waiting for a lock held by a comment command, waited %s", elapsed)
+	}
+}
+
+func TestPlanCommandRunner_TryLockPullDoesNotWaitForDifferentCommit(t *testing.T) {
+	repo := models.Repo{FullName: "owner/repo"}
+	const headCommit = "abc1234567890"
+	locker := NewDefaultWorkingDirLocker()
+	_, err := locker.TryLockPull(repo.FullName, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: "other-sha", Autoplan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &PlanCommandRunner{
+		workingDirLocker:         locker,
+		autoplanLockWaitTimeout:  5 * time.Second,
+		autoplanLockPollInterval: 10 * time.Millisecond,
+	}
+	ctx := &command.Context{
+		Log:  logging.NewNoopLogger(t),
+		Pull: models.PullRequest{BaseRepo: repo, Num: 1, HeadCommit: headCommit},
+	}
+	start := time.Now()
+	_, err = runner.tryLockPull(ctx, &CommentCommand{}, WorkingDirLockMetadata{HeadCommit: headCommit})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected a lock error, got nil")
+	}
+	if elapsed > time.Second {
+		t.Fatalf("expected no waiting for an autoplan lock on a different commit, waited %s", elapsed)
+	}
+}
+
+func TestPlanCommandRunner_TryLockPullAutoplanDoesNotWait(t *testing.T) {
+	repo := models.Repo{FullName: "owner/repo"}
+	const headCommit = "abc1234567890"
+	locker := NewDefaultWorkingDirLocker()
+	_, err := locker.TryLockPull(repo.FullName, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: headCommit, Autoplan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &PlanCommandRunner{
+		workingDirLocker:         locker,
+		autoplanLockWaitTimeout:  5 * time.Second,
+		autoplanLockPollInterval: 10 * time.Millisecond,
+	}
+	ctx := &command.Context{
+		Log:  logging.NewNoopLogger(t),
+		Pull: models.PullRequest{BaseRepo: repo, Num: 1, HeadCommit: headCommit},
+	}
+	start := time.Now()
+	_, err = runner.tryLockPull(ctx, AutoplanCommand{}, WorkingDirLockMetadata{HeadCommit: headCommit, Autoplan: true})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected a lock error, got nil")
+	}
+	if elapsed > time.Second {
+		t.Fatalf("expected autoplan not to wait for another autoplan lock, waited %s", elapsed)
+	}
+}
+
+func TestPlanCommandRunner_TryLockPullWaitTimesOut(t *testing.T) {
+	repo := models.Repo{FullName: "owner/repo"}
+	const headCommit = "abc1234567890"
+	locker := NewDefaultWorkingDirLocker()
+	_, err := locker.TryLockPull(repo.FullName, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: headCommit, Autoplan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &PlanCommandRunner{
+		workingDirLocker:         locker,
+		autoplanLockWaitTimeout:  150 * time.Millisecond,
+		autoplanLockPollInterval: 10 * time.Millisecond,
+	}
+	ctx := &command.Context{
+		Log:  logging.NewNoopLogger(t),
+		Pull: models.PullRequest{BaseRepo: repo, Num: 1, HeadCommit: headCommit},
+	}
+	start := time.Now()
+	_, err = runner.tryLockPull(ctx, &CommentCommand{}, WorkingDirLockMetadata{HeadCommit: headCommit})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected a lock error after the wait timed out, got nil")
+	}
+	if _, ok := err.(*workingDirLockError); !ok {
+		t.Fatalf("expected typed lock error, got %T", err)
+	}
+	if elapsed < 140*time.Millisecond {
+		t.Fatalf("expected the wait to last about 150ms, it returned after %s", elapsed)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("expected the wait to stop at the timeout, it waited %s", elapsed)
+	}
+}
+
+func TestPlanCommandRunner_LockPullForPlanMarksAutoplanLock(t *testing.T) {
+	repo := models.Repo{FullName: "owner/repo"}
+	const headCommit = "abc1234567890"
+	locker := NewDefaultWorkingDirLocker()
+	runner := &PlanCommandRunner{workingDirLocker: locker}
+	ctx := &command.Context{
+		Log:  logging.NewNoopLogger(t),
+		Pull: models.PullRequest{BaseRepo: repo, Num: 1, HeadCommit: headCommit},
+	}
+	unlock, ok := runner.lockPullForPlan(ctx, AutoplanCommand{})
+	if !ok {
+		t.Fatal("expected autoplan to acquire the pull lock")
+	}
+	defer unlock()
+	_, err := locker.TryLockPull(repo.FullName, 1, command.Plan, WorkingDirLockMetadata{HeadCommit: headCommit})
+	lockErr, ok := err.(*workingDirLockError)
+	if !ok {
+		t.Fatalf("expected typed lock error, got %T", err)
+	}
+	if !lockErr.metadata.Autoplan || lockErr.metadata.HeadCommit != headCommit {
+		t.Fatalf("expected the blocking lock to be marked as autoplan for commit %s, got %#v", headCommit, lockErr.metadata)
+	}
 }
