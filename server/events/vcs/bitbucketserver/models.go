@@ -28,15 +28,27 @@ type CommonEventData struct {
 }
 
 type PullRequest struct {
-	Version     *int    `json:"version,omitempty" validate:"required"`
-	ID          *int    `json:"id,omitempty" validate:"required"`
-	Description *string `json:"description,omitempty"`
-	FromRef     *Ref    `json:"fromRef,omitempty" validate:"required"`
-	ToRef       *Ref    `json:"toRef,omitempty" validate:"required"`
-	State       *string `json:"state,omitempty" validate:"required"`
+	Version     *int               `json:"version,omitempty" validate:"required"`
+	ID          *int               `json:"id,omitempty" validate:"required"`
+	Description *string            `json:"description,omitempty"`
+	FromRef     *Ref               `json:"fromRef,omitempty" validate:"required"`
+	ToRef       *Ref               `json:"toRef,omitempty" validate:"required"`
+	State       *string            `json:"state,omitempty" validate:"required"`
+	Author      *PullRequestAuthor `json:"author,omitempty"`
 	Reviewers   []struct {
 		Approved *bool `json:"approved,omitempty" validate:"required"`
 	} `json:"reviewers,omitempty" validate:"required"`
+}
+
+// PullRequestAuthor is the author of a Bitbucket Server pull request as
+// reported by the webhook payload (pullRequest.author).
+type PullRequestAuthor struct {
+	User *PullRequestAuthorUser `json:"user,omitempty"`
+}
+
+// PullRequestAuthorUser is the user object nested under pullRequest.author.
+type PullRequestAuthorUser struct {
+	Name *string `json:"name,omitempty"`
 }
 
 type Ref struct {
