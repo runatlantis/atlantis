@@ -59,6 +59,8 @@ Atlantis reaches `acme/payments` through the `github.com` connection, `public_gi
 
 ### Approve access changes
 
+Atlantis rejects repo-side overrides for `access` or `policy_owners` unless operator config grants `admin` over the repository. The grant can come from a server-side repo rule or a server-wide grant on the repository's VCS connection.
+
 A PR that changes who can act needs configuration approval before Atlantis uses the change. That covers repo-side grants, policy owners, and the project definitions and group membership those rules depend on. Atlantis compares the PR with the stored target-branch rendering. The approver holds `admin` over every affected scope under the target branch's rules and isn't the PR author.
 
 Once approved, the new rules govern that PR, so an apply can run under rules that never merge, and the audit record names the approved revision. Other PRs keep the target branch's rules until merge. A push or target-branch change that alters the result needs fresh approval.
