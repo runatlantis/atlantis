@@ -31,7 +31,7 @@ team: acme/change-bot
 expires_in: 90d
 ```
 
-The change-management system uses this token to read plans and run status and attach them to change tickets. `acme/change-bot` holds only `view` on `payments-infra`, and the repository grants `plan`, `apply`, and `unlock` to other teams, so the token can read plans there and can't plan, apply, or unlock anything.
+The change-management system attaches plans and run status to change tickets using `acme/change-bot`'s `view` grant on `payments-infra`. Atlantis denies any action the team lacks a grant for, including unlisted commands such as `import`.
 
 Atlantis generates a high-entropy secret with a recognizable prefix, so secret scanners can catch leaks. It shows the secret once and stores only its [hash](0009-handle-secrets-separately-from-configuration.md) and a public token ID in [durable storage](0005-use-durable-storage-with-one-data-model.md), so revocation applies on every replica. The audit log names the token, the user or team behind it, and its issuer.
 
