@@ -85,7 +85,11 @@ Maya and the auditors can browse plans, logs, and run history. Engineering can p
 
 ## Transition
 
-Grants ship behind a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). With it enabled, Atlantis rejects `--gh-team-allowlist`, `--gitlab-group-allowlist`, and `team_authz` at startup, and checks grants on every repository. Those settings are deprecated in the release where grants cover what they do, and stay available with the experiment off. The legacy settings are server-wide, so the migration guide maps each one to server-wide grants, or to a [workflow policy](0011-check-policy-at-workflow-boundaries.md) for `team_authz` rules that grants can't express. For example, `*:plan` becomes a user wildcard grant for `plan` on the corresponding VCS connection. A rule such as `engineering:*` expands into explicit grants for the commands it allows at migration.
+Grant enforcement ships as a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). Enabling it requires server-wide `access` and switches all repositories to shared grants. Atlantis rejects `--gh-team-allowlist`, `--gitlab-group-allowlist`, and `team_authz` in this mode. Deployments outside the experiment keep their legacy checks.
+
+Before opting in, migrate the legacy settings to server-wide grants or to a [workflow policy](0011-check-policy-at-workflow-boundaries.md) for rules that grants can't express. For example, `*:plan` becomes a user wildcard grant for `plan` on the corresponding VCS connection. A rule such as `engineering:*` expands into explicit grants for the commands it allows at migration.
+
+Deprecate the legacy settings once the replacement covers their uses. They remain available in legacy mode through the notice period and until the replacement is stable. Graduation removes the experiment opt-in. Make shared grants the default in the same release through a separate reviewed change under ADR 0004. Announce the new default and migration steps in advance.
 
 With grants on, the API accepts only [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) and the UI requires [sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md), so the grants experiment needs the token and UI experiments on too. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
 
