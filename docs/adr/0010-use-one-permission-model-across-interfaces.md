@@ -18,9 +18,11 @@ Operators use one set of grants to say who can do what, and Atlantis checks thos
 
 ### Grants
 
-Each operation is granted on its own, for example `view`, `plan`, `apply`, `unlock`, state operations, policy approval, and `admin`. A new operation comes with its own grant. A person qualifies by being a listed VCS user or a member of a listed VCS team. Holding one grant doesn't imply another.
+List the actions each VCS user or team can take. Atlantis evaluates grants for each action, such as `plan`, `apply`, `unlock`, state operations, policy approval, and `admin`.
 
-Grants apply to a repository, and optionally to a [project group](0007-group-related-projects.md) or a project within it. A grant at a narrower scope adds to the inherited list, or replaces it with `inherit: false`. An empty replacement denies the action. When no grant covers an operation, anyone with access to the repository can perform it, as when no allowlist is set today. `admin` has no default.
+Grant actions at repository, [project group](0007-group-related-projects.md), or project scope. A narrower scope adds to inherited grants. Use `replace` to list actions whose inherited grants are replaced by the grants at that scope. A replaced action with no assignees is denied. When no grant covers an operation, anyone with access to the repository can perform it, as when no allowlist is set today. `admin` has no default.
+
+An operation grant includes access to the data needed to perform the operation and review its results within its effective scope. For example, `plan` lets the caller read the resulting plan and logs, and `apply` lets them read the saved plan they can apply. A standalone `view` grant gives read access to plans, logs, and run history.
 
 `admin` lets someone manage grants at its scope and below. It doesn't let them plan or apply without those grants.
 
@@ -40,7 +42,7 @@ For each request, Atlantis checks the caller's current repository access with th
 
 Before cloning or running hooks, Atlantis checks that the caller holds the requested action somewhere in the repository, as the allowlist check does today. After discovery, it skips and reports each project the caller can't act on. It checks again when queued work starts.
 
-Atlantis checks `view` for the plans, logs, and run history it serves, including lists and direct links. PR comments stay visible to anyone the VCS lets read the PR. The audit log names the account, action, and interface for each request.
+Atlantis checks read access to plans, logs, and run history on lists and direct links. PR comments stay visible to anyone the VCS lets read the PR. The audit log names the account, action, and interface for each request.
 
 ### Example
 
@@ -52,11 +54,13 @@ repos:
   - id: github.com/acme/payments-infra
     allowed_overrides: [access]
     access:
-      view:  { teams: [acme/payments-auditors] }
-      plan:  { teams: [acme/engineering] }
-      apply: { teams: [acme/platform-ops] }
-      unlock: { teams: [acme/platform-ops] }
-      admin: { teams: [acme/payments-admins] }
+      users:
+        maya: [view]
+      teams:
+        acme/payments-auditors: [view]
+        acme/engineering: [plan]
+        acme/platform-ops: [apply, unlock]
+        acme/payments-admins: [admin]
 ```
 
 ```yaml
@@ -66,12 +70,12 @@ projects:
   - name: prod-database
     dir: terraform/prod/database
     access:
-      apply:
-        inherit: false
-        teams: [acme/database-ops]
+      replace: [apply]
+      teams:
+        acme/database-ops: [apply]
 ```
 
-Auditors can read plans and logs. Engineering plans, and platform-ops applies and unlocks everything, except that only database-ops applies `prod-database`. Operations the example doesn't list, such as `import`, stay open to anyone with access to the repository.
+Maya and the auditors can browse plans, logs, and run history. Engineering can plan and see its results. Platform ops can apply and unlock, and can open the saved plans it can apply. On `prod-database`, only database ops can apply and read the saved plan through that grant. Operations the example doesn't list, such as `import`, stay open to anyone with access to the repository.
 
 ## Transition
 
