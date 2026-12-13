@@ -91,7 +91,7 @@ Before opting in, migrate the legacy settings to server-wide grants or to a [wor
 
 Deprecate the legacy settings once the replacement covers their uses. They remain available in legacy mode through the notice period and until the replacement is stable. Graduation removes the experiment opt-in. Make shared grants the default in the same release through a separate reviewed change under ADR 0004. Announce the new default and migration steps in advance.
 
-With grants on, the API accepts only [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) and the UI requires [sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md), so the grants experiment needs the token and UI experiments on too. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
+PR comments can enforce grants on their own. When grants are enforced, API requests require [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) and repository access in the web UI requires verified [VCS sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md). Enable each interface when its authentication is configured. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
 
 ## Consequences
 
