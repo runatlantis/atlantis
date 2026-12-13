@@ -180,7 +180,8 @@ jobs:
   test:
     needs: build
     name: Test Image With Goss
-    runs-on: ${{ matrix.platform == 'linux/arm64/v8' && 'ubuntu-24.04-arm' || 'ubuntu-26.04' }}
+    # Both runner images need Docker's containerd store to load the OCI index.
+    runs-on: ${{ matrix.platform == 'linux/arm64/v8' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
       contents: read
     strategy:
