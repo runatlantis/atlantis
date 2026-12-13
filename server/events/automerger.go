@@ -19,6 +19,11 @@ type AutoMerger struct {
 
 func (c *AutoMerger) automerge(ctx *command.Context, pullStatus models.PullStatus, deleteSourceBranchOnMerge bool, mergeMethod string) {
 	// We only automerge if all projects have been successfully applied.
+	// An apply that ran for 0 projects applied nothing, so it must not merge.
+	if len(pullStatus.Projects) == 0 {
+		ctx.Log.Info("not automerging because there are no applied projects")
+		return
+	}
 	for _, p := range pullStatus.Projects {
 		if p.Status != models.AppliedPlanStatus {
 			ctx.Log.Info("not automerging because project at dir %q, workspace %q has status %q", p.RepoRelDir, p.Workspace, p.Status.String())
