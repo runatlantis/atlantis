@@ -20,13 +20,13 @@ Operators use one set of grants to say who can do what, and Atlantis checks thos
 
 List the actions each VCS user or team can take. Atlantis evaluates grants for each action, such as `plan`, `apply`, `unlock`, state operations, policy approval, and `admin`.
 
-Grant actions at repository, [project group](0007-group-related-projects.md), or project scope. A narrower scope adds to inherited grants. Use `replace` to list actions whose inherited grants are replaced by the grants at that scope. A replaced action with no assignees is denied. When no grant covers an operation, anyone with access to the repository can perform it, as when no allowlist is set today. `admin` has no default.
+Grants flow from the server to repositories, [project groups](0007-group-related-projects.md), and projects. Each scope adds assignees by default. Set an action's `inherit` entry to `false` to use only the assignees at that scope. If there are none, Atlantis denies the action. When no grant covers an operation, anyone with access to the repository can perform it, as when no allowlist is set today. `admin` has no default.
 
 An operation grant includes access to the data needed to perform the operation and review its results within its effective scope. For example, `plan` lets the caller read the resulting plan and logs, and `apply` lets them read the saved plan they can apply. A standalone `view` grant gives read access to plans, logs, and run history.
 
-`admin` lets someone manage grants at its scope and below. It doesn't let them plan or apply without those grants.
+`admin` lets someone manage grants at its scope and below. Narrower scopes can add admins, and inherited admin grants still apply. Admins need the usual grants to plan or apply.
 
-Server config can also hold server-wide grants, such as `admin` for deployment-wide operations like issuing team tokens and revoking sessions. Each user or team in a server-wide grant names its VCS connection.
+Server-wide grants identify the VCS connection for each user or team. Repositories inherit grants for their own connection, subject to the usual repository access and team membership checks. Server-wide `admin` also covers deployment-wide operations such as issuing team tokens and revoking sessions.
 
 Server-side repo config holds grants by default. With `allowed_overrides: [access]`, a repository can also define grants in `atlantis.yaml`. Allowing `access` overrides requires the [policy experiment](0011-check-policy-at-workflow-boundaries.md). A PR that changes them needs [configuration approval](0008-configure-atlantis-by-scope.md#approve-access-changes).
 
@@ -70,7 +70,8 @@ projects:
   - name: prod-database
     dir: terraform/prod/database
     access:
-      replace: [apply]
+      inherit:
+        apply: false
       teams:
         acme/database-ops: [apply]
 ```
