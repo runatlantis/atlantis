@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/hashicorp/go-version"
-	"github.com/mohae/deepcopy"
 	"github.com/runatlantis/atlantis/server/core/config"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -127,7 +126,7 @@ func TestNewGlobalCfg(t *testing.T) {
 			act := valid.NewGlobalCfgFromArgs(globalCfgArgs)
 
 			// For each test, we change our expected cfg based on the parameters.
-			exp := deepcopy.Copy(baseCfg).(valid.GlobalCfg)
+			exp := DeepCopy(t, baseCfg).(valid.GlobalCfg)
 			exp.Repos[0].IDRegex = regexp.MustCompile(".*") // deepcopy doesn't copy the regex.
 			exp.Repos[0].BranchRegex = regexp.MustCompile(".*")
 

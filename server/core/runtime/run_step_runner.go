@@ -40,11 +40,8 @@ func (r *RunStepRunner) Run(
 	postProcessOutput []valid.PostProcessRunOutputOption,
 	postProcessFilterRegexes []*regexp.Regexp,
 ) (string, error) {
-	tfDistribution := r.DefaultTFDistribution
+	tfDistribution := terraform.SelectDistribution(r.DefaultTFDistribution, ctx.TerraformDistribution)
 	tfVersion := r.DefaultTFVersion
-	if ctx.TerraformDistribution != nil {
-		tfDistribution = terraform.NewDistribution(*ctx.TerraformDistribution)
-	}
 	if ctx.TerraformVersion != nil {
 		tfVersion = ctx.TerraformVersion
 	}
@@ -153,8 +150,7 @@ func postProcessRunOutput(
 // runStepError it carries. Callers that need the raw output on success but
 // must not report it on failure use this instead of the hide option.
 func hideRunStepErrorOutput(err error) error {
-	var stepErr runStepError
-	if errors.As(err, &stepErr) {
+	if stepErr, ok := errors.AsType[runStepError](err); ok {
 		stepErr.output = ""
 		return stepErr
 	}

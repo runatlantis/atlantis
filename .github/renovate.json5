@@ -6,7 +6,9 @@
     'security:openssf-scorecard',
   ],
   commitMessageSuffix: ' in {{packageFile}}',
-  dependencyDashboardAutoclose: true,
+  dependencyDashboard: {
+    autoclose: true,
+  },
   automerge: true,
   baseBranchPatterns: [
     'main',
@@ -31,17 +33,8 @@
     ],
   },
   packageRules: [
-    // enable release branches for security updates
-    {
-      matchBaseBranches: [
-        '/^release-.*/',
-      ],
-      matchUpdateTypes: [
-        'security',
-      ],
-      enabled: true,
-    },
-    // disable release branches for anything else
+    // Disable release branches. Vulnerability-fix PRs still open there,
+    // because vulnerabilityAlerts.enabled overrides this rule.
     {
       matchBaseBranches: [
         '/^release-.*/',
@@ -68,20 +61,12 @@
       ],
     },
     {
-      ignorePaths: [
-        'testing/**',
+      matchFileNames: [
+        '!testing/**',
       ],
       groupName: 'github-',
       matchPackageNames: [
         '/github-actions/',
-      ],
-    },
-    {
-      ignorePaths: [
-        'server/controllers/events/testdata/**/*.tf',
-      ],
-      matchDatasources: [
-        'terraform',
       ],
     },
     {
@@ -99,14 +84,29 @@
         'go',
         'golang',
       ],
-      versioning: 'go',
       groupName: 'go',
     },
     {
-      "matchFileNames": ["Dockerfile"],
-      "matchPackageNames": ["golang"],
-      "versioning": "docker",
-      "allowedVersions": "/-alpine3\\.24$/"
+      matchManagers: [
+        'gomod',
+      ],
+      matchDepNames: [
+        'go',
+      ],
+      matchDepTypes: [
+        'golang',
+      ],
+      rangeStrategy: 'bump',
+    },
+    {
+      matchFileNames: [
+        'Dockerfile',
+      ],
+      matchPackageNames: [
+        'golang',
+      ],
+      versioning: 'docker',
+      allowedVersions: '/-alpine3\\.24$/',
     },
     // Registries for the Dockerfile apk/apt pins. Keep the Alpine branch and
     // Debian suite in sync with ALPINE_TAG / DEBIAN_TAG in Dockerfile.
@@ -115,29 +115,27 @@
     // the Packages.gz index the deb datasource reads (trixie-updates and
     // trixie-security ship Packages.xz only).
     {
-      matchFileNames: ['Dockerfile'],
-      matchDatasources: ['apk'],
+      matchFileNames: [
+        'Dockerfile',
+      ],
+      matchDatasources: [
+        'apk',
+      ],
       registryUrls: [
         'https://dl-cdn.alpinelinux.org/alpine?branch=v3.24&components=main,community&arch=x86_64',
       ],
     },
     {
-      matchFileNames: ['Dockerfile'],
-      matchDatasources: ['deb'],
+      matchFileNames: [
+        'Dockerfile',
+      ],
+      matchDatasources: [
+        'deb',
+      ],
       registryUrls: [
         'https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64',
       ],
     },
-    // Include testdata files for go-github updates
-    {
-      "matchPackageNames": [
-        "github.com/google/go-github"
-      ],
-      "matchDatasources": [
-        "go"
-      ],
-      "ignorePaths": []
-    }
   ],
   customManagers: [
     // Dockerfile apk/apt pins. Alpine pins use the native `apk` datasource,

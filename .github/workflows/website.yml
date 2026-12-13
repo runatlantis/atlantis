@@ -28,10 +28,10 @@ jobs:
     outputs:
       should-run-website-check: ${{ steps.changes.outputs.src == 'true' }}
     if: github.event.pull_request.draft == false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -42,9 +42,15 @@ jobs:
           filters: |
             src:
               - 'runatlantis.io/**'
+              - 'docs/adr/**'
+              - 'scripts/website/**'
+              - 'scripts/stage-translation-sources.sh'
+              - '.github/workflows/translate-docs.yml'
               - 'package-lock.json'
               - 'package.json'
+              - 'netlify.toml'
               - '.github/workflows/website.yml'
+              - '.lycheeignore'
               - '.vale.ini'
               - '_typos.toml'
               - '.github/styles/**'
@@ -54,10 +60,10 @@ jobs:
     needs: [changes]
     if: github.event.pull_request.draft == false && needs.changes.outputs.should-run-website-check == 'true'
     name: Website Check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -85,7 +91,7 @@ jobs:
           /tmp/vale --glob='!*api-endpoints.md' runatlantis.io/docs/
 
       - name: markdown-lint
-        uses: DavidAnson/markdownlint-cli2-action@ded1f9488f68a970bc66ea5619e13e9b52e601cd # v23
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25
         with:
           config: .markdownlint.yaml
           globs: 'runatlantis.io/**/*.md'
@@ -109,35 +115,47 @@ jobs:
             --max-concurrency 5
             --max-retries 0
             --accept 200,429
+            --root-dir ./runatlantis.io
             ./runatlantis.io
 
       - name: setup npm
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
+          node-version: '26'
           cache: 'npm'
 
       - name: run http-server
         run: |
           # build site
           npm ci
-          npm run website:build
+          npm run website:test:adrs
+          npm run website:test:versioned
+          npm run website:build -- --outDir /tmp/atlantis-normal-docs
+          npm run website:build:versioned -- --versions v0.28.0,v0.40.0,v0.48.0 --outDir /tmp/atlantis-versioned-docs
+          CONTEXT=deploy-preview npm run website:build:versioned -- --versions v0.48.0 --outDir /tmp/atlantis-preview-docs
 
           # start http-server for integration testing
-          npx http-server runatlantis.io/.vitepress/dist &
+          python3 -m http.server 8080 --directory /tmp/atlantis-normal-docs &
+          python3 -m http.server 8081 --directory /tmp/atlantis-versioned-docs &
+          python3 -m http.server 8082 --directory /tmp/atlantis-preview-docs &
 
       - name: Run Playwright E2E tests
+        env:
+          ATLANTIS_VERSIONED_DOCS_URL: http://127.0.0.1:8081
+          ATLANTIS_NORMAL_DOCS_URL: http://127.0.0.1:8080
+          ATLANTIS_PREVIEW_DOCS_URL: http://127.0.0.1:8082
         run: |
-          npx playwright install --with-deps
+          npx playwright install --with-deps chromium
           npm run e2e
 
   skip-website-check:
     needs: [changes]
     if: needs.changes.outputs.should-run-website-check == 'false'
     name: Website Check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 

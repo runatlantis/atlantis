@@ -93,12 +93,12 @@ func TestParseCfgs_InvalidYAML(t *testing.T) {
 		{
 			"just a colon",
 			[]byte(":"),
-			"go-yaml load error in parser (while parsing a block mapping) at L1.C1: did not find expected key",
+			"null mapping key",
 		},
 		{
 			"invalid merge key from fuzzing",
 			[]byte("? [foo]\n: bar\n<<: {}\nversion: 3\n"),
-			"go-yaml load error in constructor at L1.C3: runtime error: hash of unhashable type []interface {}",
+			"as a map key",
 		},
 	}
 

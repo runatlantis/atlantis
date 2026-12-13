@@ -25,6 +25,7 @@ on:
       - 'scripts/align-tables.mjs'
       - 'scripts/stage-translation-sources.sh'
       - 'scripts/fix-translated-markdown.sh'
+      - 'scripts/record-translation-sources.mjs'
       - '.github/workflows/translate-docs.yml'
   workflow_dispatch:
     inputs:
@@ -45,7 +46,7 @@ jobs:
     # Forks have no API key and no need to open translation PRs upstream.
     if: github.repository == 'runatlantis/atlantis'
     name: Translate docs
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Holds the translation provider key. Scoped to this job so no other
     # workflow in the repo can read it, and restricted to main in the
     # environment's deployment branch rules.
@@ -55,7 +56,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -66,7 +67,7 @@ jobs:
           # against the newer English source.
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: '.node-version'
           cache: 'npm'
@@ -90,18 +91,28 @@ jobs:
         # localize-links.mjs keeps the locale buildable, so a partial run still
         # produces a reviewable PR instead of nothing.
         run: |
+          completed=false
           for attempt in 1 2 3; do
             if npx --yes lingo.dev@0.138.4 run ${{ inputs.force && '--force' || '' }}; then
               echo "Translation completed on attempt ${attempt}."
+              completed=true
               break
             fi
             echo "::warning::Translation attempt ${attempt} had failures; retrying."
           done
 
-          # A total failure (bad key, provider outage) must not pass silently as
-          # "no changes to translate".
-          if [ -z "$(find .lingo-src -mindepth 2 -name '*.md' -not -path '.lingo-src/en/*' -print -quit)" ]; then
-            echo "::error::No translated files were produced."
+          # A total failure (bad key, exhausted quota, provider outage) must not
+          # pass silently as "no changes to translate". The existing
+          # translations are staged too, so look for anything the translator
+          # actually changed rather than for any file at all.
+          if [ "$completed" = false ]; then
+            locales="$(node -e "process.stdout.write(require('./i18n.json').locale.targets.join(' '))")"
+            for locale in $locales; do
+              if ! diff -rq "runatlantis.io/${locale}" ".lingo-src/${locale}" > /dev/null 2>&1; then
+                exit 0
+              fi
+            done
+            echo "::error::lingo.dev failed on every attempt and changed no translation. See the attempts above for the provider error, for example an exhausted API quota."
             exit 1
           fi
 
@@ -112,7 +123,7 @@ jobs:
             locale="$(basename "$dir")"
             [ "$locale" = "en" ] && continue
             mkdir -p "runatlantis.io/${locale}"
-            rsync -a --delete --exclude='images/' "$dir" "runatlantis.io/${locale}/"
+            rsync -a --delete --exclude='images/' --exclude='/contributing/adr/' "$dir" "runatlantis.io/${locale}/"
           done
           rm -rf .lingo-src
 
@@ -261,6 +272,15 @@ jobs:
 
           node scripts/localize-links.mjs $locales
           run_checks
+
+      - name: Record translation sources
+        # The integrity checker skips a committed page whose English source
+        # changed after it was translated. Record which source this run
+        # translated each rewritten page from, so a translation pull request
+        # that merges after a later source change is still recognized as stale.
+        run: |
+          locales="$(node -e "process.stdout.write(require('./i18n.json').locale.targets.join(' '))")"
+          node scripts/record-translation-sources.mjs $locales
 
       - name: Build the site
         # VitePress fails the build on dead relative links, so this is the real
