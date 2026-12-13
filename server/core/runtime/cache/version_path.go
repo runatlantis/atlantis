@@ -92,25 +92,26 @@ type ExecutionVersionMemoryLayer struct {
 
 func (v *ExecutionVersionMemoryLayer) Get(key *version.Version) (string, error) {
 
-	// If we need to we can rip this out into a KeySerializer impl, for now this
-	// seems overkill
 	serializedKey := key.String()
-
 	v.lock.RLock()
-	_, ok := v.cache[serializedKey]
+	value, ok := v.cache[serializedKey]
 	v.lock.RUnlock()
-
-	if !ok {
-		v.lock.Lock()
-		defer v.lock.Unlock()
-		value, err := v.diskLayer.Get(key)
-
-		if err != nil {
-			return "", fmt.Errorf("fetching %s from cache: %w", serializedKey, err)
-		}
-		v.cache[serializedKey] = value
+	if ok {
+		return value, nil
 	}
-	return v.cache[serializedKey], nil
+
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	// Another caller may have populated this version while we waited.
+	if value, ok := v.cache[serializedKey]; ok {
+		return value, nil
+	}
+	value, err := v.diskLayer.Get(key)
+	if err != nil {
+		return "", fmt.Errorf("fetching %s from cache: %w", serializedKey, err)
+	}
+	v.cache[serializedKey] = value
+	return value, nil
 }
 
 func NewExecutionVersionLayeredLoadingCache(

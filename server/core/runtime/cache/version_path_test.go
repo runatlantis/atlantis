@@ -5,7 +5,9 @@ package cache
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/go-version"
@@ -194,6 +196,43 @@ func TestExecutionVersionDiskLayer(t *testing.T) {
 
 		Assert(t, err != nil, "path is expected")
 	})
+}
+
+func TestExecutionVersionMemoryLayerConcurrentHitsAndMisses(t *testing.T) {
+	RegisterMockTestingT(t)
+	disk := cache_mocks.NewMockExecutionVersionCache()
+	cached := version.Must(version.NewVersion("1.0.0"))
+	subject := &ExecutionVersionMemoryLayer{
+		diskLayer: disk,
+		cache:     map[string]string{cached.String(): "installed"},
+	}
+	var versions []*version.Version
+	for i := range 16 {
+		v := version.Must(version.NewVersion(fmt.Sprintf("2.0.%d", i)))
+		versions = append(versions, v)
+		When(disk.Get(v)).ThenReturn(v.String(), nil)
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			<-start
+			for _, v := range versions {
+				if got, err := subject.Get(cached); err != nil || got != "installed" {
+					t.Errorf("cached version: got %q, %v", got, err)
+				}
+				if got, err := subject.Get(v); err != nil || got != v.String() {
+					t.Errorf("version %s: got %q, %v", v, got, err)
+				}
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	for _, v := range versions {
+		disk.VerifyWasCalledOnce().Get(v)
+	}
 }
 
 func TestExecutionVersionMemoryLayer(t *testing.T) {
