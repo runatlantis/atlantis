@@ -59,7 +59,7 @@ Atlantis reaches `acme/payments` through the `github.com` connection, `public_gi
 
 ### Approve access changes
 
-Atlantis rejects delegation of repo-side grants or policy owner overrides unless operator config grants `admin` over the repository. The grant can come from a server-side repo rule or a server-wide grant on the repository's VCS connection.
+Repo-side grants and policy owner overrides require shared grant enforcement and configuration approval. The operator must grant `admin` over the repository before delegating either. The grant can come from a server-side repo rule or a server-wide grant on the repository's VCS connection.
 
 A PR that changes who can act needs configuration approval before Atlantis uses the change. That covers repo-side grants, policy owners, and the project definitions and group membership those rules depend on. Atlantis compares the PR with the stored target-branch rendering. The approver holds `admin` over every affected scope under the target branch's rules and isn't the PR author.
 
