@@ -63,7 +63,7 @@ vcs:
 
 ## Transition
 
-The new UI ships as a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md) and requires durable storage. It starts with VCS sign-in and grants for the existing pages and actions, and adds views and operations over time. With the [grants](0010-use-one-permission-model-across-interfaces.md) experiment on, every UI path requires a verified account and the matching grant. Basic auth can still gate who reaches the UI, and it doesn't authorize any action.
+The new UI ships as a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md) and requires durable storage. It starts with VCS sign-in and grants for the existing pages and actions, and adds views and operations over time. When [shared grants](0010-use-one-permission-model-across-interfaces.md) are enforced, the UI requires a verified VCS account and the relevant grant for repository data and actions. Basic auth can still gate who reaches the UI, and it doesn't authorize any action.
 
 ## Consequences
 

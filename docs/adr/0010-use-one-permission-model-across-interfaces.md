@@ -85,7 +85,7 @@ Maya and the auditors can browse plans, logs, and run history. Engineering can p
 
 ## Transition
 
-Grant enforcement ships as a server-side experiment under [ADR 0004](0004-govern-feature-lifecycles.md). Enabling it requires server-wide `access` and switches all repositories to shared grants. Atlantis rejects `--gh-team-allowlist`, `--gitlab-group-allowlist`, and `team_authz` in this mode. Deployments outside the experiment keep their legacy checks.
+Grant enforcement ships as a server-side experiment. As an exception to the separate activation rule in [ADR 0004](0004-govern-feature-lifecycles.md), opting in switches every repository from legacy authorization to shared grants. Deployments outside the experiment keep their legacy checks.
 
 Before opting in, migrate the legacy settings to server-wide grants or to a [workflow policy](0011-check-policy-at-workflow-boundaries.md) for rules that grants can't express. For example, `*:plan` becomes a user wildcard grant for `plan` on the corresponding VCS connection. A rule such as `engineering:*` expands into explicit grants for the commands it allows at migration.
 
