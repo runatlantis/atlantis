@@ -14,7 +14,7 @@ Atlantis checks PR comments against team allowlists such as `--gh-team-allowlist
 
 ## Decision
 
-Operators use one set of grants to say who can do what, and Atlantis checks those grants for PR comments, the web UI, and the API alike.
+Operators use one set of grants to say who can do what. Atlantis checks those grants for PR comments, the new web UI, and API requests using identity-bound tokens.
 
 ### Grants
 
@@ -42,7 +42,7 @@ For example, `users: {'*': [view]}` grants `view` to every verified VCS collabor
 
 ### Enforcement
 
-The server flag `--allow-commands` sets the ceiling for all interfaces. Operators can narrow it for an interface or set `allowed_commands` alongside `access` in server-side repository config. Atlantis runs a command only when every applicable list allows it and the caller has a grant. An omitted list inherits, and `[]` disables all commands at that scope. The same rule can extend to group and project limits.
+The server flag `--allow-commands` sets the ceiling across interfaces that enforce shared grants. Operators can narrow it for an interface or set `allowed_commands` alongside `access` in server-side repository config. Atlantis runs a command only when every applicable list allows it and the caller has a grant. An omitted list inherits, and `[]` disables all commands at that scope. The same rule can extend to group and project limits.
 
 Before checking out the PR or running its hooks, Atlantis checks that the caller holds the requested action somewhere in the repository, as the allowlist check does today. After discovery, it skips and reports each project the caller can't act on. It checks again when queued work starts.
 
@@ -52,7 +52,7 @@ Atlantis checks read access to plans, logs, and run history on lists and direct 
 
 The examples show intended behavior. Field names and layout may change.
 
-With `--allow-commands=plan,apply,unlock,import`, this server config limits the API to `plan`. PR comments and the UI inherit the server list.
+With `--allow-commands=plan,apply,unlock,import`, this server config limits identity-bound API requests to `plan`. PR comments and the UI inherit the server list.
 
 ```yaml
 # Server config
@@ -94,17 +94,17 @@ Maya and the auditors can browse plans, logs, and run history. Engineering can p
 
 ## Transition
 
-Grant enforcement ships as a server-side experiment. As an exception to the separate activation rule in [ADR 0004](0004-govern-feature-lifecycles.md), opting in switches every repository from legacy authorization to shared grants. Deployments outside the experiment keep their legacy checks.
+Grant enforcement ships as a server-side experiment. As an exception to the separate activation rule in [ADR 0004](0004-govern-feature-lifecycles.md), opting in switches PR comments to shared grants for every repository. Deployments outside the experiment keep their legacy checks.
 
 Before opting in, migrate the legacy settings to server-wide grants or to a [workflow policy](0011-check-policy-at-workflow-boundaries.md) for rules that grants can't express. For example, `*:plan` becomes a user wildcard grant for `plan` on the corresponding VCS connection. A rule such as `engineering:*` expands into explicit grants for the commands it allows at migration.
 
 Deprecate the legacy settings once the replacement covers their uses. Keep them available in legacy mode until the replacement graduates and the ADR 0004 notice period has passed. Graduation removes the experiment opt-in. Make shared grants the default in the same release through a separate reviewed change under ADR 0004. Announce the new default and migration steps in advance.
 
-PR comments can enforce grants on their own. When grants are enforced, API requests require [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) and repository access in the web UI requires verified [VCS sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md). Enable each interface when its authentication is configured. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
+PR comments can enforce grants on their own. The new web UI uses verified [VCS sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md), and identity-bound [API tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) use the caller's grants. The legacy UI and `--api-secret` keep their existing authorization during the transition. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
 
 ## Consequences
 
-Teams manage access through the VCS teams they already have. An auditor can read one repository's plans without permission to change infrastructure. Operators can migrate their allowlists to server-wide grants. Legacy behavior applies until grant enforcement is active.
+Teams manage access through the VCS teams they already have. An auditor can read one repository's plans without permission to change infrastructure. Operators can migrate their allowlists to server-wide grants.
 
 ## Alternatives considered
 
