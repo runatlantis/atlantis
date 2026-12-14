@@ -104,7 +104,7 @@ Each current owner counts once, and the PR author can't approve their own PR. Wi
 
 ## Transition
 
-The evaluator ships as a server-side experiment and requires durable storage. Atlantis rejects server config that enables it alongside `policies:` or `--enable-policy-checks`. Those settings, `approve_policies`, and `--clear-policy-approval` are deprecated, and stay available with the experiment off.
+The evaluator ships as a server-side experiment and requires durable storage. Atlantis rejects server config that enables it alongside `policies:` or `--enable-policy-checks`. Deprecate those settings and the legacy approval flow (`approve_policies` and `--clear-policy-approval`) once the replacement covers their uses. Keep them available with the experiment off until the replacement graduates and the [ADR 0004](0004-govern-feature-lifecycles.md) notice period has passed.
 
 Operators move policy sets, owners, and thresholds to the new config before switching, and replan open PRs. The `policy_check` status keeps its name so existing branch rules still work.
 

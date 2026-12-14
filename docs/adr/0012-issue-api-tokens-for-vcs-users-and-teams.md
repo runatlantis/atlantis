@@ -39,7 +39,7 @@ Atlantis generates a high-entropy secret with a recognizable prefix, so secret s
 
 Tokens ship under the existing `api` experiment and require grants and durable storage.
 
-`--api-secret` is deprecated when tokens ship and keeps working under legacy authorization. With shared grants enforced, API requests require a token. See [ADR 0004](0004-govern-feature-lifecycles.md).
+Deprecate `--api-secret` once tokens cover its uses, including the drift API. Keep it available under legacy authorization until token support graduates and the [ADR 0004](0004-govern-feature-lifecycles.md) notice period has passed. With shared grants enforced, API requests require a token.
 
 When the drift API is enabled, validate its authentication mode at startup. Legacy mode requires `--api-secret`. Grant enforcement requires token support.
 

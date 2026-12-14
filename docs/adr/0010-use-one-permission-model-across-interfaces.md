@@ -89,7 +89,7 @@ Grant enforcement ships as a server-side experiment under [ADR 0004](0004-govern
 
 Before opting in, migrate the legacy settings to server-wide grants or to a [workflow policy](0011-check-policy-at-workflow-boundaries.md) for rules that grants can't express. For example, `*:plan` becomes a user wildcard grant for `plan` on the corresponding VCS connection. A rule such as `engineering:*` expands into explicit grants for the commands it allows at migration.
 
-Deprecate the legacy settings once the replacement covers their uses. They remain available in legacy mode through the notice period and until the replacement is stable. Graduation removes the experiment opt-in. Make shared grants the default in the same release through a separate reviewed change under ADR 0004. Announce the new default and migration steps in advance.
+Deprecate the legacy settings once the replacement covers their uses. Keep them available in legacy mode until the replacement graduates and the ADR 0004 notice period has passed. Graduation removes the experiment opt-in. Make shared grants the default in the same release through a separate reviewed change under ADR 0004. Announce the new default and migration steps in advance.
 
 PR comments can enforce grants on their own. When grants are enforced, API requests require [tokens](0012-issue-api-tokens-for-vcs-users-and-teams.md) and repository access in the web UI requires verified [VCS sign-in](0013-sign-in-and-manage-work-in-the-web-ui.md). Enable each interface when its authentication is configured. Moving `team_authz` rules to workflow policies also needs the [policy experiment](0011-check-policy-at-workflow-boundaries.md).
 
