@@ -10,7 +10,7 @@ Related issue: [#7221](https://github.com/runatlantis/atlantis/issues/7221).
 
 ## Context
 
-Most Atlantis settings are server flags, and the config file mirrors them one to one. Related settings can't be grouped, so a server connects to 1 GitHub host because there is 1 set of `--gh-*` flags. Operators also can't easily see which values governed a given run.
+Atlantis's server config mirrors its flags. Some features can only be configured once, even when a deployment needs several instances. Other settings are server-wide, even when operators need a default they can override for a repository, project group, or project. It's also hard to trace which settings governed a run.
 
 ## Decision
 
