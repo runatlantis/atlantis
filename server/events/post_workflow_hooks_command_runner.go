@@ -41,10 +41,10 @@ type DefaultPostWorkflowHooksCommandRunner struct {
 
 // RunPostHooks runs post_workflow_hooks after a plan/apply has completed
 func (w *DefaultPostWorkflowHooksCommandRunner) RunPostHooks(ctx *command.Context, cmd *CommentCommand) error {
-	postWorkflowHooks := make([]*valid.WorkflowHook, 0)
+	var postWorkflowHooks []*valid.WorkflowHook
 	for _, repo := range w.GlobalCfg.Repos {
-		if repo.IDMatches(ctx.Pull.BaseRepo.ID()) && repo.BranchMatches(ctx.Pull.BaseBranch) && len(repo.PostWorkflowHooks) > 0 {
-			postWorkflowHooks = append(postWorkflowHooks, repo.PostWorkflowHooks...)
+		if repo.IDMatches(ctx.Pull.BaseRepo.ID()) && repo.BranchMatches(ctx.Pull.BaseBranch) && repo.PostWorkflowHooks != nil {
+			postWorkflowHooks = repo.PostWorkflowHooks
 		}
 	}
 

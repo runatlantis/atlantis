@@ -1613,6 +1613,36 @@ repos:
 				},
 			},
 		},
+		"empty workflow hooks are kept and null workflow hooks are unset": {
+			input: `
+repos:
+- id: github.com/owner/repo
+  pre_workflow_hooks: []
+  post_workflow_hooks: []
+- id: github.com/owner/other
+  pre_workflow_hooks:
+  post_workflow_hooks:
+`,
+			exp: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					defaultCfg.Repos[0],
+					{
+						ID:                "github.com/owner/repo",
+						PreWorkflowHooks:  []*valid.WorkflowHook{},
+						PostWorkflowHooks: []*valid.WorkflowHook{},
+					},
+					{
+						ID: "github.com/owner/other",
+					},
+				},
+				Workflows: map[string]valid.Workflow{
+					"default": defaultCfg.Workflows["default"],
+				},
+				TeamAuthz: valid.TeamAuthz{
+					Args: make([]string, 0),
+				},
+			},
+		},
 		"referencing default workflow": {
 			input: `
 repos:
@@ -1825,6 +1855,35 @@ func TestParserValidator_ParseGlobalCfgJSON(t *testing.T) {
 		"empty object": {
 			json: "{}",
 			exp:  valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{}),
+		},
+		"empty workflow hooks are kept and null workflow hooks are unset": {
+			json: `
+{
+  "repos": [
+    {"id": "github.com/owner/repo", "pre_workflow_hooks": [], "post_workflow_hooks": []},
+    {"id": "github.com/owner/other", "pre_workflow_hooks": null, "post_workflow_hooks": null}
+  ]
+}
+`,
+			exp: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{}).Repos[0],
+					{
+						ID:                "github.com/owner/repo",
+						PreWorkflowHooks:  []*valid.WorkflowHook{},
+						PostWorkflowHooks: []*valid.WorkflowHook{},
+					},
+					{
+						ID: "github.com/owner/other",
+					},
+				},
+				Workflows: map[string]valid.Workflow{
+					"default": valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{}).Workflows["default"],
+				},
+				TeamAuthz: valid.TeamAuthz{
+					Args: make([]string, 0),
+				},
+			},
 		},
 		"setting all keys": {
 			json: `

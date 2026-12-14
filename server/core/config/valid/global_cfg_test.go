@@ -1226,6 +1226,94 @@ func TestGlobalCfg_MatchingRepo(t *testing.T) {
 	}
 }
 
+func TestGlobalCfg_RepoConfigFile(t *testing.T) {
+	repoID := "github.com/owner/repo"
+	serverDefault := valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{RepoConfigFile: "server.yaml"})
+
+	cases := map[string]struct {
+		gCfg valid.GlobalCfg
+		exp  string
+	}{
+		"returns default when no repos are configured": {
+			gCfg: valid.GlobalCfg{},
+			exp:  valid.DefaultAtlantisFile,
+		},
+		"returns default when no repo matches": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{ID: "github.com/owner/other", RepoConfigFile: "other.yaml"},
+				},
+			},
+			exp: valid.DefaultAtlantisFile,
+		},
+		"returns default when no matching repo defines it": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{IDRegex: regexp.MustCompile(".*")},
+					{ID: repoID},
+				},
+			},
+			exp: valid.DefaultAtlantisFile,
+		},
+		"uses repo_config_file of matching repo": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{IDRegex: regexp.MustCompile(".*"), RepoConfigFile: "custom.yaml"},
+				},
+			},
+			exp: "custom.yaml",
+		},
+		"inherits repo_config_file from earlier matching repo": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{IDRegex: regexp.MustCompile(".*"), RepoConfigFile: "custom.yaml"},
+					{ID: repoID, ApplyRequirements: []string{valid.ApprovedCommandReq}},
+				},
+			},
+			exp: "custom.yaml",
+		},
+		"inherits repo_config_file from server default": {
+			gCfg: valid.GlobalCfg{
+				Repos: append(serverDefault.Repos, valid.Repo{ID: repoID}),
+			},
+			exp: "server.yaml",
+		},
+		"later matching repo overrides repo_config_file": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{IDRegex: regexp.MustCompile(".*"), RepoConfigFile: "custom.yaml"},
+					{ID: repoID, RepoConfigFile: "repo.yaml"},
+				},
+			},
+			exp: "repo.yaml",
+		},
+		"last match wins regardless of match specificity": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{ID: repoID, RepoConfigFile: "repo.yaml"},
+					{IDRegex: regexp.MustCompile(".*"), RepoConfigFile: "custom.yaml"},
+				},
+			},
+			exp: "custom.yaml",
+		},
+		"later non-matching repo does not override repo_config_file": {
+			gCfg: valid.GlobalCfg{
+				Repos: []valid.Repo{
+					{IDRegex: regexp.MustCompile(".*"), RepoConfigFile: "custom.yaml"},
+					{ID: "github.com/owner/other", RepoConfigFile: "other.yaml"},
+				},
+			},
+			exp: "custom.yaml",
+		},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			Equals(t, c.exp, c.gCfg.RepoConfigFile(repoID))
+		})
+	}
+}
+
 func TestGlobalCfg_RepoAutoDiscoverCfg(t *testing.T) {
 	inheritedAutoDiscover := &valid.AutoDiscover{
 		Mode:        valid.AutoDiscoverEnabledMode,

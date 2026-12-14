@@ -364,15 +364,19 @@ func (r Repo) ToValid(workflows map[string]valid.Workflow, globalPlanReqs []stri
 		workflow = &ptr
 	}
 
+	// An explicit empty hook list stays non-nil so it disables hooks from
+	// earlier matching repos.
 	var preWorkflowHooks []*valid.WorkflowHook
-	if len(r.PreWorkflowHooks) > 0 {
+	if r.PreWorkflowHooks != nil {
+		preWorkflowHooks = make([]*valid.WorkflowHook, 0, len(r.PreWorkflowHooks))
 		for _, hook := range r.PreWorkflowHooks {
 			preWorkflowHooks = append(preWorkflowHooks, hook.ToValid())
 		}
 	}
 
 	var postWorkflowHooks []*valid.WorkflowHook
-	if len(r.PostWorkflowHooks) > 0 {
+	if r.PostWorkflowHooks != nil {
+		postWorkflowHooks = make([]*valid.WorkflowHook, 0, len(r.PostWorkflowHooks))
 		for _, hook := range r.PostWorkflowHooks {
 			postWorkflowHooks = append(postWorkflowHooks, hook.ToValid())
 		}

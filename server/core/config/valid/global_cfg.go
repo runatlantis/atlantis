@@ -737,12 +737,14 @@ func (g GlobalCfg) MatchingRepo(repoID string) *Repo {
 	return nil
 }
 
-// RepoConfigFile returns a repository specific file path
-// If not defined, return atlantis.yaml as default
+// RepoConfigFile returns the repository specific file path from the last
+// matching repo that defines one. If not defined, return atlantis.yaml as default
 func (g GlobalCfg) RepoConfigFile(repoID string) string {
-	repo := g.MatchingRepo(repoID)
-	if repo != nil && repo.RepoConfigFile != "" {
-		return repo.RepoConfigFile
+	repoConfigFile := DefaultAtlantisFile
+	for _, repo := range g.Repos {
+		if repo.IDMatches(repoID) && repo.RepoConfigFile != "" {
+			repoConfigFile = repo.RepoConfigFile
+		}
 	}
-	return DefaultAtlantisFile
+	return repoConfigFile
 }
