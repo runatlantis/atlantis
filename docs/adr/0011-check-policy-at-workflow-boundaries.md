@@ -56,14 +56,14 @@ policy_framework:
 
 repos:
   - id: github.com/acme/payments-infra
-    allowed_overrides: [policy_owners]
+    allowed_overrides: [policy_owners.infrastructure]
     policy_framework:
       enabled: true
 ```
 
 `targeted-plan` denies `-target` on plan unless the change-request system shows an open incident. `infrastructure` checks each finished plan, and one owner other than the PR author can approve a denial. `change-window` has no owners, so nobody can approve an exception to it.
 
-With `allowed_overrides: [policy_owners]`, a repository can name its own owners for a policy set. Changing them needs [configuration approval](0008-configure-atlantis-by-scope.md#approve-access-changes), like repo-side grants.
+Operators delegate owner overrides by policy set. Here `policy_owners.infrastructure` lets the repository name owners for `infrastructure`. Changes to delegated owners need [configuration approval](0008-configure-atlantis-by-scope.md#approve-access-changes).
 
 ```yaml
 # Repository atlantis.yaml
