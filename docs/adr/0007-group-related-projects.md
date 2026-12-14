@@ -60,7 +60,6 @@ version: 3
 project_groups:
   - name: prod
     workflow: guarded
-    depends_on: [staging]
     run_after:
       - target: staging
         commands: [apply]
@@ -76,11 +75,12 @@ projects:
     dir: terraform/prod/api
     group: prod
     run_after: [prod-database]
+    depends_on: [prod-database]
 ```
 
 Both `prod` projects use `guarded`. `atlantis plan --group prod` plans both. `atlantis apply --group prod` applies their pending plans and skips members without one. `--group` can't be combined with `-p`, `-d`, or `-w`.
 
-When both groups are selected, staging applies first, and the groups can plan in parallel. Within production, the API waits for the database. A production-only apply still checks that each staging project with a result on the PR has applied or has no changes.
+Staging applies first when both groups are selected, and the groups can plan in parallel. Production can also apply on its own while staging is pending. Within production, the API waits for the database when both are selected. If the database has a result on the PR, the API can apply once the database has applied or has no changes.
 
 ## Transition
 
