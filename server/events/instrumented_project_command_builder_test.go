@@ -46,6 +46,9 @@ type fakeInstrumentedProjectCommandBuilder struct {
 	err error
 }
 
+func (f fakeInstrumentedProjectCommandBuilder) PrepareProjectWorkspaces(*command.Context, []command.ProjectContext) {
+}
+
 func (f fakeInstrumentedProjectCommandBuilder) ShouldIgnoreTargetedDir(ctx *command.Context, comment *CommentCommand) bool {
 	return false
 }

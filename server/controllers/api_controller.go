@@ -774,6 +774,7 @@ func (a *APIController) apiPlan(request *APIRequest, ctx *command.Context) (_ *c
 		}
 	}
 
+	a.ProjectCommandBuilder.PrepareProjectWorkspaces(ctx, planCmds)
 	var projectResults []command.ProjectResult
 	if a.isParallelEnabled(planCmds) {
 		projectResults, err = a.apiPlanParallel(ctx, planCmds, planCC)

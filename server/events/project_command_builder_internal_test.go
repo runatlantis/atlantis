@@ -4,10 +4,12 @@
 package events
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	version "github.com/hashicorp/go-version"
 	. "github.com/petergtz/pegomock/v4"
@@ -1621,6 +1623,119 @@ func TestDefaultProjectCommandBuilder_AutoDiscoverModeEnabledDefaultsEmptyToAuto
 	Equals(t, false, builder.autoDiscoverModeEnabled(ctx, valid.RepoCfg{
 		Projects: []valid.Project{{Dir: "project1"}},
 	}))
+}
+
+func TestBuilderCheckoutPoolWaitsForOtherCheckoutsOnFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		builder := DefaultProjectCommandBuilder{checkoutConcurrency: 2}
+		ctx := &command.Context{Log: logging.NewNoopLogger(t)}
+		started := make(chan string, 3)
+		fail := make(chan struct{})
+		finish := make(chan struct{})
+		cloneErr := errors.New("git fetch failed")
+		done := make(chan error, 1)
+		go func() {
+			done <- builder.forEachCheckout(ctx, []string{"staging", "prod", "queued"}, func(workspace string) error {
+				started <- workspace
+				if workspace == "staging" {
+					<-fail
+					return cloneErr
+				}
+				<-finish
+				return nil
+			})
+		}()
+		synctest.Wait()
+		Equals(t, 2, len(started))
+		close(fail)
+		synctest.Wait()
+		Equals(t, 0, len(done))
+		Equals(t, 2, len(started))
+		close(finish)
+		Assert(t, errors.Is(<-done, cloneErr), "expected the original checkout error")
+	})
+}
+
+func TestBuilderCheckoutPoolPreservesOrderAtLimitOne(t *testing.T) {
+	builder := DefaultProjectCommandBuilder{checkoutConcurrency: 1}
+	workspaces := []string{"staging", "production", DefaultWorkspace}
+	var cloned []string
+	Ok(t, builder.forEachCheckout(&command.Context{}, workspaces, func(workspace string) error {
+		cloned = append(cloned, workspace)
+		return nil
+	}))
+	Equals(t, workspaces, cloned)
+}
+
+func TestBuildAPIPlanCommandsDefersExplicitWorkspaceCheckoutWhenEnabled(t *testing.T) {
+	for _, limit := range []int{1, 2} {
+		RegisterMockTestingT(t)
+		dir := NewMockWorkingDir()
+		logger := logging.NewNoopLogger(t)
+		scope := metricstest.NewLoggingScope(t, logger, "atlantis")
+		ctx := &command.Context{API: true, Log: logger, Scope: scope}
+		repoDir := DirStructure(t, map[string]any{"project": map[string]any{"main.tf": nil}})
+		When(dir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, DefaultWorkspace)).ThenReturn(repoDir, nil)
+
+		builder := DefaultProjectCommandBuilder{
+			ParserValidator:              &config.ParserValidator{},
+			GlobalCfg:                    valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{}),
+			WorkingDir:                   dir,
+			WorkingDirLocker:             NewDefaultWorkingDirLocker(),
+			ProjectCommandContextBuilder: NewProjectCommandContextBuilder(false, &CommentParser{ExecutableName: "atlantis"}, scope),
+			TerraformExecutor:            tfclientmocks.NewMockClient(),
+			checkoutConcurrency:          limit,
+		}
+		projects, err := builder.BuildPlanCommands(ctx, &CommentCommand{
+			Name: command.Plan, RepoRelDir: "project", Workspace: "staging",
+		})
+		Ok(t, err)
+		Equals(t, 1, len(projects))
+		Equals(t, "staging", projects[0].Workspace)
+
+		dir.VerifyWasCalledOnce().Clone(logger, ctx.HeadRepo, ctx.Pull, DefaultWorkspace)
+		expected := 1
+		if limit > 1 {
+			expected = 0
+		}
+		dir.VerifyWasCalled(Times(expected)).Clone(logger, ctx.HeadRepo, ctx.Pull, "staging")
+	}
+}
+
+func TestPrepareProjectWorkspacesBatchesOnlyDistinctMissingWorkspaces(t *testing.T) {
+	RegisterMockTestingT(t)
+	dir := NewMockWorkingDir()
+	ctx := &command.Context{Log: logging.NewNoopLogger(t)}
+	When(dir.GetWorkingDir(ctx.HeadRepo, ctx.Pull, "existing")).ThenReturn("existing", nil)
+	When(dir.GetWorkingDir(ctx.HeadRepo, ctx.Pull, "staging")).ThenReturn("", os.ErrNotExist)
+	When(dir.GetWorkingDir(ctx.HeadRepo, ctx.Pull, "production")).ThenReturn("", os.ErrNotExist)
+
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan string, 4)
+		finish := make(chan struct{})
+		done := make(chan struct{})
+		When(dir.Clone(Eq(ctx.Log), Eq(ctx.HeadRepo), Eq(ctx.Pull), Any[string]())).Then(func(args []Param) ReturnValues {
+			started <- args[3].(string)
+			<-finish
+			return ReturnValues{"", errors.New("checkout will be retried")}
+		})
+		builder := DefaultProjectCommandBuilder{WorkingDir: dir, checkoutConcurrency: 2}
+		go func() {
+			defer close(done)
+			builder.PrepareProjectWorkspaces(ctx, []command.ProjectContext{
+				{Workspace: DefaultWorkspace}, {Workspace: "staging"}, {Workspace: "existing"},
+				{Workspace: "production"}, {Workspace: "staging"},
+			})
+		}()
+		synctest.Wait()
+		Equals(t, 2, len(started))
+		close(finish)
+		<-done
+		got := []string{<-started, <-started}
+		slices.Sort(got)
+		Equals(t, []string{"production", "staging"}, got)
+		Equals(t, 0, len(started))
+	})
 }
 
 func mustVersion(v string) *version.Version {

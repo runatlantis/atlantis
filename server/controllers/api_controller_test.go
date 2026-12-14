@@ -1371,6 +1371,10 @@ func TestAPIController_Plan_SkipsIgnoredPathsWithoutShiftingHookCommands(t *test
 				Directory: "kept",
 				Workspace: "kept-workspace",
 			},
+			{
+				Directory: "also-kept",
+				Workspace: "other-workspace",
+			},
 		},
 	})
 
@@ -1380,13 +1384,21 @@ func TestAPIController_Plan_SkipsIgnoredPathsWithoutShiftingHookCommands(t *test
 	ac.Plan(w, req)
 	ResponseContains(t, w, http.StatusOK, "")
 
-	projectCommandRunner.VerifyWasCalledOnce().Plan(Any[command.ProjectContext]())
-	_, capturedCmd := preWorkflowHooksRunner.VerifyWasCalledOnce().
-		RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]()).
+	_, projects := projectCommandBuilder.VerifyWasCalledOnce().
+		PrepareProjectWorkspaces(Any[*command.Context](), Any[[]command.ProjectContext]()).
 		GetCapturedArguments()
+	Equals(t, 2, len(projects))
+	Equals(t, "kept-workspace", projects[0].Workspace)
+	Equals(t, "other-workspace", projects[1].Workspace)
 
-	Equals(t, "kept", capturedCmd.RepoRelDir)
-	Equals(t, "kept-workspace", capturedCmd.Workspace)
+	projectCommandRunner.VerifyWasCalled(Times(2)).Plan(Any[command.ProjectContext]())
+	_, capturedCmds := preWorkflowHooksRunner.VerifyWasCalled(Times(2)).
+		RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]()).
+		GetAllCapturedArguments()
+	Equals(t, "kept", capturedCmds[0].RepoRelDir)
+	Equals(t, "kept-workspace", capturedCmds[0].Workspace)
+	Equals(t, "also-kept", capturedCmds[1].RepoRelDir)
+	Equals(t, "other-workspace", capturedCmds[1].Workspace)
 }
 
 func TestAPIController_Plan_InvalidPathDirectory(t *testing.T) {

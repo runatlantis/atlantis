@@ -672,7 +672,7 @@ func (w *FileWorkspace) usesPRSourceRemote(head models.Repo, p models.PullReques
 	return head.VCSHost.Type != models.Github || !w.GithubAppEnabled || p.Num <= 0
 }
 
-func (w *FileWorkspace) forceClone(logger logging.SimpleLogging, c wrappedGitContext) error {
+func (w *FileWorkspace) forceClone(logger logging.SimpleLogging, c wrappedGitContext) (cloneErr error) {
 	// Plans held in a separate store are only invalidated when we are replacing
 	// an existing checkout. When the checkout is merely absent — a restart with
 	// an ephemeral repo volume — the stored plans still describe the commit
@@ -696,6 +696,18 @@ func (w *FileWorkspace) forceClone(logger logging.SimpleLogging, c wrappedGitCon
 	logger.Info("creating dir '%s'", c.dir)
 	if err := os.MkdirAll(c.dir, 0700); err != nil {
 		return fmt.Errorf("creating new workspace: %w", err)
+	}
+
+	if os.IsNotExist(statErr) {
+		defer func() {
+			// A retry must still see a missing checkout so it preserves
+			// separately stored plans.
+			if cloneErr != nil {
+				if err := os.RemoveAll(c.dir); err != nil {
+					cloneErr = errors.Join(cloneErr, fmt.Errorf("removing partial checkout: %w", err))
+				}
+			}
+		}()
 	}
 
 	// During testing, we mock some of this out.
