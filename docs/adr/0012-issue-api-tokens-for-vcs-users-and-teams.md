@@ -14,7 +14,7 @@ Every API integration uses the same secret. If one integration leaks it, the ope
 
 ## Decision
 
-Atlantis issues expiring tokens to a VCS user, or to a named integration that acts for a VCS team. A token carries an identity and nothing else. A personal token acts as its user, and a team token acts as its team, with that identity's current [grants](0010-use-one-permission-model-across-interfaces.md) and VCS repository access. For a team token, Atlantis checks the team's access to the repository. Which operations the API accepts at all is up to the operator, as described in [ADR 0006](0006-offer-the-same-core-operations-across-interfaces.md).
+Atlantis issues expiring tokens to a VCS user, or to a named integration that acts for a VCS team. A token carries an identity and nothing else. A personal token acts as its user, and a team token acts as its team, with that identity's current [grants](0010-use-one-permission-model-across-interfaces.md) and VCS repository access. For a team token, Atlantis checks the team's access to the repository. Which operations the API accepts at all is up to the operator, as described in [ADR 0006](0006-offer-the-same-operations-across-interfaces.md).
 
 ### Issuance
 

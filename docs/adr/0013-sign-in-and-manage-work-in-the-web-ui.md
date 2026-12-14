@@ -10,7 +10,7 @@ Related issue: [#7101](https://github.com/runatlantis/atlantis/issues/7101).
 
 ## Context
 
-The web UI uses one shared password when basic auth is on, and is open to anyone who can reach it when basic auth is off. To offer the [same operations as PR comments and the API](0006-offer-the-same-core-operations-across-interfaces.md), it needs to know who is asking.
+The web UI uses one shared password when basic auth is on, and is open to anyone who can reach it when basic auth is off. To offer the [same operations as PR comments and the API](0006-offer-the-same-operations-across-interfaces.md), it needs to know who is asking.
 
 ## Decision
 
