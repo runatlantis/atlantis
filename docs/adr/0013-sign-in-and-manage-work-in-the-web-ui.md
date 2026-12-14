@@ -34,7 +34,7 @@ If repository checks need the user's VCS access token, Atlantis stores it [encry
 
 ### Configuration
 
-Sign-in is configured on the named VCS connections from [ADR 0008](0008-configure-atlantis-by-scope.md). When the connection's automation credential is an app that also supports user sign-in, such as a GitHub App, sign-in uses that app. Otherwise `sign_in` names a separate OAuth client.
+Enable sign-in explicitly on each named VCS connection that offers it. See [ADR 0008](0008-configure-atlantis-by-scope.md). When the connection's automation credential is an app that also supports user sign-in, such as a GitHub App, sign-in uses that app. Otherwise `sign_in` names a separate OAuth client.
 
 The example shows intended behavior. Field names and layout may change.
 
@@ -56,6 +56,7 @@ vcs:
     hostname: gitlab.acme.example
     token_env: GITLAB_BOT_TOKEN
     sign_in:               # GitLab needs its own OAuth application
+      enabled: true
       client_id_env: GITLAB_SIGN_IN_CLIENT_ID
       client_secret_env: GITLAB_SIGN_IN_CLIENT_SECRET
 ```
