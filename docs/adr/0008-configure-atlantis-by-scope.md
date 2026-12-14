@@ -30,7 +30,7 @@ For each run, Atlantis takes the active operator configuration, applies the matc
 
 Each layer applies only within its scope. A `repos.yaml` entry can replace a server default for the repositories it matches, and later matching entries win. `atlantis.yaml` can replace a setting only for its own repository and only when `allowed_overrides` delegates it. Atlantis rejects any other repo-side setting, as it does today. Neither layer changes deployment-wide settings such as storage or VCS connections.
 
-Atlantis renders each target-branch revision once, running pre-workflow hooks and discovery, and stores the resulting projects and settings in [durable storage](0005-use-durable-storage-with-one-data-model.md). That rendering is the baseline for permissions and configuration approval, and the project list the UI and API use outside a PR. It's rebuilt when first needed after the target branch moves.
+Atlantis builds the baseline from the target branch without running PR hooks and stores the resulting projects and settings in [durable storage](0005-use-durable-storage-with-one-data-model.md). A repository that generates its configuration needs a way to build that baseline without a PR or caller. If Atlantis can't build the baseline, it denies actions that depend on it. The same project list serves the UI and API outside a PR. Atlantis rebuilds it when first needed after the target branch moves.
 
 Atlantis records the operator and repository configuration each run used.
 

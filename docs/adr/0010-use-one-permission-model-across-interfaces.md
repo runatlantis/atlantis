@@ -44,7 +44,7 @@ For example, `users: {'*': [view]}` grants `view` to every verified VCS collabor
 
 The server flag `--allow-commands` sets the ceiling for all interfaces. Operators can narrow it for an interface or set `allowed_commands` alongside `access` in server-side repository config. Atlantis runs a command only when every applicable list allows it and the caller has a grant. An omitted list inherits, and `[]` disables all commands at that scope. The same rule can extend to group and project limits.
 
-Before cloning or running hooks, Atlantis checks that the caller holds the requested action somewhere in the repository, as the allowlist check does today. After discovery, it skips and reports each project the caller can't act on. It checks again when queued work starts.
+Before checking out the PR or running its hooks, Atlantis checks that the caller holds the requested action somewhere in the repository, as the allowlist check does today. After discovery, it skips and reports each project the caller can't act on. It checks again when queued work starts.
 
 Atlantis checks read access to plans, logs, and run history on lists and direct links. PR comments stay visible to anyone the VCS lets read the PR. The audit log names the account, action, and interface for each request.
 
