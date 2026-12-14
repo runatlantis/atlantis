@@ -69,7 +69,7 @@ Configuration approval is a built-in check in the [policy framework](0011-check-
 
 ### Startup and runtime settings
 
-Settings Atlantis needs to read managed config, or to recover from a bad managed change, are supplied at startup and never managed. These include the configuration source, the database connection, access to encryption keys, the listen address, and TLS settings. Startup config also names at least one server admin as a VCS user, along with the VCS connection and sign-in settings that user needs. Managed changes can add admins but can't remove or change these.
+Settings Atlantis needs to read managed config, or to recover from a bad managed change, are supplied at startup and never managed. These include the configuration source, the database connection, access to encryption keys, the listen address, and TLS settings. Managed mode requires startup config to name at least one server admin as a VCS user, along with the VCS connection and sign-in settings that user needs. Managed changes can add admins but can't remove or change these.
 
 The remaining operator settings come from one source: files, or later [durable storage](0005-use-durable-storage-with-one-data-model.md) ("managed mode"). Both use the same schema, validation, and [secret handling](0009-handle-secrets-separately-from-configuration.md). To switch to managed mode, the operator imports the settings from the files once. After that, Atlantis validates each change and activates it on every replica, and new runs use the active revision. Managed edits require the `admin` grant and produce an audit record.
 
