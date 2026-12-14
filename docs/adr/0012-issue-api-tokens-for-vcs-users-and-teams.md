@@ -18,7 +18,7 @@ Atlantis issues expiring tokens to a VCS user, or to a named integration that ac
 
 ### Issuance
 
-People issue personal tokens for their own accounts. Only server admins issue and revoke team tokens. A team token keeps working after its issuer leaves, until it expires or is revoked, and works wherever the team has grants. An integration that needs less than its team can do gets its own VCS team with narrower grants.
+Token issuance starts in the [signed-in web UI](0013-sign-in-and-manage-work-in-the-web-ui.md). A verified VCS user issues personal tokens for their own account. Only verified server admins issue and revoke team tokens. A team token keeps working after its issuer leaves, until it expires or is revoked, and works wherever the team has grants. An integration that needs less than its team can do gets its own VCS team with narrower grants.
 
 Operators set the default and maximum lifetime. To rotate, issue a replacement, move callers to it, then revoke the old token.
 
@@ -37,7 +37,7 @@ Atlantis generates a high-entropy secret with a recognizable prefix, so secret s
 
 ## Transition
 
-Tokens ship under the existing `api` experiment and require grants and durable storage.
+Tokens ship under the existing `api` experiment and require grants and durable storage. Issuance uses web sign-in. The API validates issued tokens independently of the UI.
 
 Deprecate `--api-secret` once tokens cover its uses, including the drift API. The shared secret keeps its existing authority until removal. Removal follows token support graduation and the [ADR 0004](0004-govern-feature-lifecycles.md) notice period.
 
