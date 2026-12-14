@@ -57,6 +57,7 @@ project_groups:
 ```yaml
 # Repository atlantis.yaml
 version: 3
+parallel_plan: true
 project_groups:
   - name: prod
     workflow: guarded
