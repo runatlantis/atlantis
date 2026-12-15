@@ -32,7 +32,7 @@ test.describe('experiment documentation', () => {
     await expect(page.getByRole('columnheader', { name: 'Releases', exact: true })).toBeVisible();
     await expect(page.locator('main table')).toContainText('v0.45.0+');
     await expect(page.locator('main table')).toContainText('unreleased (Main only)');
-    await expect(page.locator('main')).not.toContainText('Durable storage');
+    await expect(page.locator('h2#durable-storage')).toBeVisible();
     await expect(page.locator('.VPSidebar').getByRole('link', { name: 'Experiments', exact: true })).toBeVisible();
     const latest = versions.find((release) => release.version !== 'main');
     await page.getByLabel('Documentation version', { exact: true }).selectOption(latest.version);
@@ -80,7 +80,8 @@ test.describe('experiment documentation', () => {
     }
     await expect(page.locator('#api-graduation-checklist + ul')).toContainText('compatibility of legacy response bodies');
     await expect(page.locator('#drift-detection-graduation-checklist + ul')).toContainText('drift classification');
-    await expect(page.locator('main .warning')).toContainText('Existing API and drift installations must add the matching experiment names');
+    const permissionsWarning = page.locator('main .warning').filter({ hasText: 'New permissions required' });
+    await expect(permissionsWarning).toContainText('Existing API and drift installations must add the matching experiment names');
     await expect(page.locator('main')).not.toContainText('experiment opt-in is optional');
 
     await page.goto(`${origin}/versions/main/docs/api-endpoints.html`);

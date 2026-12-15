@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
-	validation "github.com/go-ozzo/ozzo-validation"
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	shlex "github.com/google/shlex"
 
 	"github.com/runatlantis/atlantis/server/core/config/raw"

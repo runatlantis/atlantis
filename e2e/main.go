@@ -16,8 +16,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	multierror "github.com/hashicorp/go-multierror"
 )
 
 var defaultAtlantisURL = "http://localhost:4141"
@@ -136,7 +134,7 @@ func activeCases() []TestCase {
 
 func runCases(ctx context.Context, vcsClient VCSClient, hookID int64, cloneDirRoot string, cases []TestCase) ([]*E2EResult, error) {
 	var results []*E2EResult
-	var testErrors *multierror.Error
+	var testErrors []error
 
 	defer func() {
 		// Use a fresh context: ctx is already cancelled when the run was
@@ -163,15 +161,15 @@ func runCases(ctx context.Context, vcsClient VCSClient, hookID int64, cloneDirRo
 		result, err := e2e.Start(ctx)
 		if err != nil {
 			result.err = err
+			testErrors = append(testErrors, err)
 			log.Printf("━━━ FAILED: %s — %v ━━━", tc.Name, err)
 		} else {
 			log.Printf("━━━ passed: %s ━━━", tc.Name)
 		}
 		results = append(results, result)
-		testErrors = multierror.Append(testErrors, err)
 	}
 
-	return results, testErrors.ErrorOrNil()
+	return results, errors.Join(testErrors...)
 }
 
 // cleanDir validates the path is confined to an approved temp workspace and removes it.

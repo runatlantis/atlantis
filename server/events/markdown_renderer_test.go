@@ -2787,6 +2787,16 @@ $$$
 	}
 }
 
+func TestRenderCustomMarkdownTemplateWithSprig(t *testing.T) {
+	dir := t.TempDir()
+	const override = `{{ define "unwrappedErrWithLog" }}{{ list "first" "second" | join "," }}{{ end }}`
+	Ok(t, os.WriteFile(filepath.Join(dir, "override.tmpl"), []byte(override), 0600))
+	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, dir, "atlantis", false, false)
+	ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
+	result := renderer.Render(ctx, command.Result{Error: errors.New("test")}, &events.CommentCommand{Name: command.Plan})
+	Equals(t, "first,second", result)
+}
+
 // Run policy check with a custom template to validate custom template rendering.
 func TestRenderCustomPolicyCheckTemplate_DisableApplyAll(t *testing.T) {
 	var exp string
