@@ -18,6 +18,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/metrics/metricstest"
@@ -2986,4 +2987,28 @@ func TestRunCommentCommand_VarFileOutsideAllowlistRejectedForEveryCommand(t *tes
 				Eq("```\nvar file path /etc/passwd is not allowed by the current allowlist: []\n```"), Eq(""))
 		})
 	}
+}
+
+// A durable execution claim that autoplan cannot take is reported like a busy
+// working-directory pull lock in legacy autoplan: failed plan status and a PR
+// comment, with no retry.
+func TestRunAutoplanCommand_DurableClaimRejectionFailsPlan(t *testing.T) {
+	vcsClient := setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := testdata.Pull
+	pull.BaseRepo = testdata.GithubRepo
+	Ok(t, store.AcquireClaim(pull, "running-command", "plan"))
+
+	ch.RunAutoplanCommand(testdata.GithubRepo, testdata.GithubRepo, pull, testdata.User)
+
+	projectCommandBuilder.VerifyWasCalled(Never()).BuildAutoplanCommands(Any[*command.Context]())
+	commitUpdater.VerifyWasCalledOnce().UpdateCombined(
+		Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Any[models.PullRequest](), Eq(models.FailedCommitStatus), Eq(command.Plan))
+	_, _, _, comment, _ := vcsClient.VerifyWasCalledOnce().CreateComment(
+		Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(pull.Num), Any[string](), Eq("plan")).GetCapturedArguments()
+	Assert(t, strings.Contains(comment, "Plan Error"), "got: %s", comment)
+	Assert(t, strings.Contains(comment, `is currently locked by "plan"`), "got: %s", comment)
 }

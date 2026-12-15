@@ -571,6 +571,19 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		}
 	}
 
+	durableStore, _ := database.(*sqlstore.Store)
+	var execution *events.ExecutionCoordinator
+	var jobService *jobs.Service
+	if durableStore != nil {
+		// A previous server can leave Terraform children running.
+		if err := durableStore.MarkPreviousExecutionsUncertain(); err != nil {
+			_ = database.Close()
+			return nil, err
+		}
+		execution = &events.ExecutionCoordinator{Store: durableStore}
+		jobService = &jobs.Service{Store: durableStore}
+		commitStatusUpdater.ClaimCheck = durableStore.CheckClaim
+	}
 	noOpLocker := locking.NewNoOpLocker()
 	if userConfig.DisableRepoLocking {
 		logger.Info("Repo Locking is disabled")
@@ -583,15 +596,16 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	applyLockingClient = locking.NewApplyClient(database, disableApply, disableGlobalApplyLock)
 	workingDirLocker := events.NewDefaultWorkingDirLocker()
 
-	_, durable := database.(*sqlstore.Store)
-	var workingDir events.WorkingDir = &events.FileWorkspace{
-		InstanceScoped:    durable,
+	fileWorkspace := &events.FileWorkspace{
+		InstanceScoped:    durableStore != nil,
 		DataDir:           userConfig.DataDir,
 		LocalSharePlanDir: userConfig.SharePlanDir,
 		CheckoutMerge:     userConfig.CheckoutStrategy == "merge",
 		CheckoutDepth:     userConfig.CheckoutDepth,
 		GithubAppEnabled:  githubAppEnabled,
 	}
+
+	var workingDir events.WorkingDir = fileWorkspace
 
 	scheduledExecutorService := scheduled.NewExecutorService(
 		statsScope,
@@ -633,10 +647,15 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		ExecutableName: userConfig.ExecutableName,
 	}
 	deleteLockCommand := &events.DefaultDeleteLockCommand{
+		Execution:        execution,
 		Locker:           lockingClient,
 		WorkingDir:       workingDir,
 		WorkingDirLocker: workingDirLocker,
 		Database:         database,
+	}
+
+	if execution != nil {
+		deleteLockCommand.DeleteSavedPlans = fileWorkspace.DeletePlans
 	}
 
 	eventParser := &events.EventParser{
@@ -675,6 +694,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		allowCommands,
 		userConfig.ToBlockedExtraArgs(),
 	)
+	commentParser.UnlockRecoveryEnabled = execution != nil
 	defaultTfDistribution := distribution
 	terraformBinDir := binDir
 
@@ -705,6 +725,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		ProjectCmdOutputHandler: projectCmdOutputHandler,
 	}
 	drainer := &events.Drainer{}
+	if execution != nil {
+		execution.Drainer = drainer
+	}
 	statusController := &controllers.StatusController{
 		Logger:          logger,
 		Drainer:         drainer,
@@ -768,19 +791,14 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 
 	deleteLockCommand.PlanStore = planStore
 
-	pullClosedExecutor := events.NewInstrumentedPullClosedExecutor(
-		statsScope,
-		logger,
-		&events.PullClosedExecutor{
-			Locker:                   lockingClient,
-			WorkingDir:               workingDir,
-			Database:                 database,
-			PullClosedTemplate:       &events.PullClosedEventTemplate{},
-			LogStreamResourceCleaner: projectCmdOutputHandler,
-			VCSClient:                vcsClient,
-			PlanStore:                planStore,
-		},
-	)
+	pullClosedWorker := &events.PullClosedExecutor{
+		Execution: execution, Locker: lockingClient, WorkingDir: workingDir, Database: database,
+		PullClosedTemplate: &events.PullClosedEventTemplate{}, LogStreamResourceCleaner: projectCmdOutputHandler, VCSClient: vcsClient, PlanStore: planStore,
+	}
+	pullClosedExecutor := events.NewInstrumentedPullClosedExecutor(statsScope, logger, pullClosedWorker)
+	if execution != nil {
+		execution.CloseCleanup = pullClosedWorker.CleanUpClaimed
+	}
 
 	projectFinder := &events.DefaultProjectFinder{}
 	projectCommandBuilder := events.NewInstrumentedProjectCommandBuilder(
@@ -841,7 +859,10 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		),
 	}
 
-	cancellationTracker := events.NewCancellationTracker()
+	var cancellationTracker events.CancellationTracker = events.NewCancellationTracker()
+	if durableStore != nil {
+		cancellationTracker = &events.DurableCancellationTracker{Store: durableStore}
+	}
 
 	varFileAllowlistChecker, err := events.NewVarFileAllowlistChecker(userConfig.VarFileAllowlist)
 	if err != nil {
@@ -849,6 +870,8 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	}
 
 	projectCommandRunner := &events.DefaultProjectCommandRunner{
+		Jobs:                    jobService,
+		Execution:               execution,
 		VcsClient:               vcsClient,
 		VarFileAllowlistChecker: varFileAllowlistChecker,
 		Locker:                  projectLocker,
@@ -899,6 +922,12 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	}
 
 	pullUpdater := &events.PullUpdater{
+		ClaimCheck: func(p models.PullRequest) error {
+			if durableStore != nil && p.ExecutionID() != "" {
+				return durableStore.CheckClaim(p)
+			}
+			return nil
+		},
 		HidePrevPlanComments: userConfig.HidePrevPlanComments,
 		VCSClient:            vcsClient,
 		MarkdownRenderer:     markdownRenderer,
@@ -1027,6 +1056,8 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		userConfig.SilenceNoProjects,
 	)
 
+	unlockCommandRunner.Execution = execution
+
 	commentCommandRunnerByCmd := map[command.Name]events.CommentCommandRunner{
 		command.Plan:            planCommandRunner,
 		command.Apply:           applyCommandRunner,
@@ -1058,6 +1089,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	}
 
 	commandRunner := &events.DefaultCommandRunner{
+		Execution:                      execution,
 		VCSClient:                      vcsClient,
 		GithubPullGetter:               githubClient,
 		GitlabMergeRequestGetter:       gitlabClient,
@@ -1089,7 +1121,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		return nil, err
 	}
 	locksController := &controllers.LocksController{
-		Durable:            durable,
+		Durable:            durableStore != nil,
 		AtlantisVersion:    config.AtlantisVersion,
 		AtlantisURL:        parsedURL,
 		Locker:             lockingClient,
@@ -1123,6 +1155,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	}
 
 	apiController := &controllers.APIController{
+		Execution:                       execution,
 		APISecret:                       []byte(userConfig.APISecret),
 		Locker:                          lockingClient,
 		Logger:                          logger,
@@ -1258,6 +1291,9 @@ func (s *Server) SetupRoutes() {
 		s.Router.HandleFunc("/api/apply", s.APIController.Apply).Methods("POST")
 		s.Router.HandleFunc("/api/locks", s.APIController.ListLocks).Methods("GET")
 	}
+	if s.APIController != nil && s.APIController.Execution != nil && (slices.Contains(s.Experiments, apiExperiment) || slices.Contains(s.Experiments, driftExperiment)) {
+		s.Router.HandleFunc("/api/jobs/{job-id}/unlock", s.APIController.UnlockJob).Methods("POST")
+	}
 	if slices.Contains(s.Experiments, driftExperiment) {
 		s.Router.HandleFunc("/api/drift/status", s.APIController.DriftStatus).Methods("GET")
 		s.Router.HandleFunc("/api/drift/detect", s.APIController.DetectDrift).Methods("POST")
@@ -1387,7 +1423,9 @@ func (s *Server) closeDatabase(timeout time.Duration) error {
 	s.Logger.Info("Shutting down database")
 
 	done := make(chan error, 1)
-	go func() { done <- s.database.Close() }()
+	go func() {
+		done <- s.database.Close()
+	}()
 	select {
 	case err := <-done:
 		return err
