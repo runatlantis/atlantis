@@ -176,6 +176,20 @@ func TestNewWebhooksManager_SingleConfigSuccess(t *testing.T) {
 	Equals(t, 1, len(m.Webhooks)) // nolint: staticcheck
 }
 
+func TestNewWebhooksManager_IncludeBodyFromConfig(t *testing.T) {
+	t.Log("The include-body option should be passed through to the slack webhook")
+	RegisterMockTestingT(t)
+	clients := validClients()
+	When(clients.Slack.TokenIsSet()).ThenReturn(true)
+
+	configs := validConfigs()
+	configs[0].IncludeBody = Bool(false)
+	m, err := webhooks.NewMultiWebhookSender(configs, clients)
+	Ok(t, err)
+	slackHook := m.Webhooks[0].(*webhooks.SlackWebhook) // nolint: staticcheck
+	Equals(t, Bool(false), slackHook.IncludeBody)
+}
+
 func TestNewWebhooksManager_MultipleConfigSuccess(t *testing.T) {
 	t.Log("When there are multiple valid configs, function should succeed")
 	RegisterMockTestingT(t)
