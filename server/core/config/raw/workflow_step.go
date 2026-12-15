@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	validation "github.com/go-ozzo/ozzo-validation"
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 )
 

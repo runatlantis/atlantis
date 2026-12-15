@@ -46,7 +46,7 @@ jobs:
     # Forks have no API key and no need to open translation PRs upstream.
     if: github.repository == 'runatlantis/atlantis'
     name: Translate docs
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Holds the translation provider key. Scoped to this job so no other
     # workflow in the repo can read it, and restricted to main in the
     # environment's deployment branch rules.
@@ -56,7 +56,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -67,7 +67,7 @@ jobs:
           # against the newer English source.
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: '.node-version'
           cache: 'npm'

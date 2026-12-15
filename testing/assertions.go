@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-test/deep"
 	"github.com/kr/pretty"
+	"github.com/mitchellh/copystructure"
 )
 
 // Assert fails the test if the condition is false.
@@ -30,6 +31,16 @@ func Ok(tb testing.TB, err error) {
 		errLog(tb, "unexpected error: %s", err.Error())
 		tb.FailNow()
 	}
+}
+
+// DeepCopy returns a deep copy of a value for use in tests.
+func DeepCopy(tb testing.TB, value any) any {
+	tb.Helper()
+	copied, err := copystructure.Copy(value)
+	if err != nil {
+		tb.Fatalf("deep copying test value: %v", err)
+	}
+	return copied
 }
 
 // Equals fails the test if exp is not equal to act.
