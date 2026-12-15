@@ -3,10 +3,10 @@
 ARG ALPINE_TAG=3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 ARG DEBIAN_TAG=13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # renovate: datasource=docker depName=golang versioning=docker
-ARG GOLANG_TAG=1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GOLANG_TAG=1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 
 # renovate: datasource=github-releases depName=open-policy-agent/conftest
-ARG DEFAULT_CONFTEST_VERSION=0.70.1
+ARG DEFAULT_CONFTEST_VERSION=0.71.1
 
 # Stage 1: build artifact and download deps
 
@@ -58,8 +58,11 @@ ENV DEBIAN_CURL_VERSION="8.14.1-2+deb13u7"
 ENV DEBIAN_GIT_VERSION="1:2.47.3-0+deb13u1"
 # renovate: datasource=deb depName=unzip
 ENV DEBIAN_UNZIP_VERSION="6.0-29+deb13u1"
-# renovate: datasource=deb depName=openssh-server
-ENV DEBIAN_OPENSSH_SERVER_VERSION="1:10.0p1-7+deb13u4"
+# renovate: datasource=deb depName=openssh-client
+ENV DEBIAN_OPENSSH_CLIENT_VERSION="1:10.0p1-7+deb13u4"
+# Keep ps and pgrep available to custom workflows after dropping openssh-server.
+# renovate: datasource=deb depName=procps
+ENV DEBIAN_PROCPS_VERSION="2:4.0.4-9"
 # renovate: datasource=deb depName=dumb-init
 ENV DEBIAN_DUMB_INIT_VERSION="1.2.5-3"
 # renovate: datasource=deb depName=gnupg
@@ -82,7 +85,8 @@ RUN apt-get update && \
     curl=${DEBIAN_CURL_VERSION} \
     git=${DEBIAN_GIT_VERSION} \
     unzip=${DEBIAN_UNZIP_VERSION} \
-    openssh-server=${DEBIAN_OPENSSH_SERVER_VERSION} \
+    openssh-client=${DEBIAN_OPENSSH_CLIENT_VERSION} \
+    procps=${DEBIAN_PROCPS_VERSION} \
     dumb-init=${DEBIAN_DUMB_INIT_VERSION} \
     gnupg=${DEBIAN_GNUPG_VERSION} \
     openssl=${DEBIAN_OPENSSL_VERSION} && \
@@ -109,7 +113,7 @@ RUN AVAILABLE_CONFTEST_VERSIONS=${DEFAULT_CONFTEST_VERSION} && \
     for VERSION in ${AVAILABLE_CONFTEST_VERSIONS}; do \
         curl -LOs "https://github.com/open-policy-agent/conftest/releases/download/v${VERSION}/conftest_${VERSION}_Linux_${CONFTEST_ARCH}.tar.gz" && \
         curl -LOs "https://github.com/open-policy-agent/conftest/releases/download/v${VERSION}/checksums.txt" && \
-        sed -n "/conftest_${VERSION}_Linux_${CONFTEST_ARCH}.tar.gz/p" checksums.txt | sha256sum -c && \
+        awk -v archive="conftest_${VERSION}_Linux_${CONFTEST_ARCH}.tar.gz" '$2 == archive' checksums.txt | sha256sum -c && \
         mkdir -p "/usr/local/bin/cft/versions/${VERSION}" && \
         tar -C "/usr/local/bin/cft/versions/${VERSION}" -xzf "conftest_${VERSION}_Linux_${CONFTEST_ARCH}.tar.gz" && \
         ln -s "/usr/local/bin/cft/versions/${VERSION}/conftest" /usr/local/bin/conftest && \
@@ -182,8 +186,8 @@ ENV GIT_VERSION="2.54.1-r0"
 ENV UNZIP_VERSION="6.0-r16"
 # renovate: datasource=apk depName=bash
 ENV BASH_VERSION="5.3.9-r1"
-# renovate: datasource=apk depName=openssh
-ENV OPENSSH_VERSION="10.3_p1-r2"
+# renovate: datasource=apk depName=openssh-client-default
+ENV OPENSSH_CLIENT_VERSION="10.3_p1-r2"
 # renovate: datasource=apk depName=dumb-init
 ENV DUMB_INIT_VERSION="1.2.5-r4"
 # renovate: datasource=apk depName=gcompat
@@ -199,7 +203,7 @@ RUN apk add --no-cache \
     git=${GIT_VERSION} \
     unzip=${UNZIP_VERSION} \
     bash=${BASH_VERSION} \
-    openssh=${OPENSSH_VERSION} \
+    openssh-client-default=${OPENSSH_CLIENT_VERSION} \
     dumb-init=${DUMB_INIT_VERSION} \
     gcompat=${GCOMPAT_VERSION} \
     coreutils-env=${COREUTILS_ENV_VERSION}

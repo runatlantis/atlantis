@@ -30,7 +30,7 @@ ENV GOPATH=/go \
 # renovate: datasource=github-releases depName=hashicorp/terraform versioning=hashicorp
 ENV TERRAFORM_VERSION=1.16.6
 # renovate: datasource=github-releases depName=open-policy-agent/conftest
-ENV CONFTEST_VERSION=0.69.0
+ENV CONFTEST_VERSION=0.71.1
 RUN case "$(uname -m)" in x86_64) TF_ARCH=amd64 CFT_ARCH=x86_64 ;; aarch64) TF_ARCH=arm64 CFT_ARCH=arm64 ;; \
       *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; esac \
     && cd /tmp \
