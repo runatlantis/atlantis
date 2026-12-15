@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/go-version"
@@ -5821,6 +5822,7 @@ func (m *mockExternalPlanStore) DeletePlanForProject(owner, repo string, pullNum
 type fakeWorkingDir struct {
 	mocks.MockWorkingDir // embedded so unused methods don't need stubs
 	pullDir              string
+	cloneMu              sync.Mutex
 	cloneCalls           []string
 	// onClone runs after a workspace is cloned, to seed files a real clone
 	// would have brought with it (e.g. atlantis.yaml).
@@ -5828,7 +5830,9 @@ type fakeWorkingDir struct {
 }
 
 func (f *fakeWorkingDir) Clone(_ logging.SimpleLogging, _ models.Repo, _ models.PullRequest, workspace string) (string, error) {
+	f.cloneMu.Lock()
 	f.cloneCalls = append(f.cloneCalls, workspace)
+	f.cloneMu.Unlock()
 	workspaceDir := filepath.Join(f.pullDir, workspace)
 	// Wipe and recreate (mimics forceClone) — this is the behavior that wiped
 	// restored plans before the fix.
@@ -5906,7 +5910,8 @@ func TestDefaultProjectCommandBuilder_ExternalPlanStoreRecovery_MultiWorkspace(t
 		},
 	}
 
-	builder := events.NewProjectCommandBuilder(
+	builder := events.NewInstrumentedProjectCommandBuilder(
+		logger,
 		false,
 		&config.ParserValidator{},
 		&events.DefaultProjectFinder{},
@@ -5931,6 +5936,9 @@ func TestDefaultProjectCommandBuilder_ExternalPlanStoreRecovery_MultiWorkspace(t
 		scope,
 		terraformClient,
 		planStore,
+		"",
+		2,
+		nil,
 	)
 
 	// Trigger the missing-pullDir path: delete pullDir so the first
@@ -5951,7 +5959,8 @@ func TestDefaultProjectCommandBuilder_ExternalPlanStoreRecovery_MultiWorkspace(t
 		&events.CommentCommand{Name: command.Apply})
 	Ok(t, err)
 
-	// Both workspaces must be cloned (in the order returned by ListWorkspaces).
+	// Both workspaces must have been cloned before their plans were restored.
+	slices.Sort(workingDir.cloneCalls)
 	Equals(t, []string{"default", "staging"}, workingDir.cloneCalls)
 
 	// Both plans must survive — the apply command builder discovers them via

@@ -782,6 +782,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		},
 	)
 
+	cancellationTracker := events.NewCancellationTracker()
 	projectFinder := &events.DefaultProjectFinder{}
 	projectCommandBuilder := events.NewInstrumentedProjectCommandBuilder(
 		logger,
@@ -810,6 +811,8 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		terraformClient,
 		planStore,
 		userConfig.SharePlanDir,
+		userConfig.CheckoutConcurrency,
+		cancellationTracker,
 	)
 
 	showStepRunner, err := runtime.NewShowStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion)
@@ -840,8 +843,6 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			userConfig.AutoDiscoverModeFlag,
 		),
 	}
-
-	cancellationTracker := events.NewCancellationTracker()
 
 	varFileAllowlistChecker, err := events.NewVarFileAllowlistChecker(userConfig.VarFileAllowlist)
 	if err != nil {

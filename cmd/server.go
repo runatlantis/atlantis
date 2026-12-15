@@ -65,6 +65,7 @@ const (
 	BitbucketTokenFlag               = "bitbucket-token"
 	BitbucketUserFlag                = "bitbucket-user"
 	BitbucketWebhookSecretFlag       = "bitbucket-webhook-secret"
+	CheckoutConcurrencyFlag          = "checkout-concurrency"
 	CheckoutDepthFlag                = "checkout-depth"
 	CheckoutStrategyFlag             = "checkout-strategy"
 	ConfigFlag                       = "config"
@@ -181,6 +182,7 @@ const (
 	DefaultAutoplanFileList             = "**/*.tf,**/*.tf.json,**/*.tfvars,**/*.tfvars.json,**/*.tofu,**/*.tofu.json,**/terragrunt.hcl,**/.terraform.lock.hcl"
 	DefaultAllowCommands                = "version,plan,apply,unlock,approve_policies,cancel"
 	DefaultCheckoutStrategy             = CheckoutStrategyBranch
+	DefaultCheckoutConcurrency          = 1
 	DefaultCheckoutDepth                = 0
 	DefaultBitbucketBaseURL             = bitbucketcloud.BaseURL
 	DefaultDataDir                      = "~/.atlantis"
@@ -729,6 +731,10 @@ var boolFlags = map[string]boolFlag{
 	},
 }
 var intFlags = map[string]intFlag{
+	CheckoutConcurrencyFlag: {
+		description:  "Maximum concurrent Git checkouts per command when preparing workspaces.",
+		defaultValue: DefaultCheckoutConcurrency,
+	},
 	CheckoutDepthFlag: {
 		description: fmt.Sprintf("Used only if --%s=%s.", CheckoutStrategyFlag, CheckoutStrategyMerge) +
 			" How many commits to include in each of base and feature branches when cloning repository." +
@@ -1023,6 +1029,9 @@ func (s *ServerCmd) setDefaults(c *server.UserConfig, v *viper.Viper) {
 	if c.AutoplanFileList == "" {
 		c.AutoplanFileList = DefaultAutoplanFileList
 	}
+	if !v.IsSet(CheckoutConcurrencyFlag) {
+		c.CheckoutConcurrency = DefaultCheckoutConcurrency
+	}
 	if c.CheckoutDepth <= 0 {
 		c.CheckoutDepth = DefaultCheckoutDepth
 	}
@@ -1142,6 +1151,10 @@ func (s *ServerCmd) validate(userConfig server.UserConfig) error {
 	if userConfig.DefaultTFDistribution != TFDistributionTerraform && userConfig.DefaultTFDistribution != TFDistributionOpenTofu {
 		return fmt.Errorf("invalid tf distribution: expected one of %s or %s",
 			TFDistributionTerraform, TFDistributionOpenTofu)
+	}
+
+	if userConfig.CheckoutConcurrency < 1 {
+		return fmt.Errorf("--%s must be at least 1", CheckoutConcurrencyFlag)
 	}
 
 	checkoutStrategy := userConfig.CheckoutStrategy

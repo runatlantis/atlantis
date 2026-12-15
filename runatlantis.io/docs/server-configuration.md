@@ -455,6 +455,26 @@ Notes:
 Previously, only `-chdir` and `-plugin-dir` were blocked by default, an entry matched only the dash spelling listed (`-foo` did not block `--foo`), and setting `--blocked-extra-args` replaced the defaults. Now `-out`, `-generate-config-out`, `-state`, `-state-out` and `-backup` are also always blocked, both dash spellings are matched, and `--blocked-extra-args` only adds flags. Comments such as `atlantis plan -- -generate-config-out=generated.tf` or `atlantis state rm ADDRESS -- -backup=FILE` now fail with `flag "<arg>" is not allowed in extra args`; move flags you still need into a server-side workflow's `extra_args`. An existing custom list keeps working and now also gets the built-in protections.
 :::
 
+### `--checkout-concurrency`
+
+```bash
+atlantis server --checkout-concurrency=4
+# or
+ATLANTIS_CHECKOUT_CONCURRENCY=4
+```
+
+Maximum concurrent Git checkouts per command during workspace preparation.
+The default of `1` keeps existing checkout behavior. A higher value prepares
+missing workspaces concurrently for plans, including autoplans and API plans,
+and `state rm`. The same limit applies when a command restores workspaces from
+plans stored separately from the checkout, including `apply`, `approve_policies`,
+and `version`. API targets that require untracked-file checks keep their
+existing checkout sequence.
+
+This limit applies to Git checkouts. The [parallel plan and apply settings](repo-level-atlantis-yaml.md#run-plans-and-applies-in-parallel)
+enable concurrent Terraform execution, and [`--parallel-pool-size`](#parallel-pool-size)
+sets its limit per command.
+
 ### `--checkout-depth`
 
 ```bash

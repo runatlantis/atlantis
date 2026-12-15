@@ -67,6 +67,7 @@ var testFlags = map[string]any{
 	BitbucketTokenFlag:               "bitbucket-token",
 	BitbucketUserFlag:                "bitbucket-user",
 	BitbucketWebhookSecretFlag:       "bitbucket-secret",
+	CheckoutConcurrencyFlag:          4,
 	CheckoutStrategyFlag:             CheckoutStrategyMerge,
 	CheckoutDepthFlag:                0,
 	DataDirFlag:                      "/path",
@@ -615,6 +616,17 @@ func TestExecute_ValidateLogLevel(t *testing.T) {
 		} else {
 			Ok(t, err)
 		}
+	}
+}
+
+func TestExecute_CheckoutConcurrency(t *testing.T) {
+	c := setupWithDefaults(map[string]any{}, t)
+	Ok(t, c.Execute())
+	Equals(t, 1, passedConfig.CheckoutConcurrency)
+
+	for _, limit := range []int{0, -1} {
+		c := setupWithDefaults(map[string]any{CheckoutConcurrencyFlag: limit}, t)
+		ErrEquals(t, "--checkout-concurrency must be at least 1", c.Execute())
 	}
 }
 

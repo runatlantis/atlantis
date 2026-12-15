@@ -5,6 +5,7 @@ package events_test
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -2551,6 +2552,34 @@ func TestClone_ForceClonePreservesSeparatePlanWorkspaceWhenCheckoutMissing(t *te
 	cloneDir, err := fileWorkspace.Clone(logger, repo, pull, "default")
 	Ok(t, err)
 	assertPathExists(t, cloneDir)
+	assertPathExists(t, planFile)
+}
+
+func TestClone_FailedFreshCheckoutCanRetryWithoutDeletingSeparatePlans(t *testing.T) {
+	repoDir := initRepo(t)
+	sharePlanDir := t.TempDir()
+	logger := logging.NewNoopLogger(t)
+	repo := models.Repo{FullName: "owner/repo"}
+	pull := models.PullRequest{Num: 1, BaseRepo: repo, HeadBranch: "branch"}
+	planFile := filepath.Join(sharePlanDir, "repos", "owner", "repo", "1", "staging", "staging.tfplan")
+	createPlanFile(t, planFile)
+
+	workspace := &events.FileWorkspace{
+		DataDir:                     t.TempDir(),
+		LocalSharePlanDir:           sharePlanDir,
+		TestingOverrideHeadCloneURL: "file://" + filepath.Join(t.TempDir(), "missing"),
+		GpgNoSigningEnabled:         true,
+	}
+
+	_, err := workspace.Clone(logger, repo, pull, "staging")
+	Assert(t, err != nil, "expected the Git clone to fail")
+	_, err = workspace.GetWorkingDir(repo, pull, "staging")
+	Assert(t, errors.Is(err, os.ErrNotExist), "expected the partial checkout to be removed: %v", err)
+
+	workspace.TestingOverrideHeadCloneURL = "file://" + repoDir
+	cloneDir, err := workspace.Clone(logger, repo, pull, "staging")
+	Ok(t, err)
+	assertPathExists(t, filepath.Join(cloneDir, ".git"))
 	assertPathExists(t, planFile)
 }
 

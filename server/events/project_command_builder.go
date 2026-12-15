@@ -4,17 +4,20 @@
 package events
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
 	tally "github.com/uber-go/tally/v4"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
@@ -98,6 +101,8 @@ func NewInstrumentedProjectCommandBuilder(
 	terraformClient tfclient.Client,
 	planStore runtime.PlanStore,
 	localSharePlanDir string,
+	checkoutConcurrency int,
+	cancellationTracker CancellationTracker,
 ) *InstrumentedProjectCommandBuilder {
 	scope = scope.SubScope("builder")
 
@@ -132,6 +137,8 @@ func NewInstrumentedProjectCommandBuilder(
 		planStore,
 	)
 	builder.LocalSharePlanDir = localSharePlanDir
+	builder.checkoutConcurrency = checkoutConcurrency
+	builder.checkoutCancellation = cancellationTracker
 
 	return &InstrumentedProjectCommandBuilder{
 		ProjectCommandBuilder: builder,
@@ -259,6 +266,8 @@ type ProjectCommandBuilder interface {
 	ProjectVersionCommandBuilder
 	ProjectImportCommandBuilder
 	ProjectStateCommandBuilder
+	// PrepareProjectWorkspaces batches checkouts after an API request has resolved all targets.
+	PrepareProjectWorkspaces(ctx *command.Context, projects []command.ProjectContext)
 }
 
 // DefaultProjectCommandBuilder implements ProjectCommandBuilder.
@@ -313,6 +322,9 @@ type DefaultProjectCommandBuilder struct {
 	TerraformExecutor tfclient.Client
 	// Root directory for local Terraform plan files.
 	LocalSharePlanDir string
+
+	checkoutConcurrency  int
+	checkoutCancellation CancellationTracker
 }
 
 func (p *DefaultProjectCommandBuilder) withLocalSharePlanDir(projCtxs []command.ProjectContext) []command.ProjectContext {
@@ -361,11 +373,20 @@ func (p *DefaultProjectCommandBuilder) BuildAutoplanCommands(ctx *command.Contex
 		}
 		autoplanEnabled = append(autoplanEnabled, projCtx)
 	}
+	p.PrepareProjectWorkspaces(ctx, autoplanEnabled)
 	return autoplanEnabled, nil
 }
 
 // See ProjectCommandBuilder.BuildPlanCommands.
 func (p *DefaultProjectCommandBuilder) BuildPlanCommands(ctx *command.Context, cmd *CommentCommand) ([]command.ProjectContext, error) {
+	projects, err := p.buildPlanCommands(ctx, cmd)
+	if err == nil && !ctx.API {
+		p.PrepareProjectWorkspaces(ctx, projects)
+	}
+	return projects, err
+}
+
+func (p *DefaultProjectCommandBuilder) buildPlanCommands(ctx *command.Context, cmd *CommentCommand) ([]command.ProjectContext, error) {
 	if cmd.DiscoverAllProjects {
 		ctx.Log.Debug("Building plan command for all configured and auto-discovered projects")
 		return p.buildAllProjectsByCfg(ctx, cmd.CommandName(), cmd.SubName, cmd.Flags, cmd.Verbose)
@@ -410,11 +431,18 @@ func (p *DefaultProjectCommandBuilder) BuildImportCommands(ctx *command.Context,
 }
 
 func (p *DefaultProjectCommandBuilder) BuildStateRmCommands(ctx *command.Context, cmd *CommentCommand) ([]command.ProjectContext, error) {
-	if !cmd.IsForSpecificProject() {
-		// state rm discard a plan file, so use buildAllCommandsByCfg instead buildAllProjectCommandsByPlan.
-		return p.buildAllCommandsByCfg(ctx, cmd.CommandName(), cmd.SubName, cmd.Flags, cmd.Verbose)
+	var projects []command.ProjectContext
+	var err error
+	if cmd.IsForSpecificProject() {
+		projects, err = p.buildProjectCommand(ctx, cmd)
+	} else {
+		// State rm discards plan files, so find projects from configuration.
+		projects, err = p.buildAllCommandsByCfg(ctx, cmd.CommandName(), cmd.SubName, cmd.Flags, cmd.Verbose)
 	}
-	return p.buildProjectCommand(ctx, cmd)
+	if err == nil {
+		p.PrepareProjectWorkspaces(ctx, projects)
+	}
+	return projects, err
 }
 
 // shouldSkipClone determines whether we should skip cloning for a given context
@@ -1092,7 +1120,10 @@ func (p *DefaultProjectCommandBuilder) buildProjectPlanCommand(ctx *command.Cont
 		}
 	}
 
-	if DefaultWorkspace != workspace {
+	// API requests prepare the resolved workspaces together. Keep per-target
+	// checkout order when project selection reads untracked files.
+	deferCheckout := ctx.API && p.checkoutConcurrency > 1 && !p.readsUntrackedFiles(ctx)
+	if DefaultWorkspace != workspace && !deferCheckout {
 		ctx.Log.Debug("cloning repository with workspace %s", workspace)
 		_, err = p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, workspace)
 		if err != nil {
@@ -1268,10 +1299,8 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *comman
 		// dir has a .git so PendingPlanFinder's `git ls-files --others` works.
 		// The default workspace is always cloned because it is read below as
 		// the source of truth for atlantis.yaml, even when it holds no plans.
-		for _, workspace := range withDefaultWorkspace(workspaces) {
-			if _, cloneErr := p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, workspace); cloneErr != nil {
-				return nil, fmt.Errorf("cloning workspace %q for apply: %w", workspace, cloneErr)
-			}
+		if err := p.cloneWorkspaces(ctx, withDefaultWorkspace(workspaces), "cloning"); err != nil {
+			return nil, err
 		}
 		pullDir, err = p.WorkingDir.GetPullDir(ctx.Pull.BaseRepo, ctx.Pull)
 		if err != nil {
@@ -1663,18 +1692,101 @@ func (p *DefaultProjectCommandBuilder) buildProjectCommand(ctx *command.Context,
 // command addressing a project by name (`-p`) supplies no workspace at all, so
 // a project pinned to a non-default workspace would otherwise never be cloned.
 func (p *DefaultProjectCommandBuilder) cloneMissingWorkspaces(ctx *command.Context, projCtxs []command.ProjectContext) error {
-	cloned := map[string]bool{DefaultWorkspace: true}
-	for _, projCtx := range projCtxs {
-		workspace := projCtx.Workspace
-		if workspace == "" || cloned[workspace] {
-			continue
-		}
-		cloned[workspace] = true
-		if _, err := p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, workspace); err != nil {
-			return fmt.Errorf("re-cloning workspace %q for apply: %w", workspace, err)
+	return p.cloneWorkspaces(ctx, projectWorkspaces(projCtxs), "re-cloning")
+}
+
+func projectWorkspaces(projects []command.ProjectContext) []string {
+	seen := map[string]bool{"": true, DefaultWorkspace: true}
+	var workspaces []string
+	for _, project := range projects {
+		if !seen[project.Workspace] {
+			workspaces = append(workspaces, project.Workspace)
+			seen[project.Workspace] = true
 		}
 	}
-	return nil
+	return workspaces
+}
+
+func (p *DefaultProjectCommandBuilder) cloneWorkspaces(ctx *command.Context, workspaces []string, action string) error {
+	return p.forEachCheckout(ctx, workspaces, func(workspace string) error {
+		if _, err := p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, workspace); err != nil {
+			return fmt.Errorf("%s workspace %q for apply: %w", action, workspace, err)
+		}
+		return nil
+	})
+}
+
+// PrepareProjectWorkspaces starts missing checkouts after project selection.
+// The project runner still validates the workspace and reports checkout errors.
+func (p *DefaultProjectCommandBuilder) PrepareProjectWorkspaces(ctx *command.Context, projects []command.ProjectContext) {
+	if p.checkoutConcurrency <= 1 || len(projects) < 2 {
+		return
+	}
+	cancelled := func() bool {
+		return p.checkoutCancellation != nil && p.checkoutCancellation.IsCancelled(ctx.Pull)
+	}
+	if cancelled() {
+		return
+	}
+	var pending []string
+	for _, workspace := range projectWorkspaces(projects) {
+		if _, err := p.WorkingDir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, workspace); errors.Is(err, os.ErrNotExist) {
+			pending = append(pending, workspace)
+		}
+	}
+	if len(pending) < 2 {
+		return
+	}
+	err := p.forEachCheckout(ctx, pending, func(workspace string) error {
+		if !cancelled() {
+			if _, err := p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, workspace); err != nil {
+				ctx.Log.Debug("early checkout for workspace %q failed: %v", workspace, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		ctx.Log.Debug("preparing project workspaces: %v", err)
+	}
+}
+
+func (p *DefaultProjectCommandBuilder) forEachCheckout(ctx *command.Context, workspaces []string, checkout func(string) error) error {
+	limit := p.checkoutConcurrency
+	if limit <= 1 || len(workspaces) <= 1 {
+		for _, workspace := range workspaces {
+			if err := checkout(workspace); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	group, setup := errgroup.WithContext(context.Background())
+	group.SetLimit(min(limit, len(workspaces)))
+	for _, workspace := range workspaces {
+		if setup.Err() != nil {
+			break
+		}
+		group.Go(func() (err error) {
+			if setup.Err() != nil {
+				return nil
+			}
+			defer func() {
+				if failure := recover(); failure != nil {
+					ctx.Log.Err("panic cloning workspace %q: %v\n%s", workspace, failure, debug.Stack())
+					err = fmt.Errorf("cloning workspace %q: unexpected panic (see server log)", workspace)
+				}
+			}()
+			return checkout(workspace)
+		})
+	}
+	return group.Wait()
+}
+
+// readsUntrackedFiles reports whether building a plan command lists untracked
+// files from the target workspace's checkout.
+func (p *DefaultProjectCommandBuilder) readsUntrackedFiles(ctx *command.Context) bool {
+	return p.RestrictFileList && p.IncludeGitUntrackedFiles && !ctx.SkipPRModifiedFiles
 }
 
 func (p *DefaultProjectCommandBuilder) setExpectedPlanHashes(ctx *command.Context, projCtxs []command.ProjectContext) error {
