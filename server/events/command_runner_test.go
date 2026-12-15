@@ -2987,3 +2987,38 @@ func TestRunCommentCommand_VarFileOutsideAllowlistRejectedForEveryCommand(t *tes
 		})
 	}
 }
+
+type automergeRequestingRunner struct{ calls *[]string }
+
+func (r automergeRequestingRunner) Run(ctx *command.Context, _ *events.CommentCommand) {
+	*r.calls = append(*r.calls, "apply")
+	ctx.Automerge = func() { *r.calls = append(*r.calls, "merge") }
+}
+
+type recordingPostHooksRunner struct{ calls *[]string }
+
+func (r recordingPostHooksRunner) RunPostHooks(*command.Context, *events.CommentCommand) error {
+	*r.calls = append(*r.calls, "post hooks")
+	return nil
+}
+
+func runApplyOnOpenPull(t *testing.T) {
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	ch.RunCommentCommand(testdata.GithubRepo, nil, nil, testdata.User, modelPull.Num, &events.CommentCommand{Name: command.Apply})
+}
+
+// Automerge closes the pull request, and its cleanup deletes the clone the
+// post-workflow hooks run in: the merge must come after the hooks.
+func TestRunCommentCommand_AutomergeAfterPostWorkflowHooks(t *testing.T) {
+	setup(t)
+	var calls []string
+	ch.CommentCommandRunnerByCmd[command.Apply] = automergeRequestingRunner{calls: &calls}
+	ch.PostWorkflowHooksCommandRunner = recordingPostHooksRunner{calls: &calls}
+
+	runApplyOnOpenPull(t)
+
+	Equals(t, []string{"apply", "post hooks", "merge"}, calls)
+}
