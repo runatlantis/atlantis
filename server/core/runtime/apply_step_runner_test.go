@@ -761,3 +761,76 @@ func TestApplyStepRunner_SnapshotIntegrity(t *testing.T) {
 		})
 	}
 }
+
+func TestRun_CloudSavedPlanNoChanges(t *testing.T) {
+	const cloudPlan = `{"remote_plan_format":1,"run_id":"run-abc123","hostname":"app.terraform.io"}`
+	const noChangesOut = `
+Error: Saved plan has no changes
+
+The given plan file contains no changes, so it cannot be applied. For more
+details, view this run in a browser at:
+https://app.terraform.io/app/org/workspace/runs/run-abc123
+`
+	cases := []struct {
+		name     string
+		plan     string
+		tfOut    string
+		expOut   string
+		expErr   bool
+		planKept bool
+	}{
+		{
+			name:   "cloud saved plan with no changes succeeds",
+			plan:   cloudPlan,
+			tfOut:  noChangesOut,
+			expOut: "No changes. The saved plan contains no changes, so there is nothing to apply.\n",
+		},
+		{
+			name:     "cloud saved plan with other error fails",
+			plan:     cloudPlan,
+			tfOut:    "Error: Apply discarded",
+			expOut:   "Error: Apply discarded",
+			expErr:   true,
+			planKept: true,
+		},
+		{
+			name:     "local plan keeps the error",
+			plan:     "binary plan",
+			tfOut:    noChangesOut,
+			expOut:   noChangesOut,
+			expErr:   true,
+			planKept: true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			planPath := filepath.Join(tmpDir, "workspace.tfplan")
+			Ok(t, os.WriteFile(planPath, []byte(c.plan), 0600))
+			ctx := command.ProjectContext{
+				ExpectedPlanHash: expectedPlanHash(t, planPath),
+				Log:              logging.NewNoopLogger(t),
+				Workspace:        "workspace",
+				RepoRelDir:       ".",
+			}
+
+			RegisterMockTestingT(t)
+			terraform := tfclientmocks.NewMockClient()
+			o := runtime.ApplyStepRunner{
+				TerraformExecutor:     terraform,
+				DefaultTFDistribution: tf.NewDistributionTerraformWithDownloader(mocks.NewMockDownloader()),
+				PlanStore:             &runtime.LocalPlanStore{},
+			}
+			When(terraform.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Any[[]string](), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).
+				ThenReturn(c.tfOut, errors.New("exit status 1"))
+
+			out, err := o.Run(ctx, nil, tmpDir, nil)
+
+			Equals(t, c.expOut, out)
+			Equals(t, c.expErr, err != nil)
+			_, statErr := os.Stat(planPath)
+			Equals(t, c.planKept, statErr == nil)
+		})
+	}
+}
