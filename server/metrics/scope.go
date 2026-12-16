@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/cactus/go-statsd-client/v6/statsd"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/logging"
 	tally "github.com/uber-go/tally/v4"
@@ -54,12 +57,47 @@ func newReporter(cfg valid.Metrics, logger logging.SimpleLogging) (tally.BaseSta
 
 	// return prometheus metrics if configured
 	if cfg.Prometheus != nil {
-		return tallyprom.NewReporter(tallyprom.Options{}), nil
+		return tallyprom.NewReporter(tallyprom.Options{
+			Gatherer: withRuntimeMetrics(prometheus.DefaultGatherer),
+		}), nil
 	}
 
 	// return logging reporter and proceed
 	return newLoggingReporter(logger), nil
 
+}
+
+// withRuntimeMetrics keeps the full runtime/metrics set exposed by client_golang
+// v1.12 without replacing the process-wide Go collector or other registrations.
+func withRuntimeMetrics(defaults prometheus.Gatherer) prometheus.Gatherer {
+	runtime := prometheus.NewRegistry()
+	runtime.MustRegister(collectors.NewGoCollector(
+		collectors.WithGoCollectorRuntimeMetrics(collectors.MetricsAll),
+		collectors.WithGoCollectorMemStatsMetricsDisabled(),
+	))
+	return prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) {
+		registered, err := defaults.Gather()
+		if err != nil {
+			return registered, err
+		}
+		extra, err := runtime.Gather()
+		if err != nil {
+			return registered, err
+		}
+
+		// Gather returns sorted families. Keep the registered version on overlap.
+		out := make([]*dto.MetricFamily, 0, len(registered)+len(extra))
+		for _, family := range extra {
+			for len(registered) > 0 && registered[0].GetName() < family.GetName() {
+				out = append(out, registered[0])
+				registered = registered[1:]
+			}
+			if len(registered) == 0 || registered[0].GetName() != family.GetName() {
+				out = append(out, family)
+			}
+		}
+		return append(out, registered...), nil
+	})
 }
 
 func newStatsReporter(cfg valid.Metrics) (tally.StatsReporter, error) {

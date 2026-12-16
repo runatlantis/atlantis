@@ -12,22 +12,29 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/mux"
 	. "github.com/petergtz/pegomock/v4"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/runatlantis/atlantis/cmd"
 	"github.com/runatlantis/atlantis/server"
 	"github.com/runatlantis/atlantis/server/controllers"
 	events_controllers "github.com/runatlantis/atlantis/server/controllers/events"
 	"github.com/runatlantis/atlantis/server/controllers/web_templates"
 	tMocks "github.com/runatlantis/atlantis/server/controllers/web_templates/mocks"
+	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	lockMocks "github.com/runatlantis/atlantis/server/core/locking/mocks"
+	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/logging"
+	"github.com/runatlantis/atlantis/server/metrics"
+	"github.com/runatlantis/atlantis/server/metrics/metricstest"
 	. "github.com/runatlantis/atlantis/testing"
 	"go.uber.org/mock/gomock"
 )
@@ -357,6 +364,35 @@ func TestParseAtlantisURL(t *testing.T) {
 				Equals(t, c.ExpURL, act.String())
 			}
 		})
+	}
+}
+
+func TestSetupRoutes_PrometheusMetrics(t *testing.T) {
+	registry := metricstest.IsolatePrometheusRegistry(t)
+	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	cfg := valid.Metrics{Prometheus: &valid.Prometheus{Endpoint: "/custom-metrics"}}
+	scope, reporter, closer, err := metrics.NewScope(cfg, nil, "atlantis")
+	Ok(t, err)
+	scope.Counter("events").Inc(2)
+	Ok(t, closer.Close())
+
+	// Other libraries can register their own metrics on the default registry.
+	external := prometheus.NewGauge(prometheus.GaugeOpts{Name: "external_connections", Help: "Open connections."})
+	prometheus.MustRegister(external)
+	external.Set(3)
+
+	s := server.Server{
+		Router:        mux.NewRouter(),
+		CommandRunner: &events.DefaultCommandRunner{GlobalCfg: valid.GlobalCfg{Metrics: cfg}},
+		StatsReporter: reporter,
+	}
+	s.SetupRoutes()
+	w := httptest.NewRecorder()
+	s.Router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, cfg.Prometheus.Endpoint, nil))
+	Equals(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	for _, sample := range []string{"atlantis_events 2\n", "external_connections 3\n", "go_goroutines ", "go_gc_heap_live_bytes "} {
+		Assert(t, strings.Count(body, "\n"+sample) == 1, "expected exactly one sample for %q", sample)
 	}
 }
 
