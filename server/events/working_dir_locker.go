@@ -24,6 +24,9 @@ type WorkingDirLockMetadata struct {
 	HeadCommit string
 	CommitURL  string
 	JobURL     string
+	// Autoplan records that the lock was taken by autoplan. Comment commands
+	// use it to wait briefly for an in-flight autoplan instead of failing.
+	Autoplan bool
 }
 
 type workingDirLockError struct {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/locking"
@@ -91,16 +92,22 @@ type PlanCommandRunner struct {
 	pendingPlanFinder          PendingPlanFinder
 	workingDir                 WorkingDir
 	workingDirLocker           WorkingDirLocker
-	prjCmdBuilder              ProjectPlanCommandBuilder
-	prjCmdRunner               ProjectPlanCommandRunner
-	cancellationTracker        CancellationTracker
-	dbUpdater                  *DBUpdater
-	pullUpdater                *PullUpdater
-	policyCheckCommandRunner   *PolicyCheckCommandRunner
-	autoMerger                 *AutoMerger
-	parallelPoolSize           int
-	pullStatusFetcher          PullStatusFetcher
-	lockingLocker              locking.Locker
+	// autoplanLockWaitTimeout and autoplanLockPollInterval bound how long a
+	// comment plan waits for an in-flight autoplan to release the pull lock.
+	// Zero values fall back to the defaults; tests set them to keep the wait
+	// fast.
+	autoplanLockWaitTimeout  time.Duration
+	autoplanLockPollInterval time.Duration
+	prjCmdBuilder            ProjectPlanCommandBuilder
+	prjCmdRunner             ProjectPlanCommandRunner
+	cancellationTracker      CancellationTracker
+	dbUpdater                *DBUpdater
+	pullUpdater              *PullUpdater
+	policyCheckCommandRunner *PolicyCheckCommandRunner
+	autoMerger               *AutoMerger
+	parallelPoolSize         int
+	pullStatusFetcher        PullStatusFetcher
+	lockingLocker            locking.Locker
 	// DiscardApprovalOnPlan controls if all already existing approvals should be removed/dismissed before executing
 	// a plan.
 	DiscardApprovalOnPlan bool
@@ -389,16 +396,78 @@ func (p *PlanCommandRunner) clearPlansAndPullStatusForNoProjects(ctx *command.Co
 	return pullStatus, nil
 }
 
+// defaultAutoplanLockWaitTimeout bounds how long a comment plan waits for
+// an in-flight autoplan to release the pull lock. A zero-project autoplan
+// holds the lock for a few seconds, so this leaves generous headroom while
+// still failing fast enough for a genuinely stuck autoplan.
+const defaultAutoplanLockWaitTimeout = 30 * time.Second
+
+// defaultAutoplanLockPollInterval is how often a waiting comment plan
+// retries the pull lock.
+const defaultAutoplanLockPollInterval = 500 * time.Millisecond
+
 func (p *PlanCommandRunner) lockPullForPlan(ctx *command.Context, cmd PullCommand) (func(), bool) {
 	if p.workingDirLocker == nil {
 		return func() {}, true
 	}
-	unlockFn, err := p.workingDirLocker.TryLockPull(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, command.Plan, WorkingDirLockMetadataForPull(ctx.Pull))
+	metadata := WorkingDirLockMetadataForPull(ctx.Pull)
+	if _, isAutoplan := cmd.(AutoplanCommand); isAutoplan {
+		metadata.Autoplan = true
+	}
+	unlockFn, err := p.tryLockPull(ctx, cmd, metadata)
 	if err != nil {
 		p.handleNoProjectPlanStateError(ctx, cmd, err)
 		return nil, false
 	}
 	return unlockFn, true
+}
+
+// tryLockPull acquires the pull-level plan lock. When the lock is held by
+// autoplan for the same head commit, a comment plan waits for autoplan to
+// release it instead of failing right away: autoplan's no-project cleanup
+// finishes within seconds, and the manual plan can then proceed and
+// supersede autoplan's empty result. Locks held by anything else, and locks
+// for a different commit, keep failing immediately.
+func (p *PlanCommandRunner) tryLockPull(ctx *command.Context, cmd PullCommand, metadata WorkingDirLockMetadata) (func(), error) {
+	unlockFn, err := p.workingDirLocker.TryLockPull(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, command.Plan, metadata)
+	if err == nil {
+		return unlockFn, nil
+	}
+	if _, isAutoplan := cmd.(AutoplanCommand); isAutoplan || !isAutoplanLockForCommit(err, ctx.Pull.HeadCommit) {
+		return nil, err
+	}
+
+	waitTimeout := p.autoplanLockWaitTimeout
+	if waitTimeout <= 0 {
+		waitTimeout = defaultAutoplanLockWaitTimeout
+	}
+	pollInterval := p.autoplanLockPollInterval
+	if pollInterval <= 0 {
+		pollInterval = defaultAutoplanLockPollInterval
+	}
+	ctx.Log.Info("waiting for autoplan to release the pull lock for commit %s", shortSHA(ctx.Pull.HeadCommit))
+	deadline := time.Now().Add(waitTimeout)
+	for time.Until(deadline) > 0 {
+		time.Sleep(pollInterval)
+		unlockFn, err = p.workingDirLocker.TryLockPull(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, command.Plan, metadata)
+		if err == nil {
+			return unlockFn, nil
+		}
+		if !isAutoplanLockForCommit(err, ctx.Pull.HeadCommit) {
+			return nil, err
+		}
+	}
+	return nil, err
+}
+
+// isAutoplanLockForCommit reports whether err is a pull lock held by
+// autoplan for headCommit.
+func isAutoplanLockForCommit(err error, headCommit string) bool {
+	if headCommit == "" {
+		return false
+	}
+	lockErr, ok := errors.AsType[*workingDirLockError](err)
+	return ok && lockErr.metadata.Autoplan && lockErr.metadata.HeadCommit == headCommit
 }
 
 func (p *PlanCommandRunner) handleNoProjectPlanStateError(ctx *command.Context, cmd PullCommand, err error) {
