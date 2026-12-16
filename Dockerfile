@@ -28,24 +28,25 @@ ENV DEFAULT_CONFTEST_VERSION=${DEFAULT_CONFTEST_VERSION}
 
 WORKDIR /app
 
-# This is needed to download transitive dependencies instead of compiling them
-# https://github.com/montanaflynn/golang-docker-cache
-# https://github.com/golang/go/issues/27719
-# renovate: datasource=apk depName=bash
-ENV BUILDER_BASH_VERSION="5.3.9-r1"
-
-RUN apk add --no-cache \
-    bash=${BUILDER_BASH_VERSION}
-
 COPY go.mod go.sum ./
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod graph | awk '{if ($1 !~ "@") print $2}' | xargs go get
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . /app
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w -X 'main.version=${ATLANTIS_VERSION}' -X 'main.commit=${ATLANTIS_COMMIT}' -X 'main.date=${ATLANTIS_DATE}'" -v -o atlantis .
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -ldflags "-s -w -X 'main.version=${ATLANTIS_VERSION}' -X 'main.commit=${ATLANTIS_COMMIT}' -X 'main.date=${ATLANTIS_DATE}'" -v -o atlantis .
+
+# Conftest publishes no Linux ARM32 archive. Build the same release on the
+# native builder using the Go checksum database and upstream version flags.
+FROM --platform=$BUILDPLATFORM golang:${GOLANG_TAG} AS arm-conftest
+ARG TARGETPLATFORM
+ARG DEFAULT_CONFTEST_VERSION
+RUN mkdir /out && if [ "$TARGETPLATFORM" = linux/arm/v7 ]; then \
+    module="github.com/open-policy-agent/conftest@v${DEFAULT_CONFTEST_VERSION}" && \
+    go mod download "$module" && cd "$(go env GOMODCACHE)/$module" && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -mod=readonly -trimpath \
+      -ldflags "-s -w -X github.com/open-policy-agent/conftest/internal/version.Version=${DEFAULT_CONFTEST_VERSION}" \
+      -o /out/conftest ./main.go; fi
 
 FROM debian:${DEBIAN_TAG} AS debian-base
 
@@ -103,12 +104,13 @@ WORKDIR /tmp/build
 ARG DEFAULT_CONFTEST_VERSION
 ENV DEFAULT_CONFTEST_VERSION=${DEFAULT_CONFTEST_VERSION}
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY --from=arm-conftest /out/ /usr/local/bin/
 RUN AVAILABLE_CONFTEST_VERSIONS=${DEFAULT_CONFTEST_VERSION} && \
     case ${TARGETPLATFORM} in \
         "linux/amd64") CONFTEST_ARCH=x86_64 ;; \
         "linux/arm64") CONFTEST_ARCH=arm64 ;; \
-        # There is currently no compiled version of conftest for armv7
-        "linux/arm/v7") CONFTEST_ARCH=x86_64 ;; \
+        "linux/arm/v7") exit 0 ;; \
+        *) echo "unsupported target platform: ${TARGETPLATFORM}" >&2; exit 1 ;; \
     esac && \
     for VERSION in ${AVAILABLE_CONFTEST_VERSIONS}; do \
         curl -LOs "https://github.com/open-policy-agent/conftest/releases/download/v${VERSION}/conftest_${VERSION}_Linux_${CONFTEST_ARCH}.tar.gz" && \
@@ -231,10 +233,11 @@ RUN fcap_scan_dirs="/bin /sbin /usr /opt /lib /lib64" && \
         echo "$remaining" >&2; \
         exit 1; \
     fi && \
-    apk del libcap
+    apk del --no-cache libcap
 
 ARG DEFAULT_CONFTEST_VERSION
 ENV DEFAULT_CONFTEST_VERSION=${DEFAULT_CONFTEST_VERSION}
+RUN ln -s conftest "/usr/local/bin/conftest${DEFAULT_CONFTEST_VERSION}"
 
 # Set the entry point to the atlantis user and run the atlantis command
 USER atlantis
@@ -261,6 +264,7 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 ARG DEFAULT_CONFTEST_VERSION
 ENV DEFAULT_CONFTEST_VERSION=${DEFAULT_CONFTEST_VERSION}
+RUN ln -s conftest "/usr/local/bin/conftest${DEFAULT_CONFTEST_VERSION}"
 
 # Same as Alpine: strip and verify only under fcap_scan_dirs (scoped rootfs
 # trees, not the entire image). Post-pass: if getcap still reports any
