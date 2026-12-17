@@ -40,11 +40,11 @@ func TestTerraformInstall(t *testing.T) {
 }
 
 func TestOpenTofuInstall(t *testing.T) {
-	d := &terraform.TofuDownloader{}
+	d := &terraform.TofuDownloader{Options: mockTofuMirrorOptions(t)}
 	RegisterMockTestingT(t)
 	binDir := t.TempDir()
 
-	v, _ := version.NewVersion("1.8.0")
+	v, _ := version.NewVersion("1.0.0")
 
 	newPath, err := d.Install(context.Background(), binDir, cmd.DefaultTFDownloadURL, v)
 	if err != nil {

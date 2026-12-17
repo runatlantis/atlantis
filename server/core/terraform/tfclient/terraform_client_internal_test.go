@@ -70,14 +70,15 @@ func TestGenerateRCFile_NoErrIfContentsSame(t *testing.T) {
 
 // Test that if we can't read the existing file to see if the contents will be
 // the same that we just error out.
+// Test that if we can't read an existing rc file, we error out. A directory
+// at the path makes the read fail regardless of whether we run as root.
 func TestGenerateRCFile_ErrIfCannotRead(t *testing.T) {
 	tmp := t.TempDir()
 
 	rcFile := filepath.Join(tmp, ".terraformrc")
-	err := os.WriteFile(rcFile, []byte("can't see me!"), 0000)
-	Ok(t, err)
+	Ok(t, os.Mkdir(rcFile, 0700))
 
-	expErr := fmt.Sprintf("trying to read %s to ensure we're not overwriting it: open %s: permission denied", rcFile, rcFile)
+	expErr := fmt.Sprintf("trying to read %s to ensure we're not overwriting it: read %s: is a directory", rcFile, rcFile)
 	actErr := generateRCFile("token", "hostname", tmp)
 	ErrEquals(t, expErr, actErr)
 }

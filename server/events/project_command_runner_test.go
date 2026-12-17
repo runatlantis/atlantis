@@ -3252,7 +3252,13 @@ func runProjectRunnerAPIRefGit(t *testing.T, dir string, args ...string) string 
 	}, args...)
 	cmd := exec.Command("git", args...) //nolint:gosec
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	// Use an empty per-test config file instead of /dev/null, which git can
+	// replace with a regular file when it rewrites the config as root.
+	globalCfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(globalCfg, nil, 0600); err != nil {
+		t.Fatalf("writing empty git config: %v", err)
+	}
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+globalCfg, "GIT_CONFIG_COUNT=0", "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("running git %s: %s: %v", strings.Join(args, " "), output, err)

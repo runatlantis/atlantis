@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentofu/tofudl"
+	"github.com/opentofu/tofudl/mockmirror"
 	"github.com/runatlantis/atlantis/server/core/terraform"
 	. "github.com/runatlantis/atlantis/testing"
 )
@@ -19,11 +21,34 @@ func TestOpenTofuBinName(t *testing.T) {
 	Equals(t, d.BinName(), "tofu")
 }
 
+// mockTofuMirrorOptions serves a signed OpenTofu 1.0.0 release from a local
+// server so tests don't depend on the network.
+func mockTofuMirrorOptions(t *testing.T) []tofudl.ConfigOpt {
+	m := mockmirror.New(t)
+	return []tofudl.ConfigOpt{
+		tofudl.ConfigGPGKey(m.GPGKey()),
+		tofudl.ConfigAPIURL(m.APIURL()),
+		tofudl.ConfigDownloadMirrorURLTemplate(m.DownloadMirrorURLTemplate()),
+	}
+}
+
 func TestResolveOpenTofuVersions(t *testing.T) {
-	d := terraform.NewDistributionOpenTofu()
-	version, err := d.ResolveConstraint(context.Background(), "= 1.8.0")
+	d := terraform.NewDistributionOpenTofuWithOptions(mockTofuMirrorOptions(t)...)
+	version, err := d.ResolveConstraint(context.Background(), "= 1.0.0")
 	Ok(t, err)
-	Equals(t, version.String(), "1.8.0")
+	Equals(t, version.String(), "1.0.0")
+}
+
+func TestResolveOpenTofuVersions_NoMatch(t *testing.T) {
+	d := terraform.NewDistributionOpenTofuWithOptions(mockTofuMirrorOptions(t)...)
+	_, err := d.ResolveConstraint(context.Background(), "> 2.0.0")
+	ErrContains(t, "no OpenTofu versions found", err)
+}
+
+func TestResolveOpenTofuVersions_InvalidConstraint(t *testing.T) {
+	d := terraform.NewDistributionOpenTofuWithOptions(mockTofuMirrorOptions(t)...)
+	_, err := d.ResolveConstraint(context.Background(), "not a constraint")
+	ErrContains(t, "parsing constraint", err)
 }
 
 func TestTerraformBinName(t *testing.T) {
