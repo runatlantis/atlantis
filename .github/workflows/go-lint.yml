@@ -1,6 +1,7 @@
 name: linter
 
 on:
+  merge_group:
   pull_request:
     types:
       - opened
