@@ -60,7 +60,7 @@ require (
 	gitlab.com/gitlab-org/api/client-go/v3 v3.62.0
 	go.etcd.io/bbolt v1.4.3
 	go.uber.org/mock v0.6.0
-	go.uber.org/zap v1.27.1
+	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
