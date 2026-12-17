@@ -597,7 +597,7 @@ func (w *FileWorkspace) treeDirs(c wrappedGitContext) (map[string]struct{}, erro
 		return nil, err
 	}
 	dirs := map[string]struct{}{}
-	for _, d := range strings.Split(string(out), "\x00") {
+	for d := range strings.SplitSeq(string(out), "\x00") {
 		if d != "" {
 			dirs[d] = struct{}{}
 		}
