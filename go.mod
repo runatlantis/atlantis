@@ -13,7 +13,7 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/bradleyfalzon/ghinstallation/v2 v2.19.0
 	github.com/briandowns/spinner v1.23.2
-	github.com/cactus/go-statsd-client/v5 v5.0.0
+	github.com/cactus/go-statsd-client/v5 v5.1.0
 	github.com/cactus/go-statsd-client/v6 v6.0.0
 	github.com/cyphar/filepath-securejoin v0.7.0
 	github.com/drmaxgit/go-azuredevops v0.13.2
