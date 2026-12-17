@@ -96,6 +96,7 @@ type ExecutionStore interface {
 	AcquireCloseClaim(p models.PullRequest, executionID string) error
 	CheckClaim(models.PullRequest) error
 	CheckExecutionStopped(models.PullRequest) error
+	DiscardPlans(models.PullRequest) error
 	MarkUncertain(models.PullRequest) error
 	ReleaseClaim(models.PullRequest) error
 	FinishCloseCleanup(models.PullRequest) error

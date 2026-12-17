@@ -557,8 +557,12 @@ func (c *DefaultCommandRunner) RunCommentCommand(baseRepo models.Repo, maybeHead
 		return
 	}
 
-	if c.Execution != nil && cmd.Name != command.Cancel && cmd.Name != command.Unlock {
-		release, err := c.Execution.Acquire(ctx, cmd.Name)
+	if c.Execution != nil && cmd.Name != command.Cancel {
+		acquire := func() (func(), error) { return c.Execution.Acquire(ctx, cmd.Name) }
+		if cmd.Name == command.Unlock {
+			acquire = func() (func(), error) { return c.Execution.AcquireUnlock(ctx, cmd.ConfirmStopped) }
+		}
+		release, err := acquire()
 		if err != nil {
 			ctx.Log.Err("acquiring durable execution: %v", err)
 			if commentErr := c.VCSClient.CreateComment(ctx.Log, baseRepo, pullNum, executionRejectionComment(err), cmd.Name.String()); commentErr != nil {
@@ -566,9 +570,13 @@ func (c *DefaultCommandRunner) RunCommentCommand(baseRepo models.Repo, maybeHead
 			}
 			return
 		}
+		if cmd.ConfirmStopped {
+			ctx.Log.Info("operator %q attested stopped execution for unlock recovery", ctx.User.Username)
+		}
 		defer release()
 	}
-	if c.Execution != nil && (cmd.Name == command.Cancel || cmd.Name == command.Unlock) {
+	// Cancel must not wait for the checkout it may be cancelling.
+	if c.Execution != nil && cmd.Name == command.Cancel {
 		cmdRunner.Run(ctx, cmd)
 		return
 	}

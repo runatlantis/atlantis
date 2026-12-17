@@ -72,7 +72,7 @@ func (s *ExecutionCoordinator) acquire(ctx *command.Context, mode admission, com
 	// Include API executions in the same shutdown drain as webhook commands.
 	finishDrain := func() {}
 	if s.Drainer != nil {
-		if !s.Drainer.StartOp() {
+		if !s.Drainer.start(mode == admitClose) {
 			return nil, nil, fmt.Errorf("server is shutting down")
 		}
 		finishDrain = s.Drainer.OpDone

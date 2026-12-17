@@ -184,6 +184,8 @@ of this experiment.
   on the affected PR or API invocation. They never permit automatic Terraform
   retries. There are no heartbeats or expiring leases in this single-instance
   implementation.
+- `atlantis cancel` skips pre- and post-workflow hooks so it can run while
+  another command owns the checkout.
 - Close cleanup requires the PR's execution claim. If a command owns the claim,
   for example an apply that automerged and is still running post-workflow hooks,
   the close is recorded and the command runs the cleanup when it finishes. A
@@ -220,9 +222,9 @@ When team authorization has no rules, any commenter otherwise allowed to run
 commands on the PR can attest. A wildcard grant can also give broad access.
 
 Recovery marks unfinished jobs interrupted and acquires recovery ownership in
-one transaction. The server logs the attesting actor. Unlock invalidates unapplied
-plan status while acquiring ownership, then removes saved plan files and releases
-project reservations. This also discards plans when project locking is disabled.
+one transaction. The server logs the attesting actor. After the pre-workflow
+hooks, unlock invalidates unapplied plan status, removes saved plan files and
+releases project reservations. This also discards plans when project locking is disabled.
 Job history remains available. A failed recovery write rolls back, and uncertain
 work never permits automatic retry. If apply
 may have changed infrastructure, inspect its outcome and create a fresh plan. Do

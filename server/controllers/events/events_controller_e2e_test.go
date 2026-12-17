@@ -1728,10 +1728,6 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		projectCommandRunner,
 	)
 
-	if opt.durable != nil {
-		unlockCommandRunner.Execution = opt.durable.Execution
-	}
-
 	commentCommandRunnerByCmd := map[command.Name]events.CommentCommandRunner{
 		command.Plan:            planCommandRunner,
 		command.Apply:           applyCommandRunner,

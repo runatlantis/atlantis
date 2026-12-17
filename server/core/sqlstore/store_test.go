@@ -275,3 +275,30 @@ func publicLock(lock models.ProjectLock) models.ProjectLock {
 	lock.Pull.BaseRepo.SanitizedCloneURL = u.String()
 	return lock
 }
+
+func TestUnlockDiscardsPlansOnlyWhenItRuns(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	pull := fixture().Pull
+	ensureClaim(t, s, &pull)
+	planned := result("network")
+	planned.Command = command.Plan
+	planned.PlanSuccess.PlanHash = strings.Repeat("a", 64)
+	applied := result("database")
+	applied.Command, applied.PlanSuccess, applied.ApplySuccess = command.Apply, nil, "applied"
+	_, err := s.UpdatePullWithResults(pull, []command.ProjectResult{planned, applied})
+	Ok(t, err)
+	Ok(t, s.MarkUncertain(pull))
+	Ok(t, s.AcquireUnlockClaim(pull, "recovery", "operator", true))
+	pull.Execution = &models.Execution{ID: "recovery"}
+	pull.BaseRepo.Execution = pull.Execution
+	status, err := s.GetPullStatus(pull)
+	Ok(t, err)
+	Equals(t, planned.PlanSuccess.PlanHash, status.Projects[0].PlanHash)
+
+	Ok(t, s.DiscardPlans(pull))
+	status, err = s.GetPullStatus(pull)
+	Ok(t, err)
+	Equals(t, models.DiscardedPlanStatus, status.Projects[0].Status)
+	Equals(t, "", status.Projects[0].PlanHash)
+	Equals(t, models.AppliedPlanStatus, status.Projects[1].Status)
+}

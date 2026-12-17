@@ -53,8 +53,22 @@ func TestExecutionDrainsBeforeStorageShutdown(t *testing.T) {
 		rejected := &command.Context{Pull: models.PullRequest{Num: -2, BaseRepo: competitor.Pull.BaseRepo}, Log: ctx.Log}
 		_, err = runner.Acquire(rejected, command.Plan)
 		Assert(t, err != nil, "execution started during shutdown")
+		closing := &command.Context{Pull: models.PullRequest{Num: 2, BaseRepo: competitor.Pull.BaseRepo}, Log: ctx.Log}
+		cleaned := false
+		runner.CloseCleanup = func(models.PullRequest, logging.SimpleLogging) error { cleaned = true; return nil }
+		finishClose, err := runner.AcquireClose(closing)
+		Ok(t, err)
+		Equals(t, 2, drainer.GetStatus().InProgressOps)
 		release()
 		release()
+		synctest.Wait()
+		select {
+		case <-drained:
+			t.Fatal("shutdown passed active close cleanup")
+		default:
+		}
+		Ok(t, finishClose())
+		Assert(t, cleaned, "close cleanup did not run")
 		synctest.Wait()
 		select {
 		case <-drained:
@@ -62,6 +76,8 @@ func TestExecutionDrainsBeforeStorageShutdown(t *testing.T) {
 			t.Fatal("completed execution prevented shutdown")
 		}
 		Equals(t, 0, drainer.GetStatus().InProgressOps)
+		_, err = runner.AcquireClose(closing)
+		Assert(t, err != nil, "close started after the drain finished")
 	})
 }
 

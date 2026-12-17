@@ -277,9 +277,31 @@ func (s *Store) AcquireAPIJobUnlock(id, executionID, actor string, confirmedStop
 		}
 		p.Execution = &models.Execution{ID: executionID}
 		p.BaseRepo.Execution = p.Execution
-		return acquireRecovery(tx, source.PullID, executionID, source.Revision, actor, confirmedStopped, &source)
+		if err := acquireRecovery(tx, source.PullID, executionID, source.Revision, actor, confirmedStopped, &source); err != nil {
+			return err
+		}
+		return discardPlans(tx, source.PullID)
 	})
 	return p, err
+}
+
+// DiscardPlans discards the pull's unapplied plans once its owned work has stopped.
+func (s *Store) DiscardPlans(p models.PullRequest) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.checkExecutionStopped(tx, p); err != nil {
+			return err
+		}
+		return discardPlans(tx, pullIDs(tx, p.BaseRepo, p.Num))
+	})
+}
+
+// discardPlans includes projects without reservation rows. Applied dependencies remain valid.
+func discardPlans(tx *gorm.DB, pullID any) error {
+	if err := tx.Model(&projectStatus{}).Where("pull_id IN (?) AND status <> ?", pullID, models.AppliedPlanStatus).
+		Updates(map[string]any{"status": models.DiscardedPlanStatus, "plan_hash": "", "policies": nil}).Error; err != nil {
+		return fmt.Errorf("discarding pull request plans: %w", err)
+	}
+	return nil
 }
 
 func acquireRecovery(tx *gorm.DB, pullID, executionID, revision, actor string, confirmed bool, source *job) error {
@@ -317,12 +339,6 @@ func acquireRecovery(tx *gorm.DB, pullID, executionID, revision, actor string, c
 		if running != 0 {
 			return fmt.Errorf("unfinished jobs require stopped-work reconciliation")
 		}
-	}
-	// Invalidate saved plans in the same transaction as unlock admission,
-	// including projects without reservation rows. Applied dependencies remain valid.
-	if err := tx.Model(&projectStatus{}).Where("pull_id = ? AND status <> ?", pullID, models.AppliedPlanStatus).
-		Updates(map[string]any{"status": models.DiscardedPlanStatus, "plan_hash": "", "policies": nil}).Error; err != nil {
-		return fmt.Errorf("discarding pull request plans: %w", err)
 	}
 	if missing {
 		return tx.Create(&executionClaim{PullID: pullID, ExecutionID: executionID, State: "active", AcquiredAt: now, CommandName: unlockCommand, Revision: revision}).Error

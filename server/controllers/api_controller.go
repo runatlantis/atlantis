@@ -657,8 +657,8 @@ func (a *APIController) apiSetup(ctx *command.Context, cmdName command.Name) (er
 		if live.State != models.OpenPullState {
 			return fmt.Errorf("pull request is closed")
 		}
+		// HeadCommit stays the requested ref, which Clone checks out.
 		ctx.Pull.State = live.State
-		ctx.Pull.HeadCommit = live.HeadCommit
 		ctx.Pull.URL, ctx.Pull.Author = live.URL, live.Author
 		if ctx.Pull.BaseBranch == "" {
 			ctx.Pull.BaseBranch = live.BaseBranch

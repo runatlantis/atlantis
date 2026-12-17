@@ -96,8 +96,8 @@ func (l *DefaultDeleteLockCommand) DeleteLock(logger logging.SimpleLogging, id s
 func (l *DefaultDeleteLockCommand) DeleteLocksByPull(logger logging.SimpleLogging, repo models.Repo, pullNum int) (int, error) {
 	if l.Execution != nil {
 		pull := models.PullRequest{Num: pullNum, BaseRepo: repo, Execution: repo.Execution}
-		if err := l.Execution.Store.CheckExecutionStopped(pull); err != nil {
-			return 0, fmt.Errorf("checking unlock ownership: %w", err)
+		if err := l.Execution.Store.DiscardPlans(pull); err != nil {
+			return 0, fmt.Errorf("discarding plans: %w", err)
 		}
 	}
 	if l.DeleteSavedPlans != nil {
