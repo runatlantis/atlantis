@@ -53,6 +53,7 @@
 **E2E tests:** Complex setup (ngrok + credentials). CI handles it. Local optional. See `./scripts/e2e.sh` for details.
 
 - **GitHub E2E auth:** Supports two modes — GitHub App (preferred) via `ATLANTIS_GH_APP_ID` + `ATLANTIS_GH_APP_KEY` + `ATLANTIS_GH_APP_SLUG`, or PAT via `ATLANTIS_GH_USER` + `ATLANTIS_GH_TOKEN`. App auth avoids org 2FA restrictions.
+- **E2E modes:** `E2E_MODE=mock` (`make e2e-mock`) runs against the in-process fake GitHub in `e2e/mockgh/` with seed repo `e2e/fixtures/`; no network or secrets, runs on every PR. `live` (default, `scripts/e2e.sh`) runs only after merge. Mock fixtures must use built-in providers (`terraform_data`), and unimplemented API calls fail the run.
 - **E2E test code:** `e2e/` has its own `go.mod` (separate module from root). Build: `cd e2e && make build`. Run: `make run`.
 - **Atlantis server in E2E:** Started by `scripts/e2e.sh` — reads GitHub auth from env vars automatically (viper). No explicit flags needed.
 

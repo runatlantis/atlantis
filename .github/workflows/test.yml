@@ -139,6 +139,28 @@ jobs:
 
       - run: 'echo "No build required"'
 
+  e2e-mock:
+    runs-on: ubuntu-26.04
+    # Hermetic: Atlantis talks to an in-process mock GitHub, so there are no
+    # secrets, no shared repository and no tunnel. It runs on every PR,
+    # including forks, and concurrent runs can't interfere with each other.
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - run: make e2e-mock
   e2e-github:
     runs-on: ubuntu-26.04
     # Every run shares the atlantis-tests repo, so concurrent runs autoplan
@@ -146,8 +168,9 @@ jobs:
     concurrency:
       group: e2e-github
       cancel-in-progress: false
-    # dont run e2e tests on forked PRs or Dependabot PRs, where repository secrets are unavailable
-    if: github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]'
+    # Live e2e tests only run after merge. Pull requests are covered by the
+    # e2e-mock job, which needs no secrets and can't collide with other runs.
+    if: github.event_name == 'push'
     env:
       ATLANTIS_GH_APP_ID: ${{ secrets.ATLANTISBOT_GH_APP_ID }}
       ATLANTIS_GH_APP_KEY: ${{ secrets.ATLANTISBOT_GH_APP_KEY }}
@@ -198,8 +221,9 @@ jobs:
     concurrency:
       group: e2e-gitlab
       cancel-in-progress: false
-    # dont run e2e tests on forked PRs or Dependabot PRs, where repository secrets are unavailable
-    if: github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]'
+    # Live e2e tests only run after merge. Pull requests are covered by the
+    # e2e-mock job, which needs no secrets and can't collide with other runs.
+    if: github.event_name == 'push'
     env:
       ATLANTIS_GITLAB_USER: ${{ secrets.ATLANTISBOT_GITLAB_USERNAME }}
       ATLANTIS_GITLAB_TOKEN: ${{ secrets.ATLANTISBOT_GITLAB_TOKEN }}
