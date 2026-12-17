@@ -82,11 +82,18 @@ jobs:
           print(f"validated {path}")
           PY
 
+      - name: Compute total coverage percent
+        run: |
+          go tool cover -func .cover/cover.out | awk '/^total:/ {gsub("%","",$3); print $3}' > .cover/percent.txt
+          test -s .cover/percent.txt
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-coverage-cobertura
-          path: .cover/coverage.xml
+          path: |
+            .cover/coverage.xml
+            .cover/percent.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -117,3 +124,44 @@ jobs:
           file: .cover/coverage.xml
           language: Go
           label: code-coverage/go
+
+  publish-badge:
+    name: Publish Coverage Badge
+    needs: go-coverage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Download coverage artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-coverage-cobertura
+          path: .cover
+
+      # Writes a shields.io endpoint JSON to an orphan `badges` branch that the
+      # README badge reads via raw.githubusercontent.com.
+      - name: Publish badge JSON to badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          pct="$(cat .cover/percent.txt)"
+          color="$(awk -v p="$pct" 'BEGIN { if (p >= 80) print "brightgreen"; else if (p >= 60) print "green"; else if (p >= 40) print "yellow"; else if (p >= 20) print "orange"; else print "red" }')"
+          mkdir badges
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > badges/coverage.json
+          cd badges
+          git init -q
+          git checkout -q --orphan badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add coverage.json
+          git commit -q -m "chore: update coverage badge to ${pct}%"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.extraheader=Authorization: Basic ${auth}" push --force "https://github.com/${REPO}.git" badges
