@@ -8,7 +8,7 @@
     "esbuild": "0.28.2",
     "markdown-it-footnote": "4.0.0",
     "mermaid": "11.17.2",
-    "sitemap-ts": "1.10.1",
+    "sitemap-ts": "2.4.1",
     "vite": "8.4.4",
     "vitepress": "1.6.4",
     "vitepress-plugin-mermaid": "2.0.17",
