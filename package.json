@@ -3,7 +3,7 @@
   "type": "module",
   "devDependencies": {
     "@playwright/test": "1.63.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@vueuse/core": "15.1.0",
     "esbuild": "0.28.2",
     "markdown-it-footnote": "4.0.0",
