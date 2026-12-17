@@ -633,6 +633,12 @@ func (g *Client) LookupRepoId(repo githubv4.String) (githubv4.Int, error) {
 }
 
 func (g *Client) WorkflowRunMatchesWorkflowFileReference(workflowRunFile WorkflowRunFile, workflowFileReference WorkflowFileReference) (bool, error) {
+	// Compare paths first, so check runs from unrelated workflows never trigger a repository lookup.
+	// The token may not be able to read those repositories, and the lookup would then fail.
+	if workflowRunFile.Path != workflowFileReference.Path {
+		return false, nil
+	}
+
 	// Unfortunately, the GitHub API doesn't expose the repositoryId for the WorkflowRunFile from the statusCheckRollup.
 	// Conversely, it doesn't expose the repository name for the WorkflowFileReference from the RepositoryRuleConnection.
 	// Therefore, a second query is required to lookup the association between repositoryId and repositoryName.
@@ -641,7 +647,7 @@ func (g *Client) WorkflowRunMatchesWorkflowFileReference(workflowRunFile Workflo
 		return false, err
 	}
 
-	if repoId != workflowFileReference.RepositoryId || workflowRunFile.Path != workflowFileReference.Path {
+	if repoId != workflowFileReference.RepositoryId {
 		return false, nil
 	} else if workflowFileReference.Sha != nil {
 		return strings.Contains(string(workflowRunFile.RepositoryFileUrl), string(*workflowFileReference.Sha)), nil

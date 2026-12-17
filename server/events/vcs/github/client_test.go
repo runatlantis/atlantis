@@ -1172,6 +1172,14 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
 				IsMergeable: true,
 			},
 		},
+		{
+			"blocked",
+			"ruleset-workflow-passed-with-inaccessible-repo-check.json",
+			`"APPROVED"`,
+			models.MergeableStatus{
+				IsMergeable: true,
+			},
+		},
 		// Ruleset-enforced required reviewer approvals (reviewDecision is null when rulesets control reviews)
 		{
 			"blocked",
@@ -1200,6 +1208,10 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
 	jsBytes, err = os.ReadFile("testdata/pull-request-mergeability/repository-id.json")
 	Ok(t, err)
 	repoIdJSON := string(jsBytes)
+
+	jsBytes, err = os.ReadFile("testdata/pull-request-mergeability/repository-not-found.json")
+	Ok(t, err)
+	repoNotFoundJSON := string(jsBytes)
 
 	for _, c := range cases {
 		t.Run(fmt.Sprintf("%s-%s", c.state, c.statusCheckRollupFilePath), func(t *testing.T) {
@@ -1238,6 +1250,10 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
 							w.Write([]byte(prMergeableStatus)) // nolint: errcheck
 							return
 						} else if strings.Contains(string(body), "databaseId") {
+							if strings.Contains(string(body), "inaccessible-repo") {
+								w.Write([]byte(repoNotFoundJSON)) // nolint: errcheck
+								return
+							}
 							w.Write([]byte(repoIdJSON)) // nolint: errcheck
 							return
 						}
