@@ -176,11 +176,19 @@ func SelectDistribution(defaultDistribution Distribution, override *string) Dist
 
 type DistributionOpenTofu struct {
 	downloader Downloader
+	options    []tofudl.ConfigOpt
 }
 
 func NewDistributionOpenTofu() Distribution {
+	return NewDistributionOpenTofuWithOptions()
+}
+
+// NewDistributionOpenTofuWithOptions configures both version resolution and
+// downloads with the given tofudl options, such as a custom API URL.
+func NewDistributionOpenTofuWithOptions(opts ...tofudl.ConfigOpt) Distribution {
 	return &DistributionOpenTofu{
-		downloader: &TofuDownloader{},
+		downloader: &TofuDownloader{Options: opts},
+		options:    opts,
 	}
 }
 
@@ -198,8 +206,8 @@ func (d *DistributionOpenTofu) Downloader() Downloader {
 	return d.downloader
 }
 
-func (*DistributionOpenTofu) ResolveConstraint(ctx context.Context, constraintStr string) (*version.Version, error) {
-	dl, err := tofudl.New()
+func (d *DistributionOpenTofu) ResolveConstraint(ctx context.Context, constraintStr string) (*version.Version, error) {
+	dl, err := tofudl.New(d.options...)
 	if err != nil {
 		return nil, err
 	}

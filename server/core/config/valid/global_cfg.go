@@ -312,6 +312,7 @@ func (r Repo) IDString() string {
 // final config. It assumes that all configs have been validated.
 func (g GlobalCfg) MergeProjectCfg(log logging.SimpleLogging, repoID string, proj Project, rCfg RepoCfg) MergedProjectCfg {
 	log.Debug("MergeProjectCfg started")
+	applyReqsOverridden := false
 	planReqs, applyReqs, importReqs, workflow, allowedOverrides, allowCustomWorkflows, deleteSourceBranchOnMerge, repoLocks, policyCheck, customPolicyCheck, _, silencePRComments := g.getMatchingCfg(log, repoID)
 	// If repos are allowed to override certain keys then override them.
 	for _, key := range allowedOverrides {
@@ -325,11 +326,7 @@ func (g GlobalCfg) MergeProjectCfg(log logging.SimpleLogging, repoID string, pro
 			if proj.ApplyRequirements != nil {
 				log.Debug("overriding server-defined %s with repo settings: [%s]", ApplyRequirementsKey, strings.Join(proj.ApplyRequirements, ","))
 				applyReqs = proj.ApplyRequirements
-
-				// Preserve policies_passed req if policy check is enabled
-				if policyCheck {
-					applyReqs = append(applyReqs, PoliciesPassedCommandReq)
-				}
+				applyReqsOverridden = true
 			}
 		case ImportRequirementsKey:
 			if proj.ImportRequirements != nil {
@@ -415,6 +412,13 @@ func (g GlobalCfg) MergeProjectCfg(log logging.SimpleLogging, repoID string, pro
 			}
 		}
 		log.Debug("MergeProjectCfg completed")
+	}
+
+	// Preserve the policies_passed req if policy check is enabled. This runs
+	// after all overrides so it doesn't depend on allowedOverrides order, and
+	// it copies so the repo config's slice is never modified.
+	if applyReqsOverridden && policyCheck && !slices.Contains(applyReqs, PoliciesPassedCommandReq) {
+		applyReqs = append(slices.Clone(applyReqs), PoliciesPassedCommandReq)
 	}
 
 	log.Debug("final settings: %s: [%s], %s: [%s], %s: [%s], %s: %s, %s: %t, %s: %s, %s: %t, %s: %t, %s: [%s]",

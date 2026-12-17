@@ -1011,6 +1011,10 @@ terraform {
 			logger := logging.NewNoopLogger(t)
 			RegisterMockTestingT(t)
 			_, binDir, cacheDir := mkSubDirs(t)
+			// Provide a local terraform so the test doesn't depend on one being installed.
+			fakeBinDir := t.TempDir()
+			Ok(t, writeExecutable(filepath.Join(fakeBinDir, "terraform"), "echo '\nTerraform v1.9.0\n'"))
+			t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			projectCmdOutputHandler := jobmocks.NewMockProjectCommandOutputHandler()
 			mockDownloader := mocks.NewMockDownloader()
 			distribution := terraform.NewDistributionTerraformWithDownloader(mockDownloader)

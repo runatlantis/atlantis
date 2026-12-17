@@ -6,6 +6,9 @@ package command_test
 import (
 	"testing"
 
+	version "github.com/hashicorp/go-version"
+	tally "github.com/uber-go/tally/v4"
+
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -160,5 +163,36 @@ func TestPolicyCheckResults_PolicyFuncs(t *testing.T) {
 			}
 			Equals(t, c.policyClearedExp, pcs.PolicyCleared())
 		})
+	}
+}
+
+func TestProjectContext_SetProjectScopeTags(t *testing.T) {
+	dist := "opentofu"
+	ver, err := version.NewVersion("1.9.0")
+	Ok(t, err)
+	ctx := command.ProjectContext{
+		BaseRepo:              models.Repo{FullName: "owner/repo"},
+		Pull:                  models.PullRequest{Num: 3},
+		ProjectName:           "proj",
+		RepoRelDir:            "dir",
+		Workspace:             "ws",
+		TerraformVersion:      ver,
+		TerraformDistribution: &dist,
+	}
+	scope := tally.NewTestScope("", nil)
+	ctx.SetProjectScopeTags(scope).Counter("c").Inc(1)
+
+	counters := scope.Snapshot().Counters()
+	Equals(t, 1, len(counters))
+	for _, c := range counters {
+		Equals(t, map[string]string{
+			"base_repo":              "owner/repo",
+			"pr_number":              "3",
+			"project":                "proj",
+			"project_path":           "dir",
+			"terraform_distribution": "opentofu",
+			"terraform_version":      "1.9.0",
+			"workspace":              "ws",
+		}, c.Tags())
 	}
 }

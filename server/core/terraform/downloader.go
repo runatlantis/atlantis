@@ -24,11 +24,15 @@ type Downloader interface {
 	Install(ctx context.Context, dir string, downloadURL string, v *version.Version) (string, error)
 }
 
-type TofuDownloader struct{}
+type TofuDownloader struct {
+	// Options configures the underlying tofudl downloader, e.g. to use a
+	// different API URL or HTTP client. Empty means tofudl's defaults.
+	Options []tofudl.ConfigOpt
+}
 
 func (d *TofuDownloader) Install(ctx context.Context, dir string, _downloadURL string, v *version.Version) (string, error) {
 	// Initialize the downloader:
-	dl, err := tofudl.New()
+	dl, err := tofudl.New(d.Options...)
 	if err != nil {
 		return "", err
 	}

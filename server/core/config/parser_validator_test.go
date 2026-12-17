@@ -67,12 +67,13 @@ func TestParseRepoCfg_FileDoesNotExist(t *testing.T) {
 }
 
 func TestParseRepoCfg_BadPermissions(t *testing.T) {
+	// A directory at the path makes the read fail regardless of whether we
+	// run as root, unlike a 0000 file.
 	tmpDir := t.TempDir()
-	err := os.WriteFile(filepath.Join(tmpDir, "atlantis.yaml"), nil, 0000)
-	Ok(t, err)
+	Ok(t, os.Mkdir(filepath.Join(tmpDir, "atlantis.yaml"), 0700))
 
 	r := config.ParserValidator{}
-	_, err = r.ParseRepoCfg(tmpDir, globalCfg, "", "")
+	_, err := r.ParseRepoCfg(tmpDir, globalCfg, "", "")
 	ErrContains(t, "unable to read atlantis.yaml file: ", err)
 }
 

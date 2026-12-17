@@ -434,3 +434,21 @@ func TestContainsDirGlobPattern(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_FindProjectsByName_RegexIsAnchoredAsWhole(t *testing.T) {
+	name := func(s string) *string { return &s }
+	cfg := valid.RepoCfg{Projects: []valid.Project{
+		{Name: name("dev")},
+		{Name: name("prod")},
+		{Name: name("devious")},
+		{Name: name("reprod")},
+	}}
+
+	got := cfg.FindProjectsByName("dev|prod")
+
+	var names []string
+	for _, p := range got {
+		names = append(names, *p.Name)
+	}
+	Equals(t, []string{"dev", "prod"}, names)
+}

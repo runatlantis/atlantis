@@ -1529,3 +1529,35 @@ func String(v string) *string { return &v }
 // Bool is a helper routine that allocates a new bool value
 // to store v and returns a pointer to it.
 func Bool(v bool) *bool { return &v }
+
+func TestGlobalCfg_MergeProjectCfg_PoliciesPassedRequirement(t *testing.T) {
+	newCfg := func(serverPolicyCheck bool) valid.GlobalCfg {
+		return valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{AllowAllRepoSettings: true, PolicyCheckEnabled: serverPolicyCheck})
+	}
+	logger := logging.NewNoopLogger(t)
+	repoID := "github.com/owner/repo"
+
+	t.Run("does not duplicate policies_passed when repo already lists it", func(t *testing.T) {
+		proj := valid.Project{Dir: ".", Workspace: "default", ApplyRequirements: []string{"approved", "policies_passed"}}
+		got := newCfg(true).MergeProjectCfg(logger, repoID, proj, valid.RepoCfg{})
+		Equals(t, []string{"approved", "policies_passed"}, got.ApplyRequirements)
+	})
+
+	t.Run("does not modify the repo config slice", func(t *testing.T) {
+		reqs := make([]string, 1, 4)
+		reqs[0] = "approved"
+		proj := valid.Project{Dir: ".", Workspace: "default", ApplyRequirements: reqs}
+		first := newCfg(true).MergeProjectCfg(logger, repoID, proj, valid.RepoCfg{})
+		second := newCfg(true).MergeProjectCfg(logger, repoID, proj, valid.RepoCfg{})
+		Equals(t, []string{"approved", "policies_passed"}, first.ApplyRequirements)
+		first.ApplyRequirements[1] = "mergeable"
+		Equals(t, []string{"approved", "policies_passed"}, second.ApplyRequirements)
+	})
+
+	t.Run("adds policies_passed when a project enables policy_check and overrides apply_requirements", func(t *testing.T) {
+		proj := valid.Project{Dir: ".", Workspace: "default", ApplyRequirements: []string{"approved"}, PolicyCheck: Bool(true)}
+		got := newCfg(false).MergeProjectCfg(logger, repoID, proj, valid.RepoCfg{})
+		Equals(t, true, got.PolicyCheck)
+		Equals(t, []string{"approved", "policies_passed"}, got.ApplyRequirements)
+	})
+}

@@ -108,7 +108,8 @@ func (r RepoCfg) FindProjectsByExactName(name string) []Project {
 // FindProjectsByName returns all projects that match with name.
 func (r RepoCfg) FindProjectsByName(name string) []Project {
 	var ps []Project
-	sanitizedName := "^" + name + "$"
+	// Group the pattern so alternations like "a|b" are anchored as a whole.
+	sanitizedName := "^(?:" + name + ")$"
 	for _, p := range r.Projects {
 		if p.Name != nil {
 			if match, _ := regexp.MatchString(sanitizedName, *p.Name); match {

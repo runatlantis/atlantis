@@ -63,7 +63,7 @@ func (c *InstrumentedClient) CreateComment(logger logging.SimpleLogging, repo mo
 
 func (c *InstrumentedClient) ReactToComment(logger logging.SimpleLogging, repo models.Repo, pullNum int, commentID int64, reaction string) error {
 	scope := c.StatsScope.SubScope("react_to_comment")
-
+	scope = SetGitScopeTags(scope, repo.FullName, pullNum)
 	executionTime := scope.Timer(metrics.ExecutionTimeMetric).Start()
 	defer executionTime.Stop()
 

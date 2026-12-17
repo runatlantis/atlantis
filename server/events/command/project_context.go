@@ -207,13 +207,19 @@ func (p ProjectContext) SetProjectScopeTags(scope tally.Scope) tally.Scope {
 		v = p.TerraformVersion.String()
 	}
 
+	dist := ""
+	if p.TerraformDistribution != nil {
+		dist = *p.TerraformDistribution
+	}
+
 	tags := ProjectScopeTags{
-		BaseRepo:         p.BaseRepo.FullName,
-		PrNumber:         strconv.Itoa(p.Pull.Num),
-		Project:          p.ProjectName,
-		ProjectPath:      p.RepoRelDir,
-		TerraformVersion: v,
-		Workspace:        p.Workspace,
+		BaseRepo:              p.BaseRepo.FullName,
+		PrNumber:              strconv.Itoa(p.Pull.Num),
+		Project:               p.ProjectName,
+		ProjectPath:           p.RepoRelDir,
+		TerraformDistribution: dist,
+		TerraformVersion:      v,
+		Workspace:             p.Workspace,
 	}
 
 	return scope.Tagged(tags.Loadtags())
