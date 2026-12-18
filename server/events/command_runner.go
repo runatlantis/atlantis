@@ -88,6 +88,28 @@ func buildCommentCommandRunner(
 	return runner
 }
 
+func runCommentWorkflow(
+	ctx *command.Context,
+	cmd *CommentCommand,
+	build func(*command.Context, *CommentCommand) ([]command.ProjectContext, error),
+	run prjCmdRunnerFunc,
+	pullUpdater *PullUpdater,
+	silenceNoProjects bool,
+) {
+	cmds, err := build(ctx, cmd)
+	if MarkCommandSkippedIfIgnoredTargetedDir(ctx, cmd.CommandName(), err) {
+		return
+	}
+	result := command.Result{Error: err}
+	if err == nil {
+		if len(cmds) == 0 && silenceNoProjects {
+			return
+		}
+		result = runProjectCmds(cmds, run)
+	}
+	pullUpdater.updatePull(ctx, cmd, result)
+}
+
 func shouldSkipPreWorkflowHooks(ctx *command.Context, cmdRunner CommentCommandRunner, cmd *CommentCommand) bool {
 	skipper, ok := cmdRunner.(PreWorkflowHooksSkipper)
 	return ok && skipper.ShouldSkipPreWorkflowHooks(ctx, cmd)
@@ -139,6 +161,7 @@ type DefaultCommandRunner struct {
 	TeamAllowlistChecker           command.TeamAllowlistChecker          `validate:"required"`
 	VarFileAllowlistChecker        *VarFileAllowlistChecker              `validate:"required"`
 	CommitStatusUpdater            CommitStatusUpdater                   `validate:"required"`
+	PullReqStatusFetcher           vcs.PullReqStatusFetcher              `validate:"required"`
 }
 
 // RunAutoplanCommand runs plan and policy_checks when a pull request is opened or updated.
@@ -561,6 +584,15 @@ func (c *DefaultCommandRunner) RunCommentCommand(baseRepo models.Repo, maybeHead
 		}
 
 		ctx.Log.Err("'fail-on-pre-workflow-hook-error' not set so running %s command.", cmd.Name.String())
+	}
+
+	if cmd.Name.IsInspection() {
+		status, err := c.PullReqStatusFetcher.FetchPullStatus(ctx.Log, ctx.Pull)
+		if err != nil {
+			ctx.Log.Warn("unable to get pull request status for %q, continuing with approval and mergeability assumed false (%s)", cmd.Name, err)
+		} else {
+			ctx.PullRequestStatus = status
+		}
 	}
 
 	cmdRunner.Run(ctx, cmd)
