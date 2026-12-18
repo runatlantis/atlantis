@@ -566,6 +566,66 @@ func (w *FileWorkspace) remoteHasBranch(logger logging.SimpleLogging, c wrappedG
 
 // Locks are acquired by the caller.
 func (w *FileWorkspace) updateToRef(logger logging.SimpleLogging, c wrappedGitContext, targetRef string) error {
+	// A reused checkout keeps untracked files when git moves to the new commit,
+	// so a directory deleted by the PR can survive with only .terraform/ or
+	// hook output inside it. Remember the old directories so we can clear those
+	// leftovers and give discovery the same starting point as a fresh clone.
+	oldDirs, oldDirsErr := w.treeDirs(c)
+	if err := w.updateToRefNoCleanup(logger, c, targetRef); err != nil {
+		return err
+	}
+	if oldDirsErr != nil {
+		logger.Debug("skipping removal of deleted directories, couldn't list the old tree: %s", oldDirsErr)
+		return nil
+	}
+	newDirs, err := w.treeDirs(c)
+	if err != nil {
+		logger.Debug("skipping removal of deleted directories, couldn't list the new tree: %s", err)
+		return nil
+	}
+	w.removeDeletedDirs(logger, c, oldDirs, newDirs)
+	return nil
+}
+
+// treeDirs returns every directory in the tree at HEAD, as slash separated
+// paths relative to the clone dir.
+func (w *FileWorkspace) treeDirs(c wrappedGitContext) (map[string]struct{}, error) {
+	cmd := exec.Command("git", "ls-tree", "-r", "-d", "-z", "--name-only", "HEAD") // nolint: gosec
+	cmd.Dir = c.dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	dirs := map[string]struct{}{}
+	for d := range strings.SplitSeq(string(out), "\x00") {
+		if d != "" {
+			dirs[d] = struct{}{}
+		}
+	}
+	return dirs, nil
+}
+
+// removeDeletedDirs removes directories that were in the old tree but are not
+// in the new one. Directories that still exist in the new tree are kept, and
+// so is a path that is now a file or symlink.
+func (w *FileWorkspace) removeDeletedDirs(logger logging.SimpleLogging, c wrappedGitContext, oldDirs, newDirs map[string]struct{}) {
+	for d := range oldDirs {
+		if _, ok := newDirs[d]; ok {
+			continue
+		}
+		path := filepath.Join(c.dir, filepath.FromSlash(d))
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		logger.Debug("removing %q, it was deleted by the new commit", d)
+		if err := os.RemoveAll(path); err != nil {
+			logger.Warn("removing deleted directory %q: %s", d, err)
+		}
+	}
+}
+
+func (w *FileWorkspace) updateToRefNoCleanup(logger logging.SimpleLogging, c wrappedGitContext, targetRef string) error {
 
 	if c.pr.Num < 0 && c.pr.HardenedNonPRRefCheckout {
 		return w.checkoutNonPRRef(logger, c, targetRef)
