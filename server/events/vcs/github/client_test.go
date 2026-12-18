@@ -1180,6 +1180,15 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
 				IsMergeable: true,
 			},
 		},
+		{
+			"blocked",
+			"ruleset-workflow-passed-in-inaccessible-repo.json",
+			`"APPROVED"`,
+			models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
+			},
+		},
 		// Ruleset-enforced required reviewer approvals (reviewDecision is null when rulesets control reviews)
 		{
 			"blocked",

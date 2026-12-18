@@ -873,7 +873,7 @@ func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun, 
 	return false
 }
 
-func (g *Client) ExpectedWorkflowPassed(expectedWorkflow WorkflowFileReference, checkRuns []CheckRun) (bool, error) {
+func (g *Client) ExpectedWorkflowPassed(logger logging.SimpleLogging, expectedWorkflow WorkflowFileReference, checkRuns []CheckRun) (bool, error) {
 	// If there's no WorkflowRun, we just skip evaluation for given CheckSuite.
 	// If there is WorkflowRun, we assume there can be multiple checkSuites with the given name,
 	// so we retrieve the latest checkRun and evaluate and return the status of the latest CheckSuite.
@@ -885,7 +885,8 @@ func (g *Client) ExpectedWorkflowPassed(expectedWorkflow WorkflowFileReference, 
 		}
 		match, err := g.WorkflowRunMatchesWorkflowFileReference(*checkRun.CheckSuite.WorkflowRun.File, expectedWorkflow)
 		if err != nil {
-			return false, err
+			logger.Warn("cannot tell whether check run %q satisfies required workflow %s, treating it as not satisfying it: %s", checkRun.Name, expectedWorkflow.Path, err)
+			continue
 		}
 		if match {
 			if checkRun.CheckSuite.WorkflowRun.RunNumber > latestCheckSuiteNumber {
@@ -941,7 +942,7 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
 		}
 	}
 	for _, requiredWorkflow := range requiredWorkflows {
-		passed, err := g.ExpectedWorkflowPassed(requiredWorkflow, checkRuns)
+		passed, err := g.ExpectedWorkflowPassed(logger, requiredWorkflow, checkRuns)
 		if err != nil {
 			return false, err
 		}
