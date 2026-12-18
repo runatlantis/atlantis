@@ -864,9 +864,9 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectsByCfg(ctx *command.Contex
 	var unlockFn func()
 	var err error
 	if cmdName.IsInspection() {
-		unlockFn, err = p.WorkingDirLocker.TryLockCheckout(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, workspace, cmdName, metadata)
+		unlockFn, err = p.WorkingDirLocker.TryLockCheckout(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, workspace, cmdName, metadata)
 	} else {
-		unlockFn, err = p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, workspace, DefaultRepoRelDir, "", cmdName, metadata)
+		unlockFn, err = p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, workspace, DefaultRepoRelDir, "", cmdName, metadata)
 	}
 	if err != nil {
 		ctx.Log.Warn("workspace was locked")
@@ -958,7 +958,7 @@ func (p *DefaultProjectCommandBuilder) buildAllCommandsByCfg(ctx *command.Contex
 	// Need to lock the workspace we're about to clone to.
 	workspace := DefaultWorkspace
 
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, workspace, DefaultRepoRelDir, "", cmdName, WorkingDirLockMetadataForPull(ctx.Pull))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, workspace, DefaultRepoRelDir, "", cmdName, WorkingDirLockMetadataForPull(ctx.Pull))
 	if err != nil {
 		ctx.Log.Warn("workspace was locked")
 		return nil, err
@@ -1046,7 +1046,7 @@ func (p *DefaultProjectCommandBuilder) buildProjectPlanCommand(ctx *command.Cont
 	var pcc []command.ProjectContext
 
 	ctx.Log.Debug("building plan command")
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, workspace, DefaultRepoRelDir, cmd.ProjectName, cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, workspace, DefaultRepoRelDir, cmd.ProjectName, cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
 	if err != nil {
 		return pcc, err
 	}
@@ -1379,7 +1379,7 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *comman
 	if commentCmd.Name == command.Apply {
 		hasActivePlan := false
 		if p.WorkingDirLocker != nil {
-			hasActivePlan = p.WorkingDirLocker.HasCommandLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, command.Plan)
+			hasActivePlan = p.WorkingDirLocker.HasCommandLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, command.Plan)
 		}
 		if err := ValidatePlansForApplyWithActivePlan(ctx, plans, hasActivePlan); err != nil {
 			return nil, err
@@ -1389,7 +1389,7 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *comman
 	var cmds []command.ProjectContext
 	for _, plan := range plans {
 		// Lock all the directories we need to run the command in
-		unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, plan.Workspace, plan.RepoRelDir, plan.ProjectName, commentCmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
+		unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, plan.Workspace, plan.RepoRelDir, plan.ProjectName, commentCmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
 		if err != nil {
 			return nil, err
 		}
@@ -1645,7 +1645,7 @@ func (p *DefaultProjectCommandBuilder) buildProjectCommand(ctx *command.Context,
 	var repoDir string
 	var err error
 	if cmd.Name.IsInspection() {
-		unlock, lockErr := p.WorkingDirLocker.TryLockCheckout(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
+		unlock, lockErr := p.WorkingDirLocker.TryLockCheckout(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, DefaultWorkspace, cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
 		if lockErr != nil {
 			return nil, lockErr
 		}
@@ -1683,7 +1683,7 @@ func (p *DefaultProjectCommandBuilder) buildProjectCommand(ctx *command.Context,
 	}
 
 	if !cmd.Name.IsInspection() {
-		unlock, lockErr := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, workspace, DefaultRepoRelDir, cmd.ProjectName, cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
+		unlock, lockErr := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, workspace, DefaultRepoRelDir, cmd.ProjectName, cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
 		if lockErr != nil {
 			return projCtx, lockErr
 		}

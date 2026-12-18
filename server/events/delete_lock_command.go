@@ -4,7 +4,10 @@
 package events
 
 import (
+	"fmt"
 	"strings"
+
+	"github.com/runatlantis/atlantis/server/events/command"
 
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
@@ -23,6 +26,9 @@ type DeleteLockCommand interface {
 
 // DefaultDeleteLockCommand deletes a specific lock after a request from the LocksController.
 type DefaultDeleteLockCommand struct {
+	Execution *ExecutionCoordinator
+	// DeleteSavedPlans removes all local plans for a durable unlock, even without project locks.
+	DeleteSavedPlans func(models.Repo, int) error
 	Locker           locking.Locker
 	WorkingDir       WorkingDir
 	WorkingDirLocker WorkingDirLocker
@@ -32,7 +38,38 @@ type DefaultDeleteLockCommand struct {
 
 // DeleteLock handles deleting the lock at id
 func (l *DefaultDeleteLockCommand) DeleteLock(logger logging.SimpleLogging, id string) (*models.ProjectLock, error) {
-	lock, err := l.Locker.Unlock(id)
+	var lock *models.ProjectLock
+	var err error
+	if l.Execution != nil {
+		existing, e := l.Locker.GetLock(id)
+		if e != nil || existing == nil {
+			return existing, e
+		}
+		if existing.Pull.Num < 0 {
+			id := "{job-id}"
+			if reader, ok := l.Execution.Store.(interface {
+				RecoveryJob(models.Repo, int) (string, error)
+			}); ok {
+				candidate, err := reader.RecoveryJob(existing.Pull.BaseRepo, existing.Pull.Num)
+				if err != nil {
+					return nil, err
+				}
+				if candidate != "" {
+					id = candidate
+				}
+			}
+			return nil, fmt.Errorf("API invocation reservations require authenticated POST /api/jobs/%s/unlock with a stopped-work attestation", id)
+		}
+		ctx := &command.Context{Pull: existing.Pull, Log: logger}
+		release, e := l.Execution.Acquire(ctx, command.Unlock)
+		if e != nil {
+			return nil, e
+		}
+		defer release()
+		lock, err = l.Locker.UnlockIfOwnedByPull(ctx.Pull.BaseRepo, existing.Project, existing.Workspace, ctx.Pull.Num)
+	} else {
+		lock, err = l.Locker.Unlock(id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -57,19 +94,30 @@ func (l *DefaultDeleteLockCommand) DeleteLock(logger logging.SimpleLogging, id s
 
 // DeleteLocksByPull handles deleting all locks for the pull request
 func (l *DefaultDeleteLockCommand) DeleteLocksByPull(logger logging.SimpleLogging, repo models.Repo, pullNum int) (int, error) {
+	if l.Execution != nil {
+		pull := models.PullRequest{Num: pullNum, BaseRepo: repo, Execution: repo.Execution}
+		if err := l.Execution.Store.DiscardPlans(pull); err != nil {
+			return 0, fmt.Errorf("discarding plans: %w", err)
+		}
+	}
+	if l.DeleteSavedPlans != nil {
+		if err := l.DeleteSavedPlans(repo, pullNum); err != nil {
+			return 0, fmt.Errorf("deleting saved plans: %w", err)
+		}
+	}
+
 	locks, err := l.Locker.UnlockByPull(repo, pullNum)
 	numLocks := len(locks)
 	if err != nil {
 		return numLocks, err
 	}
 
-	for i := range numLocks {
-		lock := locks[i]
-
-		err := l.WorkingDir.DeletePlan(logger, lock.Pull.BaseRepo, lock.Pull, lock.Workspace, lock.Project.Path, lock.Project.ProjectName)
-		if err != nil {
-			logger.Warn("Failed to delete plan: %s", err)
-			return numLocks, err
+	if l.DeleteSavedPlans == nil {
+		for _, lock := range locks {
+			if err := l.WorkingDir.DeletePlan(logger, lock.Pull.BaseRepo, lock.Pull, lock.Workspace, lock.Project.Path, lock.Project.ProjectName); err != nil {
+				logger.Warn("Failed to delete plan: %s", err)
+				return numLocks, err
+			}
 		}
 	}
 
@@ -77,8 +125,8 @@ func (l *DefaultDeleteLockCommand) DeleteLocksByPull(logger logging.SimpleLoggin
 	// locks were found locally. Locks can be cleaned via other paths (manual
 	// unlock, partial failure) which would otherwise leave orphaned S3 plans.
 	if l.PlanStore != nil {
-		if scoped, ok := l.PlanStore.(planstore.RepoScopedPlanStore); ok {
-			if err := scoped.DeleteForPullInRepo(repo, pullNum); err != nil {
+		if _, ok := l.PlanStore.(planstore.RepoScopedPlanStore); ok {
+			if err := planstore.DeleteForPullInRepo(l.PlanStore, repo, pullNum); err != nil {
 				logger.Warn("deleting plans from external store returned an error %s", err)
 			}
 		} else if owner, name, ok := strings.Cut(repo.FullName, "/"); !ok {

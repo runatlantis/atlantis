@@ -18,6 +18,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/metrics/metricstest"
@@ -3012,4 +3013,98 @@ func TestRunCommentCommand_VarFileOutsideAllowlistRejectedForEveryCommand(t *tes
 				Eq("```\nvar file path /etc/passwd is not allowed by the current allowlist: []\n```"), Eq(""))
 		})
 	}
+}
+
+// A durable execution claim that autoplan cannot take is reported like a busy
+// working-directory pull lock in legacy autoplan: failed plan status and a PR
+// comment, with no retry.
+func TestRunAutoplanCommand_DurableClaimRejectionFailsPlan(t *testing.T) {
+	vcsClient := setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := testdata.Pull
+	pull.BaseRepo = testdata.GithubRepo
+	Ok(t, store.AcquireClaim(pull, "running-command", "plan"))
+
+	ch.RunAutoplanCommand(testdata.GithubRepo, testdata.GithubRepo, pull, testdata.User)
+
+	projectCommandBuilder.VerifyWasCalled(Never()).BuildAutoplanCommands(Any[*command.Context]())
+	commitUpdater.VerifyWasCalledOnce().UpdateCombined(
+		Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Any[models.PullRequest](), Eq(models.FailedCommitStatus), Eq(command.Plan))
+	_, _, _, comment, _ := vcsClient.VerifyWasCalledOnce().CreateComment(
+		Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(pull.Num), Any[string](), Eq("plan")).GetCapturedArguments()
+	Assert(t, strings.Contains(comment, "Plan Error"), "got: %s", comment)
+	Assert(t, strings.Contains(comment, `is currently locked by "plan"`), "got: %s", comment)
+}
+
+type recordingCommentRunner struct{ runs int }
+
+func (r *recordingCommentRunner) Run(*command.Context, *events.CommentCommand) { r.runs++ }
+
+func TestRunCommentCommand_DurableUnlockRunsHooksUnderClaim(t *testing.T) {
+	setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	competing := models.PullRequest{BaseRepo: testdata.GithubRepo, Num: testdata.Pull.Num, Execution: &models.Execution{ID: "next"}}
+	claimed := func() bool { return errors.Is(store.AcquireClaim(competing, "next", "plan"), db.ErrExecutionBusy) }
+	var preHookClaimed, postHookClaimed bool
+	When(preWorkflowHooksCommandRunner.RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]())).
+		Then(func([]Param) ReturnValues { preHookClaimed = claimed(); return ReturnValues{nil} })
+	When(postWorkflowHooksCommandRunner.(*mocks.MockPostWorkflowHooksCommandRunner).RunPostHooks(Any[*command.Context](), Any[*events.CommentCommand]())).
+		Then(func([]Param) ReturnValues { postHookClaimed = claimed(); return ReturnValues{nil} })
+
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num, &events.CommentCommand{Name: command.Unlock})
+
+	Assert(t, preHookClaimed, "pre-workflow hooks ran without the unlock claim")
+	Assert(t, postHookClaimed, "post-workflow hooks ran without the unlock claim")
+	deleteLockCommand.VerifyWasCalledOnce().DeleteLocksByPull(Any[logging.SimpleLogging](), Any[models.Repo](), Eq(testdata.Pull.Num))
+	Ok(t, store.AcquireClaim(competing, "next", "plan"))
+	Ok(t, store.ReleaseClaim(competing))
+}
+
+func TestRunCommentCommand_DurableUnlockStopsOnPreHookFailure(t *testing.T) {
+	setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	ch.FailOnPreWorkflowHookError = true
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	When(preWorkflowHooksCommandRunner.RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]())).ThenReturn(errors.New("hook failed"))
+
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num, &events.CommentCommand{Name: command.Unlock})
+
+	deleteLockCommand.VerifyWasCalled(Never()).DeleteLocksByPull(Any[logging.SimpleLogging](), Any[models.Repo](), Any[int]())
+	competing := models.PullRequest{BaseRepo: testdata.GithubRepo, Num: testdata.Pull.Num, Execution: &models.Execution{ID: "next"}}
+	Ok(t, store.AcquireClaim(competing, "next", "plan"))
+	Ok(t, store.ReleaseClaim(competing))
+}
+
+func TestRunCommentCommand_DurableCancelSkipsHooks(t *testing.T) {
+	setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	cancel := &recordingCommentRunner{}
+	ch.CommentCommandRunnerByCmd[command.Cancel] = cancel
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num, &events.CommentCommand{Name: command.Cancel})
+	Equals(t, 1, cancel.runs)
+	preWorkflowHooksCommandRunner.(*mocks.MockPreWorkflowHooksCommandRunner).VerifyWasCalled(Never()).RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]())
+	postWorkflowHooksCommandRunner.(*mocks.MockPostWorkflowHooksCommandRunner).VerifyWasCalled(Never()).RunPostHooks(Any[*command.Context](), Any[*events.CommentCommand]())
 }

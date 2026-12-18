@@ -57,9 +57,9 @@ func (w *DefaultPreWorkflowHooksCommandRunner) RunPreHooks(ctx *command.Context,
 	var unlockFn func()
 	var err error
 	if cmd.Name.IsInspection() {
-		unlockFn, err = w.WorkingDirLocker.TryLockCheckout(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, cmd.Name, metadata)
+		unlockFn, err = w.WorkingDirLocker.TryLockCheckout(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, DefaultWorkspace, cmd.Name, metadata)
 	} else {
-		unlockFn, err = w.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, DefaultRepoRelDir, "", cmd.Name, metadata)
+		unlockFn, err = w.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, DefaultWorkspace, DefaultRepoRelDir, "", cmd.Name, metadata)
 	}
 	if err != nil {
 		return err
