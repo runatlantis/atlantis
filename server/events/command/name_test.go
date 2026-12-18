@@ -66,7 +66,7 @@ func TestName_DefaultUsage(t *testing.T) {
 		{command.ApprovePolicies, "approve_policies"},
 		{command.Version, "version"},
 		{command.Import, "import ADDRESS ID"},
-		{command.State, "state [rm ADDRESS...]"},
+		{command.State, "state [rm ADDRESS... | list [ADDRESS...] | show ADDRESS]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.c.String(), func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestName_SubCommands(t *testing.T) {
 		{c: command.ApprovePolicies},
 		{c: command.Version},
 		{c: command.Import},
-		{c: command.State, want: []string{"rm"}},
+		{c: command.State, want: []string{"rm", "list", "show"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.c.String(), func(t *testing.T) {
