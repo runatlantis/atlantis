@@ -2,7 +2,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "devDependencies": {
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.0",
     "@types/node": "26.6.12",
     "@vueuse/core": "15.1.0",
     "esbuild": "0.28.2",
