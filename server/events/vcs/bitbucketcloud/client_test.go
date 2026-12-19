@@ -668,3 +668,66 @@ func TestClient_HidePRComments(t *testing.T) {
 	Ok(t, err)
 	Equals(t, 2, called)
 }
+
+// Bitbucket Cloud returns 202 Accepted from the merge endpoint when the
+// destination branch has an active merge queue, or when a synchronous merge
+// takes longer than the timeout. That must count as a successful merge,
+// not an "Automerging failed" error.
+func TestClient_MergePull_Accepts202(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	mergeURL := "/2.0/repositories/owner/repo/pullrequests/1/merge"
+	var serverURL string
+
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI == mergeURL && r.Method == http.MethodPost {
+			// Bitbucket answers 202 with a polling link to the task-status API.
+			w.Header().Set("Location", serverURL+"/2.0/repositories/owner/repo/pullrequests/1/merge/tasks/123")
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		t.Errorf("got unexpected request at %q", r.RequestURI)
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer testServer.Close()
+
+	serverURL = testServer.URL
+
+	client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
+	client.BaseURL = testServer.URL
+
+	err := client.MergePull(logger, models.PullRequest{
+		Num:      1,
+		BaseRepo: models.Repo{FullName: "owner/repo"},
+	}, models.PullRequestOptions{})
+	Ok(t, err)
+}
+
+// A non-2xx merge response other than 202 must still surface as an error.
+func TestClient_MergePull_RejectsServerError(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	mergeURL := "/2.0/repositories/owner/repo/pullrequests/1/merge"
+
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI == mergeURL && r.Method == http.MethodPost {
+			http.Error(w, "merge conflict", http.StatusConflict)
+			return
+		}
+		t.Errorf("got unexpected request at %q", r.RequestURI)
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer testServer.Close()
+
+	client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
+	client.BaseURL = testServer.URL
+
+	err := client.MergePull(logger, models.PullRequest{
+		Num:      1,
+		BaseRepo: models.Repo{FullName: "owner/repo"},
+	}, models.PullRequestOptions{})
+	if err == nil {
+		t.Fatal("expected MergePull to fail on a 409 response, got nil error")
+	}
+	if !strings.Contains(err.Error(), "409") {
+		t.Fatalf("expected error to mention status code 409, got: %v", err)
+	}
+}
