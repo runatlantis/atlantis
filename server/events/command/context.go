@@ -98,6 +98,12 @@ type Context struct {
 	// TeamAllowlistChecker is used to check authorization on a project-level
 	TeamAllowlistChecker TeamAllowlistChecker
 
+	// Automerge merges the pull request after a successful apply. The apply
+	// command sets it instead of merging at once: the command runner calls it
+	// after the post-workflow hooks, so the hooks run before the pull request
+	// is closed. Nil if the pull request is not to be merged.
+	Automerge func()
+
 	// Set true if there were any errors during the command execution
 	CommandHasErrors bool
 

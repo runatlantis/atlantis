@@ -31,6 +31,11 @@ repos:
           commands: plan, apply
 ```
 
+## Automerge
+
+With [automerging](automerging.md), the hooks of the `apply` command run before
+Atlantis merges the pull request: the pull request is still open while they run.
+
 ## Use Cases
 
 ### Cost estimation reporting

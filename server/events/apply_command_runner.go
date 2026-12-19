@@ -298,7 +298,21 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 				return
 			}
 		}
-		a.autoMerger.automerge(ctx, pullStatus, a.autoMerger.deleteSourceBranchOnMergeEnabled(projectCmds), cmd.AutoMergeMethod)
+		deleteSourceBranchOnMerge := a.autoMerger.deleteSourceBranchOnMergeEnabled(projectCmds)
+		// Merged by the command runner after the post-workflow hooks (see command.Context.Automerge).
+		// A commit can be pushed while the hooks run: check the live head again before merging.
+		ctx.Automerge = func() {
+			livePull, err := a.refreshLivePullIdentity(ctx)
+			if err != nil {
+				ctx.Log.Err("fetching live pull request before automerge: %s", err)
+				return
+			}
+			if err := pullStatusFreshnessError(applyPullWithLiveIdentity(pull, livePull), pullStatus.Pull, "recorded apply status"); err != nil {
+				ctx.Log.Warn("not automerging because %s", err)
+				return
+			}
+			a.autoMerger.automerge(ctx, pullStatus, deleteSourceBranchOnMerge, cmd.AutoMergeMethod)
+		}
 	}
 }
 
