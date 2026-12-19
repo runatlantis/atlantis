@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,6 +24,10 @@ import (
 func newTestClientForTofu(t *testing.T, downloadsAllowed bool) *tfclient.DefaultClient {
 	t.Helper()
 	RegisterMockTestingT(t)
+	// NewClient looks up the distribution binary in $PATH and runs it with
+	// `version`. Point PATH at an empty directory so these tests never depend
+	// on whatever terraform (or tfenv shim) is installed on the host.
+	t.Setenv("PATH", t.TempDir())
 	_, binDir, cacheDir := mkSubDirs(t)
 	projectCmdOutputHandler := jobmocks.NewMockProjectCommandOutputHandler()
 	mockDownloader := mocks.NewMockDownloader()
@@ -35,6 +40,20 @@ func newTestClientForTofu(t *testing.T, downloadsAllowed bool) *tfclient.Default
 	)
 	Ok(t, err)
 	return c
+}
+
+// Test that the helper ignores a broken terraform binary on the host's PATH.
+func TestNewTestClientForTofu_IgnoresHostTerraform(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the fake terraform binary")
+	}
+	brokenDir := t.TempDir()
+	writeFile(t, brokenDir, "terraform", "#!/bin/sh\nexit 1\n")
+	Ok(t, os.Chmod(filepath.Join(brokenDir, "terraform"), 0700)) // #nosec G302 -- test script must be executable
+	t.Setenv("PATH", brokenDir)
+
+	c := newTestClientForTofu(t, false)
+	Equals(t, "1.0.0", c.DefaultVersion().String())
 }
 
 func logger(t *testing.T) logging.SimpleLogging {
