@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,15 @@ const workingDirPrefix = "repos"
 const prSourceRemote = "source"
 
 var errInvalidManagedPath = errors.New("invalid managed path")
+
+// credentialURLPattern matches the userinfo part of a URL so git output
+// that echoes a clone URL cannot leak embedded credentials into errors
+// surfaced to pull request comments.
+var credentialURLPattern = regexp.MustCompile(`://[^@\s/]+@`)
+
+func redactCredentials(output string) string {
+	return credentialURLPattern.ReplaceAllString(output, "://***@")
+}
 
 // gitLocks holds per-clone-dir locks: "repo-lock/<cloneDir>" -> *sync.RWMutex (read for steps, write for clone/reset/merge), "ref-lock/<cloneDir>" -> *sync.Mutex (serialize fetch).
 var gitLocks sync.Map
@@ -61,10 +71,10 @@ type WorkingDir interface {
 	// When autoplanWhenModified patterns are provided, only divergence affecting
 	// files matching those patterns is considered. When patterns are empty,
 	// any divergence is reported.
-	HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool
+	HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) (bool, error)
 	// HasDivergedFromPullHead checks if the pull request head has diverged from
 	// the base branch.
-	HasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool
+	HasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) (bool, error)
 	// GetDivergedFiles returns the files changed on the base branch since the
 	// current checkout. When merge checkout is disabled there is no divergence
 	// check, so this returns no files and no error.
@@ -314,14 +324,21 @@ func (w *FileWorkspace) recheckDiverged(logger logging.SimpleLogging, p models.P
 		}
 	}
 
-	return w.hasDiverged(logger, cloneDir)
+	diverged, err := w.hasDiverged(logger, cloneDir)
+	if err != nil {
+		// Prefer assuming divergence for safety: the merge attempt that
+		// follows surfaces the underlying git error.
+		logger.Warn("HasDiverged: divergence check has failed, assuming divergence: %s", err)
+		return true
+	}
+	return diverged
 }
 
-func (w *FileWorkspace) HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool {
+func (w *FileWorkspace) HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) (bool, error) {
 	logger.Debug("HasDiverged: starting divergence check in %s", cloneDir)
 	if !w.CheckoutMerge {
 		logger.Debug("HasDiverged: CheckoutMerge is false, skipping divergence check")
-		return false
+		return false, nil
 	}
 
 	// Hold repo read lock and ref lock for the full duration (fetch + status) so we don't race with
@@ -338,11 +355,11 @@ func (w *FileWorkspace) HasDiverged(logger logging.SimpleLogging, cloneDir strin
 	return w.hasDiverged(logger, cloneDir)
 }
 
-func (w *FileWorkspace) HasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool {
+func (w *FileWorkspace) HasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) (bool, error) {
 	logger.Debug("HasDivergedFromPullHead: starting divergence check in %s", cloneDir)
 	if !w.CheckoutMerge {
 		logger.Debug("HasDivergedFromPullHead: CheckoutMerge is false, skipping divergence check")
-		return false
+		return false, nil
 	}
 
 	unlockGitReadLock := w.gitReadLock(cloneDir)
@@ -391,14 +408,14 @@ func (w *FileWorkspace) GetDivergedFilesFromPullHead(logger logging.SimpleLoggin
 
 // hasDiverged runs fetch and git status to detect divergence. Caller must hold
 // gitRefLock(cloneDir) and gitReadLock(cloneDir) (or the write lock).
-func (w *FileWorkspace) hasDiverged(logger logging.SimpleLogging, cloneDir string) bool {
+func (w *FileWorkspace) hasDiverged(logger logging.SimpleLogging, cloneDir string) (bool, error) {
 	logger.Debug("HasDiverged: running git fetch in %s", cloneDir)
 	cmd := exec.Command("git", "fetch")
 	cmd.Dir = cloneDir
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		logger.Warn("HasDiverged: fetching repo has failed: %s", string(output))
-		return true
+		return false, fmt.Errorf("fetching repo: %w: %s", err, redactCredentials(strings.TrimSpace(string(output))))
 	}
 	logger.Debug("HasDiverged: git fetch completed successfully")
 
@@ -408,15 +425,15 @@ func (w *FileWorkspace) hasDiverged(logger logging.SimpleLogging, cloneDir strin
 	outputStatusUno, err := statusUnoCmd.CombinedOutput()
 	if err != nil {
 		logger.Warn("getting repo status has failed: %s", string(outputStatusUno))
-		return true
+		return false, fmt.Errorf("getting repo status: %w: %s", err, redactCredentials(strings.TrimSpace(string(outputStatusUno))))
 	}
 	logger.Debug("HasDiverged: git status output: %s", string(outputStatusUno))
 	hasDiverged := strings.Contains(string(outputStatusUno), "have diverged")
 	logger.Debug("HasDiverged: result=%t", hasDiverged)
-	return hasDiverged
+	return hasDiverged, nil
 }
 
-func (w *FileWorkspace) hasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) bool {
+func (w *FileWorkspace) hasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) (bool, error) {
 	if pullRequest.BaseBranch == "" {
 		logger.Debug("HasDiverged: pull request base branch is empty, using git status divergence check")
 		return w.hasDiverged(logger, cloneDir)
@@ -425,29 +442,29 @@ func (w *FileWorkspace) hasDivergedFromPullHead(logger logging.SimpleLogging, cl
 	divergedFiles, err := w.getDivergedFilesFromPullHead(logger, cloneDir, pullRequest)
 	if err != nil {
 		logger.Warn("HasDiverged: getting changed files has failed: %s", err)
-		return true
+		return false, err
 	}
 
 	hasDiverged := len(divergedFiles) > 0
 	logger.Debug("HasDiverged: result=%t", hasDiverged)
-	return hasDiverged
+	return hasDiverged, nil
 }
 
 // hasDivergedForPatterns checks if the base branch has new commits that affect files
 // matching the given when_modified patterns. Caller must hold gitRefLock and gitReadLock.
-func (w *FileWorkspace) hasDivergedForPatterns(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest, getDivergedFiles func(logging.SimpleLogging, string, models.PullRequest) ([]string, error)) bool {
+func (w *FileWorkspace) hasDivergedForPatterns(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest, getDivergedFiles func(logging.SimpleLogging, string, models.PullRequest) ([]string, error)) (bool, error) {
 	logger.Debug("HasDiverged: running targeted divergence check for project %s with %d patterns",
 		projectPath, len(autoplanWhenModified))
 
 	nonEmptyChangedFiles, err := getDivergedFiles(logger, cloneDir, pullRequest)
 	if err != nil {
 		logger.Warn("HasDiverged: getting changed files has failed: %s", err)
-		return true
+		return false, err
 	}
 
 	if len(nonEmptyChangedFiles) == 0 {
 		logger.Debug("HasDiverged: no changed files found in divergent commits")
-		return false
+		return false, nil
 	}
 
 	logger.Debug("HasDiverged: found %d changed files in divergent commits", len(nonEmptyChangedFiles))
@@ -472,7 +489,7 @@ func (w *FileWorkspace) hasDivergedForPatterns(logger logging.SimpleLogging, clo
 	pm, err := patternmatcher.New(whenModifiedRelToRepoRoot)
 	if err != nil {
 		logger.Warn("HasDiverged: creating pattern matcher has failed: %s", err)
-		return true
+		return false, fmt.Errorf("creating pattern matcher: %w", err)
 	}
 
 	for _, file := range nonEmptyChangedFiles {
@@ -483,12 +500,12 @@ func (w *FileWorkspace) hasDivergedForPatterns(logger logging.SimpleLogging, clo
 		}
 		if match {
 			logger.Debug("HasDiverged: file %q matched patterns - branch has diverged", file)
-			return true
+			return true, nil
 		}
 	}
 
 	logger.Debug("HasDiverged: no changed files matched the patterns - no divergence")
-	return false
+	return false, nil
 }
 
 func divergedFilesCommandError(action string, err error, output []byte) error {
@@ -496,7 +513,7 @@ func divergedFilesCommandError(action string, err error, output []byte) error {
 	if trimmedOutput == "" {
 		return fmt.Errorf("%s: %w", action, err)
 	}
-	return fmt.Errorf("%s: %w: %s", action, err, trimmedOutput)
+	return fmt.Errorf("%s: %w: %s", action, err, redactCredentials(trimmedOutput))
 }
 
 func (w *FileWorkspace) getDivergedFiles(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error) {
