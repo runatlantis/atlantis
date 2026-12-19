@@ -670,6 +670,23 @@ Each VCS provider supports a different list of emojis:
 
    :::
 
+### `--enable-compact-comments` <Badge text="Experimental" type="warning"/>
+
+See the [compact comments experiment](experiments.md#compact-comments) for limitations and graduation requirements.
+
+Requires `compact-comments` in `experiments`; otherwise, startup fails.
+
+```bash
+atlantis server --experiments=compact-comments --enable-compact-comments
+# or
+ATLANTIS_EXPERIMENTS=compact-comments
+ATLANTIS_ENABLE_COMPACT_COMMENTS=true
+```
+
+Use the compact layout for plan, apply, and policy check comments. Each comment starts with the
+result, the project, the reason for attention, and the next command. The full Terraform output is
+in an expandable section. The layout applies only when `language` is `en`.
+
 ### `--enable-diff-markdown-format`
 
 ```bash
@@ -1300,6 +1317,9 @@ Markdown template overrides may be specified either in individual files, or all 
 override files _must_ have the `.tmpl` extension, otherwise they will not be parsed.
 
 Markdown templates which may have overrides can be found [markdown templates directory](https://github.com/runatlantis/atlantis/tree/main/server/events/templates)
+
+Overrides apply after the [compact comment](experiments.md#compact-comments) templates, so an override replaces
+a compact template that has the same name.
 
 Please be mindful that settings like `--enable-diff-markdown-format` depend on logic defined in the templates. It is
 possible to diverge from expected behavior, if care is not taken when overriding default templates.

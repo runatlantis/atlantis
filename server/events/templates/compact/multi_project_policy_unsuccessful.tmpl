@@ -1,0 +1,18 @@
+{{ define "multiProjectPolicyUnsuccessful" -}}
+## 🛡️ {{ .Command }} needs attention
+
+{{ template "projectTable" (dict "Results" .Results) }}
+{{ template "policyProjectSections" . -}}
+{{ if and (not .DisableApplyAll) (not .PlansDeleted) (gt (len .Results) 0) -}}
+---
+
+### Next step
+
+If all policy exceptions are expected, a policy owner can comment:
+
+```shell
+{{ .ExecutableName }} approve_policies
+```
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}

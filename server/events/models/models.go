@@ -551,6 +551,9 @@ var (
 	rePlanChanges    = regexp.MustCompile(
 		`Plan: (?:(\d+) to import, )?(\d+) to add, (\d+) to change, (\d+) to destroy(?:, (\d+) to forget)?\.`,
 	)
+	reApplyChanges = regexp.MustCompile(
+		`Apply complete! Resources: (?:(\d+) imported, )?(\d+) added, (\d+) changed, (\d+) destroyed(?:, (\d+) forgotten)?\.`,
+	)
 	reNoChanges = regexp.MustCompile(`No changes. (Infrastructure is up-to-date|Your infrastructure matches the configuration).`)
 )
 
@@ -1065,6 +1068,21 @@ func NewPlanSuccessStats(output string) PlanSuccessStats {
 		}
 	}
 
+	return s
+}
+
+// NewApplyStats counts the resources in the "Apply complete!" summary lines of
+// Terraform apply output. Changes is false when the output has no summary line.
+func NewApplyStats(output string) PlanSuccessStats {
+	matches := reApplyChanges.FindAllStringSubmatch(output, -1)
+	s := PlanSuccessStats{Changes: len(matches) > 0}
+	for _, m := range matches {
+		s.Import += parsePlanCount(m[1])
+		s.Add += parsePlanCount(m[2])
+		s.Change += parsePlanCount(m[3])
+		s.Destroy += parsePlanCount(m[4])
+		s.Forget += parsePlanCount(m[5])
+	}
 	return s
 }
 

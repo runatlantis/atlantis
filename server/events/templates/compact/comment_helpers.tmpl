@@ -1,0 +1,90 @@
+{{/* projectLine shows the project, directory, and workspace of a project result. */}}
+{{ define "projectLine" -}}
+{{ if .ProjectName }}**Project:** `{{ .ProjectName }}` · {{ end }}**Directory:** `{{ .RepoRelDir }}` · **Workspace:** `{{ .Workspace }}`
+{{- end }}
+
+{{/* projectSummaryLine is projectLine for a <summary> element, which does not render Markdown. */}}
+{{ define "projectSummaryLine" -}}
+{{ if .ProjectName }}<code>{{ .ProjectName }}</code> · {{ end }}<code>{{ .RepoRelDir }}</code> · <code>{{ .Workspace }}</code>
+{{- end }}
+
+{{/* projectCmd builds a command, for example "atlantis plan -p network". Without a Result, it has no flags. */}}
+{{ define "projectCmd" -}}
+{{ .Exe }} {{ .Verb }}{{ with .Result }} {{ if .ProjectName }}-p {{ .ProjectName }}{{ else }}-d {{ .RepoRelDir }} -w {{ .Workspace }}{{ end }}{{ end }}
+{{- end }}
+
+{{/* retryStep tells how to run a blocked or failed command again. */}}
+{{ define "retryStep" -}}
+#### Next step
+
+{{ if .Blocked }}Resolve the issue above{{ else }}Correct the error{{ end }}, then comment:
+
+```shell
+{{ template "projectCmd" . }}
+```
+{{- end }}
+
+{{/*
+alert starts an alert block. Kind is NOTE, IMPORTANT, WARNING, or CAUTION. VCS hosts without alert
+support get a plain blockquote with a bold title. Write the alert lines after it, each starting
+with "> ".
+*/}}
+{{ define "alert" -}}
+{{ if .Supported }}> [!{{ .Kind }}]{{ else }}> **{{ template "alertTitle" .Kind }}**
+>{{ end }}
+{{- end }}
+
+{{ define "alertTitle" -}}
+{{ if eq . "NOTE" }}ℹ️ Note{{ else if eq . "IMPORTANT" }}❗ Important{{ else if eq . "WARNING" }}⚠️ Warning{{ else }}🛑 Caution{{ end }}
+{{- end }}
+
+{{/* foldOpen and foldClose wrap content in <details>, or in a bold heading when folding is off. */}}
+{{ define "foldOpen" -}}
+{{ if .Fold -}}
+<details>
+<summary>{{ .Summary }}</summary>
+{{- else -}}
+**{{ .Summary }}**
+{{- end }}
+{{- end }}
+
+{{ define "foldClose" -}}
+{{ if . }}
+</details>
+{{- end }}
+{{- end }}
+
+{{ define "resourceCount" -}}
+**{{ . }} {{ if eq . 1 }}resource{{ else }}resources{{ end }}**
+{{- end }}
+
+{{ define "projectCount" -}}
+{{ . }} {{ if eq . 1 }}project{{ else }}projects{{ end }}
+{{- end }}
+
+{{/* changeCounts is the compact resource summary for a table cell, for example "+3 ~4 -2". */}}
+{{ define "changeCounts" -}}
+{{ if .Changes }}`+{{ .Add }} ~{{ .Change }} -{{ .Destroy }}{{ if .Import }} import {{ .Import }}{{ end }}{{ if .Forget }} forget {{ .Forget }}{{ end }}`{{ else }}—{{ end }}
+{{- end }}
+
+{{ define "statusLabel" -}}
+{{ if eq . "review" }}⚠️ Review{{ else if eq . "ready" }}✅ Ready{{ else if eq . "nochanges" }}✅ No changes
+{{- else if eq . "applied" }}✅ Applied{{ else if eq . "passed" }}✅ Passed{{ else if eq . "blocked" }}⛔ Blocked
+{{- else if eq . "failed" }}❌ Failed{{ else }}✅ Succeeded{{ end }}
+{{- end }}
+
+{{/* projectTable lists every project result with its status. Set Changes to add a change column. */}}
+{{ define "projectTable" -}}
+| Project | Directory | Workspace | Result |{{ if .Changes }} Changes |{{ end }}
+|---|---|---|---|{{ if .Changes }}---:|{{ end }}
+{{ range .Results -}}
+| {{ if .ProjectName }}`{{ .ProjectName }}`{{ else }}—{{ end }} | `{{ .RepoRelDir }}` | `{{ .Workspace }}` | {{ template "statusLabel" .Status }} |{{ if $.Changes }} {{ template "changeCounts" .Stats }} |{{ end }}
+{{ end -}}
+{{- end }}
+
+{{/* planHeading is the heading of a single-project plan comment. */}}
+{{ define "planHeading" -}}
+## {{ if eq .Status "review" }}⚠️ {{ .Command }} needs review{{ else if eq .Status "nochanges" }}✅ {{ .Command }} completed: no changes
+{{- else if eq .Status "blocked" }}⛔ {{ .Command }} blocked{{ else if eq .Status "failed" }}❌ {{ .Command }} failed
+{{- else }}✅ {{ .Command }} ready to apply{{ end }}
+{{- end }}

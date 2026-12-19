@@ -1,0 +1,73 @@
+{{/* policyCheckResultsBody renders the policy sets of one project. The policy output folds when the VCS supports it. */}}
+{{ define "policyCheckResultsBody" -}}
+{{ $d := . -}}
+{{ $failed := list }}{{ $warned := list -}}
+{{ range $d.PolicySetResults -}}
+{{ if not .Passed }}{{ $failed = append $failed (printf "`%s`" .PolicySetName) -}}
+{{ else if regexMatch "(?m)^WARN" .PolicyOutput }}{{ $warned = append $warned (printf "`%s`" .PolicySetName) }}{{ end -}}
+{{ end -}}
+{{ if not $d.PolicyCleared -}}
+{{ template "alert" (dict "Kind" "IMPORTANT" "Supported" $d.SupportsAlerts) }}
+> Policy set {{ join ", " $failed }} failed. A policy owner must approve this plan before apply.
+{{ else if $warned -}}
+{{ template "alert" (dict "Kind" "WARNING" "Supported" $d.SupportsAlerts) }}
+> Policy set {{ join ", " $warned }} passed with warnings. Review the warnings before apply.
+{{ else if $failed -}}
+{{ template "alert" (dict "Kind" "NOTE" "Supported" $d.SupportsAlerts) }}
+> Policy set {{ join ", " $failed }} failed, and a policy owner approved it.
+{{ else -}}
+All policy sets passed.
+{{ end }}
+| Policy set | Result | Approvals |
+|---|---|---:|
+{{ range $d.PolicySetResults -}}
+| `{{ .PolicySetName }}` | {{ if not .Passed }}{{ if ge .GetCurApprovals .ReqApprovalCount }}✅ Approved{{ else }}❌ Failed{{ end }} | {{ .GetCurApprovals }}/{{ .ReqApprovalCount }}{{ else if regexMatch "(?m)^WARN" .PolicyOutput }}⚠️ Passed with warnings | —{{ else }}✅ Passed | —{{ end }} |
+{{ end }}
+{{ if eq $d.CommandName "policy_check" -}}
+{{ template "foldOpen" (dict "Fold" $d.SupportsFolding "Summary" "📄 Review policy output") }}
+{{ if ne $d.PreConftestOutput "" }}
+```diff
+{{ $d.PreConftestOutput }}
+```
+{{ end -}}
+{{ template "policyCheck" $d.PolicySetResults }}
+{{- if ne $d.PostConftestOutput "" }}
+```diff
+{{ $d.PostConftestOutput }}
+```
+{{ end -}}
+{{ template "foldClose" $d.SupportsFolding }}
+
+{{ end -}}
+{{ if $d.PolicyCleared -}}
+{{ if not $d.DisableApply -}}
+#### Next step
+
+To apply this plan, comment:
+
+```shell
+{{ $d.ApplyCmd }}
+```
+
+{{ end -}}
+{{ else -}}
+#### Next step
+
+If the policy exception is expected, a policy owner can comment:
+
+```shell
+{{ $d.ApprovePoliciesCmd }}
+```
+
+{{ end -}}
+{{ template "foldOpen" (dict "Fold" $d.SupportsFolding "Summary" "🛠️ Other actions") }}
+
+* To run the policy check again, **plan** this project again by commenting:
+  ```shell
+  {{ $d.RePlanCmd }}
+  ```
+{{ if not $d.DisableRepoLocking -}}
+* To **delete** this plan and lock, click [here]({{ $d.LockURL }})
+{{ end -}}
+{{ template "foldClose" $d.SupportsFolding }}
+{{- end }}

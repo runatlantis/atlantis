@@ -63,6 +63,7 @@ type UserConfig struct {
 	EnableRegExpCmd             bool           `mapstructure:"enable-regexp-cmd"`
 	EnableProfilingAPI          bool           `mapstructure:"enable-profiling-api"`
 	EnableDiffMarkdownFormat    bool           `mapstructure:"enable-diff-markdown-format"`
+	EnableCompactComments       bool           `mapstructure:"enable-compact-comments"`
 	EnableDriftDetection        bool           `mapstructure:"enable-drift-detection"`
 	EnableDriftRemediation      bool           `mapstructure:"enable-drift-remediation"`
 	ExecutableName              string         `mapstructure:"executable-name"`

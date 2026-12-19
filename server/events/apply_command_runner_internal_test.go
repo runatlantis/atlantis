@@ -198,7 +198,7 @@ func newInternalApplyCommandRunner(t *testing.T, database *boltdb.BoltDB, builde
 	vcsClient := &vcs.NotConfiguredVCSClient{Host: models.Github}
 	pullUpdater := &PullUpdater{
 		VCSClient:        vcsClient,
-		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false),
+		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false),
 	}
 	return NewApplyCommandRunner(
 		vcsClient,
@@ -256,7 +256,7 @@ func TestApplyCommandRunner_StaleCommandResultWithEmptyPullStatusDoesNotPublishZ
 	commitUpdater := &recordingApplyStatusUpdater{}
 	pullUpdater := &PullUpdater{
 		VCSClient:        vcsClient,
-		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false),
+		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false),
 	}
 	runner := NewApplyCommandRunner(
 		vcsClient,
@@ -343,7 +343,7 @@ func TestApplyCommandRunner_NoPlanLegacyEmptyIdentityDoesNotPublishZeroZeroSucce
 	commitUpdater := &recordingApplyStatusUpdater{}
 	pullUpdater := &PullUpdater{
 		VCSClient:        vcsClient,
-		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false),
+		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false),
 	}
 	runner := NewApplyCommandRunner(
 		vcsClient,
@@ -415,7 +415,7 @@ func TestApplyCommandRunner_SilencedNoProjectLegacyEmptyIdentityDoesNotPublishZe
 	commitUpdater := &recordingApplyStatusUpdater{}
 	pullUpdater := &PullUpdater{
 		VCSClient:        vcsClient,
-		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false),
+		MarkdownRenderer: NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false),
 	}
 	runner := NewApplyCommandRunner(
 		vcsClient,

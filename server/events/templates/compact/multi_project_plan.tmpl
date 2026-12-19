@@ -1,0 +1,100 @@
+{{ define "multiProjectPlan" -}}
+{{ $review := 0 }}{{ $ready := 0 }}{{ $blocked := 0 }}{{ $failed := 0 -}}
+{{ range .Results -}}
+{{ if eq .Status "review" }}{{ $review = add1 $review -}}
+{{ else if eq .Status "ready" }}{{ $ready = add1 $ready -}}
+{{ else if eq .Status "blocked" }}{{ $blocked = add1 $blocked -}}
+{{ else if eq .Status "failed" }}{{ $failed = add1 $failed }}{{ end -}}
+{{ end -}}
+{{ $attention := add $review $blocked $failed -}}
+{{ if not .Results -}}
+## ℹ️ No projects to plan
+
+Atlantis found no projects to plan in this {{ .VcsRequestType }}.
+{{ else if gt $attention 0 -}}
+## ⚠️ {{ .Command }} completed: {{ template "projectCount" $attention }} {{ if eq $attention 1 }}needs{{ else }}need{{ end }} attention
+
+{{ template "alert" (dict "Kind" "WARNING" "Supported" .SupportsAlerts) }}
+{{ if $failed }}> - **{{ template "projectCount" $failed }}** failed.
+{{ end -}}
+{{ if $blocked }}> - **{{ template "projectCount" $blocked }}** {{ if eq $blocked 1 }}is{{ else }}are{{ end }} blocked by a plan requirement.
+{{ end -}}
+{{ if $review }}> - **{{ template "projectCount" $review }}** {{ if eq $review 1 }}contains{{ else }}contain{{ end }} destructive changes or drift. Review them before applying.
+{{ end -}}
+{{ else if eq .NumPlansWithNoChanges (len .Results) -}}
+## ✅ {{ .Command }} completed: no changes
+
+Terraform found no differences in {{ template "projectCount" (len .Results) }}.
+{{ else -}}
+## ✅ {{ .Command }} ready to apply
+
+All {{ template "projectCount" (len .Results) }} planned successfully.
+{{ end -}}
+{{ if .Results }}
+{{ template "projectTable" (dict "Results" .Results "Changes" true) }}
+{{ $total := 0 }}{{ range .Results }}{{ $total = add $total (len .Rendered) }}{{ end -}}
+{{/*
+Atlantis reopens only one <details> level when it splits a long comment, so large comments do not
+fold projects. 60000 is below the GitHub comment limit of 65536 characters.
+*/ -}}
+{{ $fold := and .SupportsFolding (lt $total 60000) -}}
+{{ range .Results -}}
+{{ if and $.HideUnchangedPlanComments (eq .Status "nochanges") }}{{ continue }}{{ end -}}
+{{/* GitHub does not render alerts inside <details>, so only projects without alerts fold. */ -}}
+{{ if and $fold (or (eq .Status "ready") (eq .Status "nochanges")) -}}
+<details>
+<summary>✅ {{ template "projectSummaryLine" . }} · {{ if eq .Status "ready" }}Review the plan{{ else }}No changes{{ end }}</summary>
+
+{{ .Rendered }}
+
+</details>
+
+{{ else -}}
+---
+
+### {{ template "statusLabel" .Status }} · {{ if .ProjectName }}`{{ .ProjectName }}` · {{ end }}`{{ .RepoRelDir }}` · `{{ .Workspace }}`
+
+{{ .Rendered }}
+{{ if or (eq .Status "blocked") (eq .Status "failed") }}
+{{ template "retryStep" (dict "Blocked" (eq .Status "blocked") "Exe" $.ExecutableName "Verb" "plan" "Result" .) }}
+{{ end }}
+{{ end -}}
+{{ end -}}
+---
+
+{{ template "multiProjectPlanNextStep" (dict "D" . "Attention" (add $blocked $failed) "Applicable" (add $review $ready)) -}}
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}
+
+{{ define "multiProjectPlanNextStep" -}}
+{{ $d := .D -}}
+### Next step
+
+{{ if .Attention -}}
+Resolve the failed and blocked projects before you apply. Then run the plan again:
+
+```shell
+{{ $d.ExecutableName }} plan
+```
+{{ else if $d.PlansDeleted -}}
+Atlantis did not save the plans, because one or more projects failed and automerge requires all plans to pass.
+{{ else if and .Applicable (not $d.DisableApplyAll) -}}
+To apply all plans in this {{ $d.VcsRequestType }}, comment:
+
+```shell
+{{ $d.ExecutableName }} apply
+```
+{{ else -}}
+No action is required.
+{{ end -}}
+{{ if not $d.DisableRepoLocking }}
+{{ template "foldOpen" (dict "Fold" $d.SupportsFolding "Summary" "🛠️ Other actions") }}
+
+* To **delete** all plans and locks from this {{ $d.VcsRequestType }}, comment:
+  ```shell
+  {{ $d.ExecutableName }} unlock
+  ```
+{{ template "foldClose" $d.SupportsFolding }}
+{{ end -}}
+{{- end }}

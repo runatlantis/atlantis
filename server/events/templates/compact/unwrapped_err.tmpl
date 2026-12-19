@@ -1,0 +1,17 @@
+{{ define "unwrappedErr" -}}
+{{ if or (eq .CommandName "plan") (eq .CommandName "apply") -}}
+{{ template "commandError" (dict "D" . "Wrapped" false) }}
+{{ else -}}
+**{{ .Command }} Error**
+```
+{{ .Error }}
+```
+{{- template "lockMetadata" . }}
+{{ if ne .RenderedContext "" -}}
+{{ if or .CommitURL .JobURL .MultipleJobs }}
+
+{{ end -}}
+{{ .RenderedContext }}
+{{ end -}}
+{{ end -}}
+{{ end -}}

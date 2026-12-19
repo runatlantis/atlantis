@@ -1,0 +1,20 @@
+{{ define "multiProjectPolicy" -}}
+## ✅ {{ .Command }} passed
+
+All {{ template "projectCount" (len .Results) }} passed the policy check.
+
+{{ template "projectTable" (dict "Results" .Results) }}
+{{ template "policyProjectSections" . -}}
+{{ if and (not .DisableApplyAll) (not .PlansDeleted) (gt (len .Results) 0) -}}
+---
+
+### Next step
+
+To apply all plans in this {{ .VcsRequestType }}, comment:
+
+```shell
+{{ .ExecutableName }} apply
+```
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}

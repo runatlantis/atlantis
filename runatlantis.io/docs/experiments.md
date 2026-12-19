@@ -39,8 +39,9 @@ Names are lowercase and match exactly. Unknown names, wildcard values, `all`, an
 | [API](api-endpoints.md#main-endpoints) | `api` | Experimental | Plan/apply: v0.19.8+. Experiment gate: unreleased (Main only). | Requires `api`; authenticated commands also require `api-secret` | [ADR 0002](/contributing/adr/0002-api-enhancement-drift-detection.md) | [API development #6162](https://github.com/runatlantis/atlantis/issues/6162) |
 | [Drift detection](api-endpoints.md#drift-detection-and-remediation-alpha) | `drift-detection` | Experimental | Legacy API: v0.45.0+. Experiment gate: unreleased (Main only). | Requires `drift-detection`, `api-secret`, and drift enable flags | [ADR 0002](/contributing/adr/0002-api-enhancement-drift-detection.md) | [Development #7033](https://github.com/runatlantis/atlantis/issues/7033) |
 | [Durable storage](#durable-storage) | `durable-storage` | Experimental | Unreleased (Main only). | Requires `durable-storage` and structured `storage` configuration | [ADR 0005](/contributing/adr/0005-use-durable-storage-with-one-data-model.md) | [Development #7031](https://github.com/runatlantis/atlantis/issues/7031) |
+| [Compact comments](#compact-comments) | `compact-comments` | Experimental | Unreleased (Main only). | Requires `compact-comments` and `enable-compact-comments` | — | [Readability of default comments #7127](https://github.com/runatlantis/atlantis/issues/7127) |
 
-The supported names are `api`, `drift-detection`, and `durable-storage`. API and drift detection permit separate route groups. Durable storage permits the structured storage configuration; it grants no API or drift permission. No current release tag contains this setting.
+The supported names are `api`, `drift-detection`, `durable-storage`, and `compact-comments`. API and drift detection permit separate route groups. Durable storage permits the structured storage configuration; it grants no API or drift permission. No current release tag contains this setting.
 
 API and drift detection share ADR 0002, but have separate tracking issues and graduation criteria. Graduating either one does not make the other stable.
 
@@ -195,3 +196,49 @@ does not migrate state.
 - [ ] Review stable configuration and document remaining operational limits.
 
 Graduation, changing defaults, and removing BoltDB are separate reviewed changes. The experiment implements only part of the SQLite portion of ADR 0005 and is not ready for production use. Track remaining work in [#7031](https://github.com/runatlantis/atlantis/issues/7031).
+
+## Compact comments
+
+The compact layout changes plan, apply, and policy check comments. Each comment starts with:
+
+- the result, as a heading with an emoji,
+- the project, directory, and workspace,
+- an alert that explains a failure, a destructive change, drift, or a policy failure,
+- a summary of the resource counts,
+- the next command to run.
+
+The full Terraform and policy output is in an expandable section. Other commands keep the default layout.
+The layout does not change command behavior, commit statuses, or locks.
+
+### Enable compact comments
+
+```yaml
+experiments: [compact-comments]
+enable-compact-comments: true
+```
+
+Experiment permission alone keeps the default layout. To disable the layout, remove
+`enable-compact-comments` and restart. No data changes, so rollback needs no cleanup.
+
+### Behavior and limits
+
+- The layout applies only when `language` is `en`. Other languages keep their localized templates.
+- GitHub renders alerts such as `> [!WARNING]`. Other VCS hosts get a blockquote with a bold title.
+- Bitbucket and `--disable-markdown-folding` show sections without `<details>` blocks.
+- Files in [`markdown-template-overrides-dir`](server-configuration.md#markdown-template-overrides-dir)
+  override compact templates with the same name.
+- Custom templates can use these project result fields:
+
+  | Field | Description |
+  | --- | --- |
+  | `Status` | `failed`, `blocked`, `review`, `ready`, `nochanges`, `applied`, `passed`, or `success`. |
+  | `Stats` | Resource counts: `Import`, `Add`, `Change`, `Destroy`, `Forget`, and `Changes`. |
+
+  All comment templates also get `SupportsAlerts` and `SupportsFolding`.
+
+### Compact comments graduation checklist
+
+- [x] Reject `enable-compact-comments` without permission at startup. Evidence: `TestValidateExperiments`.
+- [x] Render plan, apply, and policy scenarios with the compact layout. Evidence: `TestRenderCompactComments`.
+- [ ] Add localized compact templates for every supported language.
+- [ ] Agree in [#7127](https://github.com/runatlantis/atlantis/issues/7127) whether the compact layout becomes the default.

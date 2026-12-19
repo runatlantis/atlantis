@@ -1,0 +1,17 @@
+{{ define "approveAllProjects" -}}
+## ✅ Policies approved
+
+A policy owner approved the policies for {{ template "projectCount" (len .Results) }}.
+
+{{ template "projectTable" (dict "Results" .Results) }}
+{{ if not .DisableApplyAll -}}
+### Next step
+
+To apply all plans in this {{ .VcsRequestType }}, comment:
+
+```shell
+{{ .ExecutableName }} apply
+```
+{{ end -}}
+{{ template "log" . -}}
+{{ end }}

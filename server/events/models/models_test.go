@@ -1491,6 +1491,47 @@ func TestPlanSuccessStats(t *testing.T) {
 	}
 }
 
+func TestNewApplyStats(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		output string
+		exp    models.PlanSuccessStats
+	}{
+		{"empty output", "", models.PlanSuccessStats{}},
+		{"no summary line", "Error: something failed", models.PlanSuccessStats{}},
+		{
+			"basic",
+			"null_resource.a: Creating...\nApply complete! Resources: 3 added, 4 changed, 0 destroyed.",
+			models.PlanSuccessStats{Changes: true, Add: 3, Change: 4},
+		},
+		{
+			"nothing changed",
+			"Apply complete! Resources: 0 added, 0 changed, 0 destroyed.",
+			models.PlanSuccessStats{Changes: true},
+		},
+		{
+			"imports and forget",
+			"Apply complete! Resources: 2 imported, 1 added, 0 changed, 5 destroyed, 7 forgotten.",
+			models.PlanSuccessStats{Changes: true, Import: 2, Add: 1, Destroy: 5, Forget: 7},
+		},
+		{
+			"multiple units are summed",
+			"Apply complete! Resources: 1 added, 0 changed, 0 destroyed.\n" +
+				"Apply complete! Resources: 2 added, 1 changed, 3 destroyed.",
+			models.PlanSuccessStats{Changes: true, Add: 3, Change: 1, Destroy: 3},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if s := models.NewApplyStats(tt.output); s != tt.exp {
+				t.Errorf("\nexp: %#v\ngot: %#v", tt.exp, s)
+			}
+		})
+	}
+}
+
 func TestDiffMarkdownFormattedTerraformOutput(t *testing.T) {
 	tests := []struct {
 		name  string

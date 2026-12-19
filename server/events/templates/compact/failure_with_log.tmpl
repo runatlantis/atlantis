@@ -1,0 +1,11 @@
+{{ define "failureWithLog" -}}
+{{ if or (eq .CommandName "plan") (eq .CommandName "apply") -}}
+## ⛔ {{ .Command }} blocked
+
+{{ template "failure" . }}
+{{ template "retryStep" (dict "Blocked" true "Exe" .ExecutableName "Verb" .CommandName) }}
+{{ else -}}
+{{ template "failure" . -}}
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}
