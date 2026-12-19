@@ -165,6 +165,26 @@ func AutomergeCommitMsg(pullNum int) string {
 	return fmt.Sprintf("[Atlantis] Automatically merging after successful apply: PR #%d", pullNum)
 }
 
+// projectHeaderLabels are the localized "project:" labels used in plan
+// comment headers, one per embedded template locale: the English default
+// plus the overrides under server/events/templates/i18n/. The project filter
+// in HidePrevCommandComments matches any of them, so a -p run hides previous
+// comments rendered in another language (for example Spanish "proyecto:").
+// When a new locale override is added, add its label here.
+var projectHeaderLabels = []string{"project", "proyecto"}
+
+// ContainsProjectLabel reports whether the lower-cased comment header line
+// names the given project under any embedded locale's label.
+func ContainsProjectLabel(line, project string) bool {
+	project = strings.ToLower(project)
+	for _, label := range projectHeaderLabels {
+		if strings.Contains(line, label+": `"+project+"`") {
+			return true
+		}
+	}
+	return false
+}
+
 /*
 SplitComment splits comment into a slice of comments that are under maxSize.
 - It appends appropriate SepEnd to all comments that have a following comment based on closure type.
