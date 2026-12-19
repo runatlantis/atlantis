@@ -6,6 +6,13 @@
 |---:|---:|---:|---:|---:|
 | 0 | 2 | 1 | 0 | 0 |
 
+<details>
+<summary>➕ Create (1)</summary>
+
+- `aws_sns_topic.alerts`
+
+</details>
+
 ```diff
 Terraform will perform the following actions:
 

@@ -1086,6 +1086,58 @@ func NewApplyStats(output string) PlanSuccessStats {
 	return s
 }
 
+// PlanResourceGroup lists the addresses of the resources that a plan changes with one action.
+type PlanResourceGroup struct {
+	// Action is destroy, replace, forget, update, create, or import.
+	Action    string
+	Addresses []string
+}
+
+// rePlanResource matches the "  # <address> <action>" header that Terraform and OpenTofu print
+// above each resource change. The lazy address group lets "is tainted, so must be replaced" and
+// addresses with spaces, such as `aws_s3_bucket.b["a b"]`, match.
+var rePlanResource = regexp.MustCompile(`(?m)^\s*# (.+?) (?:is tainted, so )?` +
+	`(will be destroyed|must be replaced|will be replaced|will no longer be managed|` +
+	`will be removed from the OpenTofu state|will be forgotten|will be updated in-place|` +
+	`will be created|will be imported)`)
+
+var planResourceActions = map[string]string{
+	"will be destroyed":                       "destroy",
+	"must be replaced":                        "replace",
+	"will be replaced":                        "replace",
+	"will no longer be managed":               "forget",
+	"will be removed from the OpenTofu state": "forget",
+	"will be forgotten":                       "forget",
+	"will be updated in-place":                "update",
+	"will be created":                         "create",
+	"will be imported":                        "import",
+}
+
+// planResourceOrder lists the riskiest actions first.
+var planResourceOrder = []string{"destroy", "replace", "forget", "update", "create", "import"}
+
+// NewPlanResourceGroups groups the resource addresses in plan output by action, riskiest first.
+// It omits actions without resources and data source reads.
+func NewPlanResourceGroups(output string) []PlanResourceGroup {
+	byAction := make(map[string][]string, len(planResourceOrder))
+	for _, m := range rePlanResource.FindAllStringSubmatch(output, -1) {
+		action := planResourceActions[m[2]]
+		byAction[action] = append(byAction[action], m[1])
+	}
+	groups := make([]PlanResourceGroup, 0, len(byAction))
+	for _, action := range planResourceOrder {
+		if addrs := byAction[action]; len(addrs) > 0 {
+			groups = append(groups, PlanResourceGroup{Action: action, Addresses: addrs})
+		}
+	}
+	return groups
+}
+
+// ResourceGroups groups the resource addresses in the plan output by action.
+func (p PlanSuccess) ResourceGroups() []PlanResourceGroup {
+	return NewPlanResourceGroups(p.TerraformOutput)
+}
+
 // parsePlanCount converts a numeric capture group from rePlanChanges into an
 // int. The "to import" group is optional in the regexp, so an empty string is
 // a normal case (no import block) and must produce 0 rather than be treated

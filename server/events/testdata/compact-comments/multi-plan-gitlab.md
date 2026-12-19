@@ -25,6 +25,20 @@
 | 0 | 3 | 4 | **2** | **1** |
 
 <details>
+<summary>🗑️ Destroy (1)</summary>
+
+- `aws_security_group.legacy`
+
+</details>
+
+<details>
+<summary>➕ Create (1)</summary>
+
+- `aws_subnet.private[0]`
+
+</details>
+
+<details>
 <summary>📄 Review the Terraform plan</summary>
 
 ```diff

@@ -26,6 +26,20 @@
 | 0 | 3 | 4 | **2** | **1** |
 
 <details>
+<summary>🗑️ Destroy (1)</summary>
+
+- `aws_security_group.legacy`
+
+</details>
+
+<details>
+<summary>➕ Create (1)</summary>
+
+- `aws_subnet.private[0]`
+
+</details>
+
+<details>
 <summary>📄 Review the Terraform plan</summary>
 
 ```diff
@@ -106,6 +120,13 @@ atlantis plan -p database
 | Import | Add | Change | Destroy | Forget |
 |---:|---:|---:|---:|---:|
 | 0 | 2 | 1 | 0 | 0 |
+
+<details>
+<summary>➕ Create (1)</summary>
+
+- `aws_sns_topic.alerts`
+
+</details>
 
 ```diff
 Terraform will perform the following actions:

@@ -19,6 +19,17 @@ Terraform found no differences between the configuration and the infrastructure.
 | Import | Add | Change | Destroy | Forget |
 |---:|---:|---:|---:|---:|
 | {{ $s.Import }} | {{ $s.Add }} | {{ $s.Change }} | {{ if gt $s.Destroy 0 }}**{{ $s.Destroy }}**{{ else }}0{{ end }} | {{ if gt $s.Forget 0 }}**{{ $s.Forget }}**{{ else }}0{{ end }} |
+{{ range $d.ResourceGroups }}
+{{ $label := "➕ Create" -}}
+{{ if eq .Action "destroy" }}{{ $label = "🗑️ Destroy" }}{{ else if eq .Action "replace" }}{{ $label = "🔄 Replace" -}}
+{{ else if eq .Action "forget" }}{{ $label = "📤 Remove from state" }}{{ else if eq .Action "update" }}{{ $label = "✏️ Update" -}}
+{{ else if eq .Action "import" }}{{ $label = "📥 Import" }}{{ end -}}
+{{ template "foldOpen" (dict "Fold" $d.SupportsFolding "Summary" (printf "%s (%d)" $label (len .Addresses))) }}
+
+{{ range .Addresses }}- `{{ . }}`
+{{ end -}}
+{{ template "foldClose" $d.SupportsFolding }}
+{{ end -}}
 {{ end }}
 {{ if .Wrapped -}}
 <details>

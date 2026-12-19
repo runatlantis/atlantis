@@ -204,7 +204,7 @@ The compact layout changes plan, apply, and policy check comments. Each comment 
 - the result, as a heading with an emoji,
 - the project, directory, and workspace,
 - an alert that explains a failure, a destructive change, drift, or a policy failure,
-- a summary of the resource counts,
+- a summary of the resource counts, and a folded list of the changed resources for each action,
 - the next command to run.
 
 The full Terraform and policy output is in an expandable section. Other commands keep the default layout.
