@@ -601,6 +601,11 @@ func (c *DefaultCommandRunner) RunCommentCommand(baseRepo models.Repo, maybeHead
 	}
 
 	c.PostWorkflowHooksCommandRunner.RunPostHooks(ctx, cmd) // nolint: errcheck
+	// After the hooks: merging closes the pull request, and its cleanup deletes
+	// the clone the hooks run in.
+	if ctx.Automerge != nil {
+		ctx.Automerge()
+	}
 }
 
 func (c *DefaultCommandRunner) getGithubData(logger logging.SimpleLogging, baseRepo models.Repo, pullNum int) (models.PullRequest, models.Repo, error) {

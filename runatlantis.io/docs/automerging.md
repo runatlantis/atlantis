@@ -84,6 +84,12 @@ autoplan. Then I will be able to apply both plans.
 If multiple projects/dirs/workspaces are configured to be planned automatically,
 then they should all be applied before Atlantis automatically merges the PR.
 
+## Post Workflow Hooks
+
+Atlantis merges the pull request after the [post workflow hooks](post-workflow-hooks.md)
+of the `apply` command have run. The hooks still see the pull request open,
+and with `delete_source_branch_on_merge` its source branch still exists while they run.
+
 ## Permissions
 
 The Atlantis VCS user must have the ability to merge pull requests.

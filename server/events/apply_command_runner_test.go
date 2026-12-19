@@ -956,6 +956,9 @@ func TestApplyCommandRunner_AutomergeSucceedsWhenReturnedPullStatusMatchesLiveHe
 
 	applyCommandRunner.Run(ctx, cmd)
 
+	vcsClient.VerifyWasCalled(Never()).MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
+	Assert(t, ctx.Automerge != nil, "expected apply to leave the merge to the command runner")
+	ctx.Automerge()
 	vcsClient.VerifyWasCalledOnce().MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
 }
 
@@ -994,7 +997,54 @@ func TestApplyCommandRunner_RefetchesLiveIdentityBeforeAutomerge(t *testing.T) {
 	applyCommandRunner.Run(ctx, cmd)
 
 	Equals(t, 2, fetcher.calls)
+	vcsClient.VerifyWasCalled(Never()).MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
+	Assert(t, ctx.Automerge != nil, "expected apply to leave the merge to the command runner")
+	ctx.Automerge()
 	vcsClient.VerifyWasCalledOnce().MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
+}
+
+// The merge runs after the post-workflow hooks: a commit pushed meanwhile must
+// not be merged, Atlantis never applied it.
+func TestApplyCommandRunner_NoAutomergeWhenHeadChangesBeforeMerge(t *testing.T) {
+	database := newTestBoltDB(t)
+	head := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	livePull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num, HeadCommit: head, BaseBranch: "main"}
+	pushedPull := livePull
+	pushedPull.HeadCommit = "cccccccccccccccccccccccccccccccccccccccc"
+	fetcher := &sequenceLivePullIdentityFetcher{identities: []models.PullRequest{livePull, livePull, pushedPull}}
+	vcsClient := setup(t, func(tc *TestConfig) {
+		tc.database = database
+		tc.livePullHeadFetcher = fetcher
+	})
+	autoMerger.GlobalAutomerge = true
+	defer func() { autoMerger.GlobalAutomerge = false }()
+	cmd := &events.CommentCommand{Name: command.Apply, ProjectName: "projA"}
+	ctx := &command.Context{
+		User:     testdata.User,
+		Log:      logging.NewNoopLogger(t),
+		Scope:    metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"),
+		Pull:     livePull,
+		HeadRepo: testdata.GithubRepo,
+		Trigger:  command.CommentTrigger,
+	}
+	projectCtx := command.ProjectContext{
+		CommandName:       command.Apply,
+		RepoRelDir:        "dirA",
+		Workspace:         events.DefaultWorkspace,
+		ProjectName:       "projA",
+		AutomergeEnabled:  true,
+		ProjectPlanStatus: models.PlannedPlanStatus,
+		Pull:              livePull,
+	}
+	When(projectCommandBuilder.BuildApplyCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{projectCtx}, nil)
+	When(projectCommandRunner.Apply(projectCtx)).ThenReturn(command.ProjectCommandOutput{ApplySuccess: "applied"})
+
+	applyCommandRunner.Run(ctx, cmd)
+	Assert(t, ctx.Automerge != nil, "expected apply to leave the merge to the command runner")
+	ctx.Automerge()
+
+	Equals(t, 3, fetcher.calls)
+	vcsClient.VerifyWasCalled(Never()).MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
 }
 
 func TestApplyCommandRunner_AutomergeStillSucceedsWhenLiveIdentityUnchangedAfterApply(t *testing.T) {
@@ -1032,6 +1082,9 @@ func TestApplyCommandRunner_AutomergeStillSucceedsWhenLiveIdentityUnchangedAfter
 	applyCommandRunner.Run(ctx, cmd)
 
 	Assert(t, !ctx.CommandHasErrors, "expected unchanged live identity apply to succeed")
+	vcsClient.VerifyWasCalled(Never()).MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
+	Assert(t, ctx.Automerge != nil, "expected apply to leave the merge to the command runner")
+	ctx.Automerge()
 	vcsClient.VerifyWasCalledOnce().MergePull(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.PullRequestOptions]())
 }
 
