@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -358,67 +359,68 @@ func TestHighConcurrencyStress(t *testing.T) {
 		t.Skip("Skipping stress test in short mode")
 	}
 
-	logger := logging.NewNoopLogger(t)
-	prjCmdOutputChan := make(chan *jobs.ProjectCmdOutputLine)
-	handler := jobs.NewAsyncProjectCommandOutputHandler(prjCmdOutputChan, logger)
+	synctest.Test(t, func(t *testing.T) {
+		const numWorkers = 20
+		const messagesPerRound = 4
 
-	// Start the handler
-	go handler.Handle()
+		logger := logging.NewNoopLogger(t)
+		prjCmdOutputChan := make(chan *jobs.ProjectCmdOutputLine)
+		handler := jobs.NewAsyncProjectCommandOutputHandler(prjCmdOutputChan, logger).(*jobs.AsyncProjectCommandOutputHandler)
 
-	var wg sync.WaitGroup
-	numWorkers := 20
-	operationsPerWorker := 100
+		var cleanup [5]chan struct{}
+		for i := range cleanup {
+			cleanup[i] = make(chan struct{})
+		}
 
-	// Multiple workers performing mixed operations
-	wg.Add(numWorkers)
-	for worker := range numWorkers {
-		go func(workerID int) {
-			defer wg.Done()
-
-			ctx := createTestProjectCmdContext(t)
-			ctx.JobID = "worker-job-" + fmt.Sprintf("%d", workerID)
-			ctx.Pull.Num = workerID
-
-			pullInfo := jobs.PullInfo{
-				PullNum:      ctx.Pull.Num,
-				Repo:         ctx.BaseRepo.Name,
-				RepoFullName: ctx.BaseRepo.FullName,
-				ProjectName:  ctx.ProjectName,
-				Path:         ctx.RepoRelDir,
-				Workspace:    ctx.Workspace,
-			}
-
-			for op := range operationsPerWorker {
-				switch op % 6 {
-				case 0:
-					// Send messages
-					handler.Send(ctx, "stress test message", false)
-				case 1:
-					// Read pull to job mapping
-					mappings := handler.GetPullToJobMapping()
-					_ = mappings
-				case 2:
-					// Read job ID map for pull
-					jobMap := handler.(*jobs.AsyncProjectCommandOutputHandler).GetJobIDMapForPull(pullInfo)
-					_ = jobMap
-				case 3:
-					// Read project output buffer
-					buffer := handler.(*jobs.AsyncProjectCommandOutputHandler).GetProjectOutputBuffer(ctx.JobID)
-					_ = buffer
-				case 4:
-					// Read receiver buffer
-					receivers := handler.(*jobs.AsyncProjectCommandOutputHandler).GetReceiverBufferForPull(ctx.JobID)
-					_ = receivers
-				case 5:
-					// Occasional cleanup
-					if op%20 == 0 {
-						handler.CleanUp(pullInfo)
-					}
+		go handler.Handle()
+		for worker := range numWorkers {
+			go func() {
+				ctx := createTestProjectCmdContext(t)
+				ctx.Pull.Num = worker + 1
+				pullInfo := jobs.PullInfo{
+					PullNum:      ctx.Pull.Num,
+					Repo:         ctx.BaseRepo.Name,
+					RepoFullName: ctx.BaseRepo.FullName,
+					ProjectName:  ctx.ProjectName,
+					Path:         ctx.RepoRelDir,
+					Workspace:    ctx.Workspace,
 				}
-			}
-		}(worker)
-	}
 
-	wg.Wait()
-	close(prjCmdOutputChan)
+				for round, ready := range cleanup {
+					ctx.JobID = fmt.Sprintf("worker-job-%d-%d", worker, round)
+					receiver := make(chan string, messagesPerRound)
+					handler.Register(ctx.JobID, receiver)
+
+					for range messagesPerRound {
+						handler.Send(ctx, "stress test message", false)
+						handler.GetPullToJobMapping()
+						handler.GetJobIDMapForPull(pullInfo)
+						handler.GetProjectOutputBuffer(ctx.JobID)
+						handler.GetReceiverBufferForPull(ctx.JobID)
+					}
+
+					<-ready
+					assert.Contains(t, handler.GetJobIDMapForPull(pullInfo), ctx.JobID)
+					assert.Len(t, handler.GetProjectOutputBuffer(ctx.JobID).Buffer, messagesPerRound)
+					assert.Contains(t, handler.GetReceiverBufferForPull(ctx.JobID), receiver)
+
+					handler.CleanUp(pullInfo)
+					assert.Empty(t, handler.GetJobIDMapForPull(pullInfo))
+					assert.False(t, handler.IsKeyExists(ctx.JobID))
+					assert.Empty(t, handler.GetReceiverBufferForPull(ctx.JobID))
+				}
+			}()
+		}
+
+		// Send only waits for receipt. Release workers once Handle has finished
+		// every write, then let cleanup overlap other workers' next round.
+		for _, ready := range cleanup {
+			synctest.Wait()
+			assert.Len(t, handler.GetPullToJobMapping(), numWorkers)
+			close(ready)
+		}
+		synctest.Wait()
+		assert.Empty(t, handler.GetPullToJobMapping())
+		close(prjCmdOutputChan)
+	})
 }
