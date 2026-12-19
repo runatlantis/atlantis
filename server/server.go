@@ -40,6 +40,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/drift"
 	"github.com/runatlantis/atlantis/server/core/redis"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/core/terraform/tfclient"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/metrics"
@@ -127,6 +128,7 @@ type Server struct {
 	ScheduledExecutorService       *scheduled.ExecutorService
 	DisableGlobalApplyLock         bool
 	EnableProfilingAPI             bool
+	Experiments                    []string
 	database                       db.Database
 }
 
@@ -166,19 +168,36 @@ type WebhookConfig struct {
 //go:embed static
 var staticAssets embed.FS
 
+// ignoredDurableDataWarning is logged when storage is not configured but the
+// data directory holds a durable-storage database. The server starts on its
+// legacy backend and never reads that database.
+const ignoredDurableDataWarning = "data directory contains durable-storage data that this server ignores because storage is not configured, " +
+	"locks and plans recorded there are not used"
+
 // NewServer returns a new server. If there are issues starting the server or
 // its dependencies an error will be returned. This is like the main() function
 // for the server CLI command because it injects all the dependencies.
 func NewServer(userConfig UserConfig, config Config) (*Server, error) {
-	if userConfig.EnableDriftRemediation && !userConfig.EnableDriftDetection {
-		return nil, errors.New("--enable-drift-remediation requires --enable-drift-detection")
+	if err := userConfig.ValidateExperiments(); err != nil {
+		return nil, err
 	}
-
+	if err := userConfig.ValidateTFDownloadMirror(); err != nil {
+		return nil, err
+	}
+	ignoredDurableData := false
+	if userConfig.Storage != nil {
+		userConfig.SharePlanDir = ""
+	} else if _, err := os.Stat(filepath.Join(userConfig.DataDir, "atlantis.sqlite")); err == nil {
+		ignoredDurableData = true
+	}
 	logging.SuppressDefaultLogging()
 	logger, err := logging.NewStructuredLoggerFromLevel(userConfig.ToLogLevel())
 
 	if err != nil {
 		return nil, err
+	}
+	if ignoredDurableData {
+		logger.Warn(ignoredDurableDataWarning)
 	}
 
 	var supportedVCSHosts []models.VCSHostType
@@ -222,6 +241,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		}
 	}
 
+	if globalCfg.ExternalStores.PlanStore.Type != "" && userConfig.Storage != nil {
+		return nil, fmt.Errorf("storage cannot be combined with external_stores.plan_store")
+	}
 	statsScope, statsReporter, closer, err := metrics.NewScope(globalCfg.Metrics, logger, userConfig.StatsNamespace)
 
 	if err != nil {
@@ -452,7 +474,12 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		)
 	}
 
-	distribution := terraform.NewDistribution(userConfig.DefaultTFDistribution)
+	apiAuth := terraform.APIAuth{
+		Username:    userConfig.TFDownloadUsername,
+		Password:    userConfig.TFDownloadPassword,
+		BearerToken: userConfig.TFDownloadToken,
+	}
+	distribution := terraform.NewDistribution(userConfig.DefaultTFDistribution, userConfig.TFDownloadURL, apiAuth)
 
 	terraformClient, err := tfclient.NewClient(
 		logger,
@@ -494,7 +521,11 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	var applyLockingClient locking.ApplyLocker
 	var database db.Database
 
-	switch dbtype := userConfig.LockingDBType; dbtype {
+	dbtype := userConfig.LockingDBType
+	if userConfig.Storage != nil {
+		dbtype = "durable"
+	}
+	switch dbtype {
 	case "redis":
 		var clusterAddrs []string
 		if userConfig.RedisClusterAddresses != "" {
@@ -525,8 +556,15 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "boltdb":
+	case "durable":
+		logger.Warn("using experimental durable storage")
+		database, err = sqlstore.OpenServer(userConfig.DataDir)
+		if err != nil {
+			return nil, err
+		}
+	case "", "boltdb":
 		logger.Info("Utilizing BoltDB")
+		logger.Warn(boltDBDeprecationWarning)
 		database, err = boltdb.New(userConfig.DataDir)
 		if err != nil {
 			return nil, err
@@ -545,7 +583,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	applyLockingClient = locking.NewApplyClient(database, disableApply, disableGlobalApplyLock)
 	workingDirLocker := events.NewDefaultWorkingDirLocker()
 
+	_, durable := database.(*sqlstore.Store)
 	var workingDir events.WorkingDir = &events.FileWorkspace{
+		InstanceScoped:    durable,
 		DataDir:           userConfig.DataDir,
 		LocalSharePlanDir: userConfig.SharePlanDir,
 		CheckoutMerge:     userConfig.CheckoutStrategy == "merge",
@@ -843,6 +883,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			DefaultTFVersion:      defaultTfVersion,
 		},
 		ImportStepRunner:          runtime.NewImportStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion, planStore),
+		OutputStepRunner:          runtime.NewOutputStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion),
+		StateListStepRunner:       runtime.NewStateListStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion),
+		StateShowStepRunner:       runtime.NewStateShowStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion),
 		StateRmStepRunner:         runtime.NewStateRmStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion, planStore),
 		WorkingDir:                workingDir,
 		Webhooks:                  webhooksManager,
@@ -971,6 +1014,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		userConfig.SilenceNoProjects,
 	)
 
+	outputCommandRunner := events.NewOutputCommandRunner(pullUpdater, projectCommandBuilder, instrumentedProjectCmdRunner, userConfig.SilenceNoProjects)
+	stateListCommandRunner := events.NewStateListCommandRunner(pullUpdater, projectCommandBuilder, instrumentedProjectCmdRunner, userConfig.SilenceNoProjects)
+	stateShowCommandRunner := events.NewStateShowCommandRunner(pullUpdater, projectCommandBuilder, instrumentedProjectCmdRunner, userConfig.SilenceNoProjects)
 	stateCommandRunner := events.NewStateCommandRunner(
 		pullUpdater,
 		dbUpdater,
@@ -994,6 +1040,9 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		command.Unlock:          unlockCommandRunner,
 		command.Version:         versionCommandRunner,
 		command.Import:          importCommandRunner,
+		command.Output:          outputCommandRunner,
+		command.StateList:       stateListCommandRunner,
+		command.StateShow:       stateShowCommandRunner,
 		command.State:           stateCommandRunner,
 		command.Cancel:          cancelCommandRunner,
 	}
@@ -1040,6 +1089,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		PreWorkflowHooksCommandRunner:  preWorkflowHooksCommandRunner,
 		PostWorkflowHooksCommandRunner: postWorkflowHooksCommandRunner,
 		PullStatusFetcher:              database,
+		PullReqStatusFetcher:           pullReqStatusFetcher,
 		TeamAllowlistChecker:           teamAllowlistChecker,
 		VarFileAllowlistChecker:        varFileAllowlistChecker,
 		CommitStatusUpdater:            commitStatusUpdater,
@@ -1049,6 +1099,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		return nil, err
 	}
 	locksController := &controllers.LocksController{
+		Durable:            durable,
 		AtlantisVersion:    config.AtlantisVersion,
 		AtlantisURL:        parsedURL,
 		Locker:             lockingClient,
@@ -1081,7 +1132,15 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		StatsScope:               statsScope.SubScope("api"),
 	}
 
+	allowAPICommands, err := userConfig.ToAllowAPICommandNames()
+	if err != nil {
+		return nil, fmt.Errorf("parsing allowed API commands: %w", err)
+	}
 	apiController := &controllers.APIController{
+		AllowAPICommands:                allowAPICommands,
+		ProjectOutputCommandRunner:      instrumentedProjectCmdRunner,
+		ProjectStateListCommandRunner:   instrumentedProjectCmdRunner,
+		ProjectStateShowCommandRunner:   instrumentedProjectCmdRunner,
 		APISecret:                       []byte(userConfig.APISecret),
 		Locker:                          lockingClient,
 		Logger:                          logger,
@@ -1096,6 +1155,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		PreWorkflowHooksCommandRunner:   preWorkflowHooksCommandRunner,
 		PostWorkflowHooksCommandRunner:  postWorkflowHooksCommandRunner,
 		RepoAllowlistChecker:            repoAllowlist,
+		TeamAllowlistChecker:            teamAllowlistChecker,
 		Scope:                           statsScope.SubScope("api"),
 		VCSClient:                       vcsClient,
 		WorkingDir:                      workingDir,
@@ -1187,6 +1247,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		WebPassword:                    userConfig.WebPassword,
 		ScheduledExecutorService:       scheduledExecutorService,
 		EnableProfilingAPI:             userConfig.EnableProfilingAPI,
+		Experiments:                    slices.Clone(userConfig.Experiments),
 		database:                       database,
 	}
 
@@ -1211,14 +1272,21 @@ func (s *Server) SetupRoutes() {
 	s.Router.HandleFunc("/status", s.StatusController.Get).Methods("GET")
 	s.Router.PathPrefix("/static/").Handler(http.FileServer(http.FS(staticAssets)))
 	s.Router.HandleFunc("/events", s.VCSEventsController.Post).Methods("POST")
-	s.Router.HandleFunc("/api/plan", s.APIController.Plan).Methods("POST")
-	s.Router.HandleFunc("/api/apply", s.APIController.Apply).Methods("POST")
-	s.Router.HandleFunc("/api/locks", s.APIController.ListLocks).Methods("GET")
-	s.Router.HandleFunc("/api/drift/status", s.APIController.DriftStatus).Methods("GET")
-	s.Router.HandleFunc("/api/drift/detect", s.APIController.DetectDrift).Methods("POST")
-	s.Router.HandleFunc("/api/drift/remediate/{id}", s.APIController.GetRemediationResult).Methods("GET")
-	s.Router.HandleFunc("/api/drift/remediate", s.APIController.ListRemediationResults).Methods("GET")
-	s.Router.HandleFunc("/api/drift/remediate", s.APIController.Remediate).Methods("POST")
+	if slices.Contains(s.Experiments, apiExperiment) {
+		s.Router.HandleFunc("/api/plan", s.APIController.Plan).Methods("POST")
+		s.Router.HandleFunc("/api/apply", s.APIController.Apply).Methods("POST")
+		s.Router.HandleFunc("/api/output", s.APIController.Output).Methods("POST")
+		s.Router.HandleFunc("/api/state/list", s.APIController.StateList).Methods("POST")
+		s.Router.HandleFunc("/api/state/show", s.APIController.StateShow).Methods("POST")
+		s.Router.HandleFunc("/api/locks", s.APIController.ListLocks).Methods("GET")
+	}
+	if slices.Contains(s.Experiments, driftExperiment) {
+		s.Router.HandleFunc("/api/drift/status", s.APIController.DriftStatus).Methods("GET")
+		s.Router.HandleFunc("/api/drift/detect", s.APIController.DetectDrift).Methods("POST")
+		s.Router.HandleFunc("/api/drift/remediate/{id}", s.APIController.GetRemediationResult).Methods("GET")
+		s.Router.HandleFunc("/api/drift/remediate", s.APIController.ListRemediationResults).Methods("GET")
+		s.Router.HandleFunc("/api/drift/remediate", s.APIController.Remediate).Methods("POST")
+	}
 	s.Router.HandleFunc("/github-app/exchange-code", s.GithubAppController.ExchangeCode).Methods("GET")
 	s.Router.HandleFunc("/github-app/setup", s.GithubAppController.New).Methods("GET")
 	s.Router.HandleFunc("/locks", s.LocksController.DeleteLock).Methods("DELETE").Queries("id", "{id:.*}")

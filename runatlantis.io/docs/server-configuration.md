@@ -38,8 +38,32 @@ log-level: ...
 
 ::: warning
 The config file you pass to `--config` is different from the `--repo-config` file.
-The `--config` config file is only used as an alternate way of setting `atlantis server` flags.
+The `--config` config file sets server options, including the experimental structured `storage` section below.
 :::
+
+## Durable storage configuration
+
+The unreleased `durable-storage` experiment uses a structured YAML section with
+no corresponding storage flags. Other server configuration remains unchanged.
+
+```yaml
+experiments: [durable-storage]
+data-dir: /var/lib/atlantis-durable
+storage:
+  database:
+    type: sqlite
+```
+
+`storage.database.type` currently accepts only `sqlite`, stored in `atlantis.sqlite`
+under `data-dir`. Keep `data-dir` on persistent storage: losing it loses locks and
+PR status. Run one Atlantis 64-bit process on local or block-backed storage;
+network filesystems such as NFS/EFS are unsupported. PostgreSQL and shared
+operation are deferred.
+
+Unknown storage keys and conflicting backend settings reject startup. Do not
+combine `storage` with `locking-db-type`, `share-plan-dir`, or
+`enable-external-stores`. See [Durable storage](experiments.md#durable-storage)
+for cutover instructions and current limitations.
 
 ## Precedence
 
@@ -50,6 +74,30 @@ Values are chosen in this order:
 1. Config File
 
 ## Flags
+
+### `--allow-api-commands`
+
+```bash
+atlantis server --allow-api-commands=plan,apply,output,state_list,state_show
+# or
+ATLANTIS_ALLOW_API_COMMANDS='plan,apply,output,state_list,state_show'
+```
+
+Allowed Terraform command API endpoints. Defaults to `plan,apply`, so `output`,
+`state_list`, and `state_show` are disabled until explicitly enabled. Each command
+is independent of the comment command allowlist. Use `none` to disable all five
+command endpoints, or `all` to enable all five. An explicit list replaces the default.
+
+The [API experiment](experiments.md#api), `api-secret`, and a matching
+`X-Atlantis-Token` are also required. Repository and applicable team restrictions
+still apply. This flag controls `/api/plan`, `/api/apply`, `/api/output`,
+`/api/state/list`, and `/api/state/show`; lock and drift endpoints retain their
+existing controls. Disabling `plan` here does not prevent the plan phase of an
+enabled `/api/apply` request.
+
+Before enabling `output`, `state_list`, or `state_show`, read the [data exposure considerations](using-atlantis.md#enabling-inspection-commands).
+API token holders can request the selected project's outputs and state details,
+including sensitive values Terraform reveals for named outputs.
 
 ### `--allow-commands`
 
@@ -64,9 +112,10 @@ List of allowed commands to be run on the Atlantis server, Defaults to `version,
 Notes:
 
 - Accepts a comma separated list, ex. `command1,command2`.
-- `version`, `plan`, `apply`, `unlock`, `approve_policies`, `cancel`, `import`, `state`, `policy_check` and `all` are available.
+- `version`, `plan`, `apply`, `unlock`, `approve_policies`, `cancel`, `import`, `state`, `output`, `state_list`, `state_show`, `policy_check` and `all` are available.
 - `policy_check` is an internal command that runs automatically after `plan` when [policy checking](policy-checking.md) is enabled. It must be explicitly allowlisted when using [`--gh-team-allowlist`](#gh-team-allowlist).
-- `all` is a special keyword that allows all commands. If pass `all` then all other commands will be ignored.
+- `output`, `state_list`, and `state_show` are disabled by default. `state` continues to enable only `state rm`; use the `state_list` or `state_show` entries to enable `state list` or `state show` without granting state removal. See [enabling inspection commands](using-atlantis.md#enabling-inspection-commands).
+- `all` enables the comment commands other than inspection. Append the inspection commands you want to enable, for example `all,state_list`.
 
 ### `--allow-draft-prs`
 
@@ -103,7 +152,9 @@ repository is on the same host as its base repository.
 Previously, Atlantis did not compare the hosts of the head and base repositories. Now, if the head repository's clone URL host differs from the base repository's (case-insensitive), or has no host, Atlantis does not run the command and posts no comment. Look for the server log line `head repo host "<head>" does not match base repo host "<base>", not running command`. For GitHub, see also [`--gh-hostname`](#gh-hostname).
 :::
 
-### `--api-secret`
+### `--api-secret` <Badge text="Experimental" type="warning"/>
+
+See the [API experiment](experiments.md#api) for limitations and graduation requirements. This shared secret requires `api` or `drift-detection` in `experiments`, according to the routes you intend to use. Otherwise, startup fails.
 
 ```bash
 atlantis server --api-secret="secret"
@@ -631,7 +682,11 @@ Enable Atlantis to format Terraform plan output into a markdown-diff friendly fo
 
 Useful to enable for use with GitHub. Changed lines inside Terraform heredoc and multiline-string diffs are also formatted so diff-aware markdown renderers can color them.
 
-### `--enable-drift-detection`
+### `--enable-drift-detection` <Badge text="Experimental" type="warning"/>
+
+See the [drift detection experiment](experiments.md#drift-detection) for limitations and graduation requirements.
+
+Requires `drift-detection` in `experiments` and `api-secret`; otherwise, startup fails.
 
 ```bash
 atlantis server --enable-drift-detection
@@ -650,7 +705,11 @@ including no-drift heartbeat results. Drift detection does not bypass team allow
 they cannot be evaluated outside a pull request. Destructive drift remediation apply actions also require
 `--enable-drift-remediation`. Defaults to `false`.
 
-### `--enable-drift-remediation`
+### `--enable-drift-remediation` <Badge text="Experimental" type="warning"/>
+
+Part of the [drift detection experiment](experiments.md#drift-detection); its limitations and graduation requirements also apply to remediation.
+
+Requires `drift-detection` in `experiments`, `api-secret`, and `enable-drift-detection`; otherwise, startup fails.
 
 ```bash
 atlantis server --enable-drift-detection --enable-drift-remediation
@@ -673,7 +732,7 @@ atlantis server --enable-external-stores
 ATLANTIS_ENABLE_EXTERNAL_STORES=true
 ```
 
-Enable external storage backends configured in the server-side repo config (`external_stores` block). When set, Atlantis reads the `external_stores` section from the repo config YAML to initialize backends such as S3 for plan file persistence.
+Enable external storage backends configured in the server-side repo config (`external_stores` block). When set, Atlantis reads the `external_stores` section from the repo config YAML to initialize backends such as S3 for plan file persistence. See [External Plan Storage](server-side-repo-config.md#external-plan-storage) for the configuration syntax.
 
 ### `--enable-policy-checks`
 
@@ -731,6 +790,18 @@ Comment command trigger executable name. Defaults to `atlantis`.
 This is useful when running multiple Atlantis servers against a single repository.
 
 Note: the "did you mean" misspelling warning only applies to the default executable name (`atlantis`). If you set a custom `--executable-name`, Atlantis won't warn about comments that are Levenshtein-close to it — this avoids spurious warnings when multiple servers with similar names (e.g. `atlantis-dev` and `atlantis-prod`) receive the same comment.
+
+### `--experiments`
+
+Server experiment permissions. The default list is empty. Names match exactly; unknown names or experimental settings without permission prevent startup. Each name permits its own HTTP routes; the feature's settings still control authentication and activation.
+
+```sh
+atlantis server --experiments=api,drift-detection
+```
+
+Set `ATLANTIS_EXPERIMENTS` to a comma-separated list, or use a YAML list under `experiments` in the server configuration file. Repeated flags append names. Flags override the environment, which overrides the configuration file; lists from different sources are not combined. Use `--experiments=` to clear the list.
+
+See [Experiments](experiments.md) for supported names and compatibility details.
 
 ### `--fail-on-pre-workflow-hook-error`
 
@@ -825,7 +896,7 @@ atlantis server --gh-app-slug="myappslug"
 ATLANTIS_GH_APP_SLUG="myappslug"
 ```
 
-A slugged version of GitHub app name shown in pull requests comments, etc (not `Atlantis App` but something like `atlantis-app`). Atlantis uses the value of this parameter to identify the comments it has left on GitHub pull requests. This is used for functions such as `--hide-prev-plan-comments`. You need to obtain this value from your GitHub app, one way is to go to your App settings and open "Public page" from the left sidebar. Your `--gh-app-slug` value will be the last part of the URL, e.g `https://github.com/apps/<slug>`.
+A slugged version of GitHub app name shown in pull requests comments, etc (not `Atlantis App` but something like `atlantis-app`). Atlantis uses this identity for functions such as `--hide-prev-plan-comments` and suppressing automatic replies to its own comments. When omitted, Atlantis attempts to discover the slug through the GitHub App API at startup. If discovery fails, Atlantis logs a warning and starts without these features. You can obtain the slug from your App settings by opening "Public page" from the left sidebar. The slug is the last part of the URL, e.g `https://github.com/apps/<slug>`.
 
 ### `--gh-hostname`
 
@@ -1089,7 +1160,7 @@ For Bitbucket, the comments are deleted rather than hidden as Bitbucket does not
 
 For GitHub, ensure the `--gh-user` is set appropriately or comments will not be hidden.
 
-When using the GitHub App, you need to set `--gh-app-slug` to enable this feature.
+When using a GitHub App, Atlantis automatically discovers its identity if `--gh-app-slug` is omitted. If discovery fails, the server still starts, but previous comments cannot be hidden and automatic replies to its own comments cannot be suppressed. Set `--gh-app-slug` explicitly if automatic discovery is unavailable.
 
 ### `--hide-unchanged-plan-comments`
 
@@ -1190,10 +1261,19 @@ ATLANTIS_LOCKING_DB_TYPE="<boltdb|redis>"
 
 The locking database type to use for storing plan and apply locks. Defaults to `boltdb`.
 
+::: warning Deprecated
+`boltdb` is deprecated. Single-instance installs should move to the
+[durable storage](experiments.md#durable-storage) experiment with SQLite. See the
+[BoltDB deprecation notice](experiments.md#boltdb-deprecation) for the timeline and
+migration steps. `redis` is not deprecated.
+:::
+
 Notes:
 
 - If set to `boltdb`, only one process may have access to the boltdb instance.
 - If set to `redis`, use `--redis-host` and `--redis-port` for single-node mode, or `--redis-cluster-addresses` for Redis Cluster mode. Use `--redis-password` and (optionally) `--redis-username` only if your Redis deployment requires authentication.
+
+The durable-storage experiment uses the structured `storage.database` setting instead. Do not combine `storage` with an explicit `locking-db-type`. See [Durable storage](experiments.md#durable-storage).
 
 ### `--log-level`
 
@@ -1634,7 +1714,40 @@ ATLANTIS_TF_DOWNLOAD=false
 Defaults to `true`. Allow Atlantis to list and download additional versions of Terraform.
 Setting this to `false` can be useful in an air-gapped environment where a download mirror is not available.
 
-### `--tf-download-url`
+### `--tf-download-password` <Badge text="v0.42.0+" type="info"/>
+
+```bash
+atlantis server --tf-download-password="my-password"
+# or
+ATLANTIS_TF_DOWNLOAD_PASSWORD="my-password"
+```
+
+Password for HTTP basic auth when downloading Terraform from a custom `--tf-download-url` mirror.
+
+::: warning SECURITY WARNING
+Setting sensitive credentials via command line flags is insecure. Credentials could be exposed via
+shell history or process listings. Set this via the `ATLANTIS_TF_DOWNLOAD_PASSWORD` environment
+variable instead.
+:::
+
+### `--tf-download-token` <Badge text="v0.42.0+" type="info"/>
+
+```bash
+atlantis server --tf-download-token="my-token"
+# or
+ATLANTIS_TF_DOWNLOAD_TOKEN="my-token"
+```
+
+Bearer token for authenticating against a custom `--tf-download-url` mirror. Takes precedence over
+`--tf-download-username`/`--tf-download-password` when both are set.
+
+::: warning SECURITY WARNING
+Setting sensitive credentials via command line flags is insecure. Credentials could be exposed via
+shell history or process listings. Set this via the `ATLANTIS_TF_DOWNLOAD_TOKEN` environment
+variable instead.
+:::
+
+### `--tf-download-url` <Badge text="v0.18.0+" type="info"/>
 
 ```bash
 atlantis server --tf-download-url="https://releases.company.com"
@@ -1642,15 +1755,31 @@ atlantis server --tf-download-url="https://releases.company.com"
 ATLANTIS_TF_DOWNLOAD_URL="https://releases.company.com"
 ```
 
-An alternative URL to download Terraform versions if they are missing. Useful in an airgapped
-environment where releases.hashicorp.com is not available. Directory structure of the custom
-endpoint should match that of releases.hashicorp.com.
+Defaults to `https://releases.hashicorp.com`. Set a custom URL to resolve Terraform versions and
+download binaries from a mirror, for example in an airgapped environment where the public endpoint
+is unavailable. The mirror must match the HashiCorp releases directory structure and serve
+`terraform/index.json` under the configured base URL for version resolution.
+
+A custom mirror URL is required when any of `--tf-download-username`, `--tf-download-password`, or
+`--tf-download-token` is set.
+
+The mirror applies to Terraform projects, including those that set `terraform_distribution: terraform`
+when the server defaults to OpenTofu.
 
 This has no impact if `--tf-download` is set to `false`.
 
-This setting is not yet supported when `--tf-distribution` is set to `opentofu`.
+### `--tf-download-username` <Badge text="v0.42.0+" type="info"/>
 
-### `--tfe-hostname`
+```bash
+atlantis server --tf-download-username="my-username"
+# or
+ATLANTIS_TF_DOWNLOAD_USERNAME="my-username"
+```
+
+Username for HTTP basic auth when downloading Terraform from a custom `--tf-download-url` mirror.
+Has no effect if `--tf-download-token` is also set, since the bearer token takes precedence.
+
+### `--tfe-hostname` <Badge text="v0.8.3+" type="info"/>
 
 ```bash
 atlantis server --tfe-hostname="my-terraform-enterprise.company.com"

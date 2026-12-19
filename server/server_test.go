@@ -68,6 +68,7 @@ func TestNewServer_EnableDriftDetectionWiresServices(t *testing.T) {
 			GithubUser:           testGitHubUser,
 			APISecret:            "token",
 			EnableDriftDetection: true,
+			Experiments:          []string{"drift-detection"},
 		}, server.Config{
 			AtlantisVersion: testAtlantisVersion,
 		},
@@ -78,6 +79,7 @@ func TestNewServer_EnableDriftDetectionWiresServices(t *testing.T) {
 	Assert(t, s.APIController.RemediationService != nil, "expected remediation service to be configured")
 	Assert(t, !s.APIController.EnableDriftRemediation, "expected drift remediation apply to require explicit opt-in")
 	Assert(t, s.APIController.DriftWebhookSender != nil, "expected drift webhook sender to be configured")
+	Equals(t, []string{"drift-detection"}, s.Experiments)
 }
 
 func TestNewServer_EnableDriftRemediationWiresApplyOptIn(t *testing.T) {
@@ -92,6 +94,7 @@ func TestNewServer_EnableDriftRemediationWiresApplyOptIn(t *testing.T) {
 			APISecret:              "token",
 			EnableDriftDetection:   true,
 			EnableDriftRemediation: true,
+			Experiments:            []string{"drift-detection"},
 		}, server.Config{
 			AtlantisVersion: testAtlantisVersion,
 		},
@@ -114,6 +117,7 @@ func TestNewServer_EnableDriftRemediationRequiresDriftDetection(t *testing.T) {
 			GithubUser:             testGitHubUser,
 			APISecret:              "token",
 			EnableDriftRemediation: true,
+			Experiments:            []string{"drift-detection"},
 		}, server.Config{
 			AtlantisVersion: testAtlantisVersion,
 		},
@@ -122,6 +126,11 @@ func TestNewServer_EnableDriftRemediationRequiresDriftDetection(t *testing.T) {
 }
 
 // todo: test what happens if we set different flags. The generated config should be different.
+
+func TestNewServer_ValidateTFDownloadMirror(t *testing.T) {
+	_, err := server.NewServer(server.UserConfig{TFDownloadToken: "mirror-token"}, server.Config{})
+	ErrEquals(t, "a custom --tf-download-url is required when Terraform mirror credentials are set", err)
+}
 
 func TestNewServer_InvalidAtlantisURL(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -356,6 +365,7 @@ func TestSetupRoutes_APIRoutesRegistered(t *testing.T) {
 
 	s := server.Server{
 		Router:              mux.NewRouter(),
+		Experiments:         []string{"api", "drift-detection"},
 		APIController:       &controllers.APIController{},
 		StatusController:    &controllers.StatusController{},
 		LocksController:     &controllers.LocksController{},
@@ -394,4 +404,17 @@ func TestSetupRoutes_APIRoutesRegistered(t *testing.T) {
 				"route %s %s should be registered but was not found", c.method, c.path)
 		})
 	}
+}
+
+func TestNewServer_WiresAPITeamAuthorization(t *testing.T) {
+	s, err := server.NewServer(server.UserConfig{
+		DataDir: t.TempDir(), AtlantisURL: testAtlantisUrl,
+		LockingDBType: testLockingDBType, GithubHostname: testGitHubHostName, GithubUser: testGitHubUser,
+		GithubTeamAllowlist: "*:state_list",
+	}, server.Config{AtlantisVersion: testAtlantisVersion})
+	Ok(t, err)
+	checker := s.APIController.TeamAllowlistChecker
+	Assert(t, checker != nil, "expected API team authorization checker")
+	Assert(t, checker.IsCommandAllowedForAnyTeam(models.TeamAllowlistCheckerContext{API: true}, nil, "state_list"), "expected configured wildcard rule")
+	Assert(t, !checker.IsCommandAllowedForAnyTeam(models.TeamAllowlistCheckerContext{API: true}, nil, "output"), "unexpected output permission")
 }

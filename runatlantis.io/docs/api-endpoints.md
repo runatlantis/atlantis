@@ -2,10 +2,12 @@
 
 Aside from interacting via pull request comments, Atlantis could respond to a limited number of API endpoints.
 
-:::warning ALPHA API - SUBJECT TO CHANGE
-The API endpoints documented on this page are currently in **alpha state** and are **not considered stable**. The request and response schemas may change at any time without prior notice or deprecation period.
+:::warning EXPERIMENTAL API - SUBJECT TO CHANGE
+The API endpoints documented on this page are **experimental** and are **not considered stable**. The request and response schemas may change at any time without prior notice or deprecation period.
 
 If you build integrations against these endpoints, when upgrading Atlantis you should review the release notes carefully and be prepared to update your code.
+
+The [API experiment](experiments.md#api) gates command and lock endpoints. [Drift detection and remediation](experiments.md#drift-detection) are a separate experiment with their own permission and graduation criteria. Existing alpha installations must add the corresponding experiment names when [upgrading](experiments.md#upgrading-existing-alpha-features).
 :::
 
 ## Response Format
@@ -70,8 +72,69 @@ To enable the API endpoints, `api-secret` should be configured.
 :::tip Prerequisites
 
 * Set `api-secret` as part of the [Server Configuration](server-configuration.md#api-secret)
+* Add `api` to the server's [experiments](experiments.md#api) list
 * Pass `X-Atlantis-Token` with the same secret in the request header
   :::
+
+### Inspection endpoints
+
+| Endpoint | `--allow-api-commands` entry | Terraform command |
+| --- | --- | --- |
+| `POST /api/output` | `output` | `terraform output [NAME]` |
+| `POST /api/state/list` | `state_list` | `terraform state list [ADDRESS...]` |
+| `POST /api/state/show` | `state_show` | `terraform state show ADDRESS` |
+
+All three endpoints are disabled by default. To enable them while retaining
+plan/apply access, set:
+
+```shell
+ATLANTIS_EXPERIMENTS=api
+ATLANTIS_ALLOW_API_COMMANDS=plan,apply,output,state_list,state_show
+```
+
+Configure `api-secret` and send it in `X-Atlantis-Token`. Command API permissions
+are independent of `--allow-commands`. Repository allowlisting and applicable
+team restrictions still apply. API requests have no VCS user identity, so team
+allowlists require wildcard team rules. See [`--allow-api-commands`](server-configuration.md#allow-api-commands).
+
+These endpoints accept the same `Repository`, `Ref`, `Type`, optional `PR` and
+`base_branch`, and project/path selectors as `/api/plan`. At least one `Projects`
+or `Paths` entry is required. The optional `arguments` array contains literal
+output names or resource addresses. An array preserves quoted resource addresses
+without requiring shell escaping in the JSON value.
+
+```shell
+curl --request POST 'https://<ATLANTIS_HOST_NAME>/api/state/show' \
+  --header "X-Atlantis-Token: $ATLANTIS_API_SECRET" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "Repository": "github.com/owner/repo",
+    "Ref": "main",
+    "Type": "Github",
+    "Projects": ["networking"],
+    "arguments": ["aws_vpc.main"]
+  }'
+```
+
+For `/api/output`, use `"arguments": ["vpc_id"]` to request a named output. For
+`/api/state/list`, omit `arguments` to list all resources, or pass address
+filters. Terraform flags belong in a [custom workflow](custom-workflows.md#output-and-state-inspection-stages).
+
+Responses use the existing command API format. Each `ProjectResults` entry
+contains `OutputSuccess.Output`, `StateListSuccess.Output`, or
+`StateShowSuccess.Output` on success, according to the endpoint. The output is
+a string containing Terraform's combined stdout and stderr. A successful empty state list
+returns an empty output string. Disabled commands return HTTP 403; invalid or
+missing credentials return HTTP 401; invalid arguments return HTTP 400.
+
+PR-backed requests must satisfy the project's plan requirements. The built-in
+inspection steps require an existing workspace. Checkout refreshes can discard
+saved plans. Results are returned to the API caller. **Named outputs can expose
+sensitive values**, and `/api/state/list` and
+`/api/state/show` can reveal infrastructure details. Review the
+[data exposure considerations](using-atlantis.md#enabling-inspection-commands)
+and restrict API token access before enabling these endpoints. Custom workflows
+and hooks retain their configured behavior and can produce logs or side effects.
 
 ### POST /api/plan
 
@@ -309,10 +372,14 @@ curl --request POST 'https://<ATLANTIS_HOST_NAME>/api/apply' \
 Error responses follow the same legacy format as the plan endpoint. See the [plan error response example](#sample-response-error) for details.
 :::
 
-## Drift Detection And Remediation (Alpha)
+## Drift Detection And Remediation (Experimental) {#drift-detection-and-remediation-alpha}
 
-:::warning ALPHA FEATURE - SUBJECT TO CHANGE
-The drift detection, drift status, remediation, remediation history, and drift webhook APIs are alpha features. Their request fields, response schemas, storage semantics, webhook payloads, and safety gates may change before the feature is promoted to stable.
+:::warning EXPERIMENTAL FEATURE - SUBJECT TO CHANGE
+The drift detection, drift status, remediation, remediation history, and drift webhook APIs are experimental features. Their request fields, response schemas, storage semantics, webhook payloads, and safety gates may change before the feature is promoted to stable.
+
+See the [drift detection experiment](experiments.md#drift-detection) for limitations and graduation requirements.
+
+Add `drift-detection` to the server's experiments list, configure `api-secret`, and enable `enable-drift-detection`. Drift routes return HTTP 404 without their experiment permission. Command and lock routes require the separate `api` permission.
 
 Drift detection runs Terraform plan workflows and can execute configured hooks or custom plan steps. Destructive remediation apply requires both `--enable-drift-detection` and `--enable-drift-remediation`.
 :::

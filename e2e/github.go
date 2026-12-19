@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
-	"github.com/google/go-github/v88/github"
+	"github.com/google/go-github/v93/github"
 )
 
 type GithubClient struct {
@@ -155,7 +155,7 @@ func (g GithubClient) CreateAtlantisWebhook(ctx context.Context, hookURL string)
 	atlantisHook := &github.Hook{
 		Events: []string{"issue_comment", "pull_request", "push"},
 		Config: hookConfig,
-		Active: github.Ptr(true),
+		Active: new(true),
 	}
 
 	hook, _, err := g.client.Repositories.CreateHook(ctx, g.ownerName, g.repoName, atlantisHook)
@@ -165,6 +165,24 @@ func (g GithubClient) CreateAtlantisWebhook(ctx context.Context, hookURL string)
 	log.Println(hook.GetURL())
 
 	return hook.GetID(), nil
+}
+
+func (g GithubClient) ListAtlantisHooks(ctx context.Context) ([]Webhook, error) {
+	var out []Webhook
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		hooks, resp, err := g.client.Repositories.ListHooks(ctx, g.ownerName, g.repoName, opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hooks {
+			out = append(out, Webhook{ID: h.GetID(), URL: h.GetConfig().GetURL()})
+		}
+		if resp.NextPage == 0 {
+			return out, nil
+		}
+		opts.Page = resp.NextPage
+	}
 }
 
 func (g GithubClient) DeleteAtlantisHook(ctx context.Context, hookID int64) error {
@@ -181,7 +199,7 @@ func (g GithubClient) CreatePullRequest(ctx context.Context, title, branchName s
 	head := fmt.Sprintf("%s:%s", g.ownerName, branchName)
 	body := ""
 	base := "main"
-	newPullRequest := &github.NewPullRequest{Title: &title, Head: &head, Body: &body, Base: &base}
+	newPullRequest := github.CreatePullRequest{Title: &title, Head: head, Body: &body, Base: base}
 
 	pull, _, err := g.client.PullRequests.Create(ctx, g.ownerName, g.repoName, newPullRequest)
 	if err != nil {
@@ -193,8 +211,8 @@ func (g GithubClient) CreatePullRequest(ctx context.Context, title, branchName s
 
 // PostPRComment posts an issue comment on the pull request.
 func (g GithubClient) PostPRComment(ctx context.Context, pullNumber int, body string) error {
-	_, _, err := g.client.Issues.CreateComment(ctx, g.ownerName, g.repoName, pullNumber, &github.IssueComment{
-		Body: github.Ptr(body),
+	_, _, err := g.client.Issues.CreateComment(ctx, g.ownerName, g.repoName, pullNumber, github.IssueCommentRequest{
+		Body: body,
 	})
 	if err != nil {
 		return fmt.Errorf("creating PR comment: %w", err)
@@ -275,7 +293,7 @@ func (g GithubClient) GetPRComments(ctx context.Context, pullNumber int) ([]stri
 }
 
 func (g GithubClient) ClosePullRequest(ctx context.Context, pullRequestNumber int) error {
-	_, _, err := g.client.PullRequests.Edit(ctx, g.ownerName, g.repoName, pullRequestNumber, &github.PullRequest{State: github.Ptr("closed")})
+	_, _, err := g.client.PullRequests.Edit(ctx, g.ownerName, g.repoName, pullRequestNumber, &github.PullRequest{State: new("closed")})
 	if err != nil {
 		return fmt.Errorf("error while closing new pull request: %v", err)
 	}

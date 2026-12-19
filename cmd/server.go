@@ -17,8 +17,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/runatlantis/atlantis/server"
 	"github.com/runatlantis/atlantis/server/events"
+	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/vcs/bitbucketcloud"
 	"github.com/runatlantis/atlantis/server/i18n"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -39,7 +41,7 @@ const (
 // To add a new flag you must:
 // 1. Add a const with the flag name (in alphabetic order).
 // 2. Add a new field to server.UserConfig and set the mapstructure tag equal to the flag name.
-// 3. Add your flag's description etc. to the stringFlags, intFlags, or boolFlags slices.
+// 3. Add your flag's description and default to stringFlags, stringSliceFlags, intFlags, or boolFlags.
 const (
 	// Flag names.
 	ADWebhookPasswordFlag            = "azuredevops-webhook-password" // nolint: gosec
@@ -47,6 +49,7 @@ const (
 	ADTokenFlag                      = "azuredevops-token" // nolint: gosec
 	ADUserFlag                       = "azuredevops-user"
 	ADHostnameFlag                   = "azuredevops-hostname"
+	AllowAPICommandsFlag             = "allow-api-commands"
 	AllowCommandsFlag                = "allow-commands"
 	BlockedExtraArgsFlag             = "blocked-extra-args"
 	AllowForkPRsFlag                 = "allow-fork-prs"
@@ -85,6 +88,7 @@ const (
 	EnableRegExpCmdFlag              = "enable-regexp-cmd"
 	EnableProfilingAPI               = "enable-profiling-api"
 	ExecutableName                   = "executable-name"
+	ExperimentsFlag                  = "experiments"
 	FailOnPreWorkflowHookError       = "fail-on-pre-workflow-hook-error"
 	HideUnchangedPlanComments        = "hide-unchanged-plan-comments"
 	GHHostnameFlag                   = "gh-hostname"
@@ -150,6 +154,9 @@ const (
 	TFDistributionFlag               = "tf-distribution" // deprecated for DefaultTFDistributionFlag
 	TFDownloadFlag                   = "tf-download"
 	TFDownloadURLFlag                = "tf-download-url"
+	TFDownloadUsernameFlag           = "tf-download-username"
+	TFDownloadPasswordFlag           = "tf-download-password"
+	TFDownloadTokenFlag              = "tf-download-token" // #nosec G101 -- CLI flag name, not a credential
 	UseTFPluginCache                 = "use-tf-plugin-cache"
 	VarFileAllowlistFlag             = "var-file-allowlist"
 	VCSStatusName                    = "vcs-status-name"
@@ -199,7 +206,7 @@ const (
 	DefaultRedisTLSEnabled              = false
 	DefaultRedisInsecureSkipVerify      = false
 	DefaultTFDistribution               = TFDistributionTerraform
-	DefaultTFDownloadURL                = "https://releases.hashicorp.com"
+	DefaultTFDownloadURL                = server.DefaultTFDownloadURL
 	DefaultTFDownload                   = true
 	DefaultTFEHostname                  = "app.terraform.io"
 	DefaultVCSStatusName                = "atlantis"
@@ -207,6 +214,20 @@ const (
 	DefaultWebUsername                  = "atlantis"
 	DefaultWebPassword                  = "atlantis"
 )
+
+var DefaultAllowAPICommands = func() string {
+	var names []string
+	for _, name := range command.DefaultAPICommands {
+		names = append(names, name.String())
+	}
+	return strings.Join(names, ",")
+}()
+
+var stringSliceFlags = map[string]stringSliceFlag{
+	ExperimentsFlag: {
+		description: "Server experiment permissions, separated by commas. Required for experimental feature settings and routes; activation settings still apply. See " + server.ExperimentsDocumentationURL + ".",
+	},
+}
 
 var stringFlags = map[string]stringFlag{
 	ADTokenFlag: {
@@ -230,6 +251,10 @@ var stringFlags = map[string]stringFlag{
 	ADHostnameFlag: {
 		description:  "Azure DevOps hostname to support cloud and self hosted instances.",
 		defaultValue: "dev.azure.com",
+	},
+	AllowAPICommandsFlag: {
+		description:  "Comma separated list of allowed Terraform API commands: plan, apply, output, state_list, state_show, all, or none.",
+		defaultValue: DefaultAllowAPICommands,
 	},
 	AllowCommandsFlag: {
 		description:  "Comma separated list of acceptable atlantis commands.",
@@ -415,7 +440,7 @@ var stringFlags = map[string]stringFlag{
 			"Should be specified via the ATLANTIS_GITLAB_WEBHOOK_SECRET environment variable.",
 	},
 	APISecretFlag: {
-		description: "Secret used to validate requests made to the /api/* endpoints",
+		description: "Secret used to validate requests made to the /api/* endpoints. Requires the api or drift-detection experiment for the corresponding routes.",
 	},
 	LockingDBType: {
 		description:  "The locking database type to use for storing plan and apply locks.",
@@ -478,6 +503,18 @@ var stringFlags = map[string]stringFlag{
 	TFDownloadURLFlag: {
 		description:  "Base URL to download Terraform versions from.",
 		defaultValue: DefaultTFDownloadURL,
+	},
+	TFDownloadUsernameFlag: {
+		description: "Username for HTTP basic auth when downloading Terraform from a custom --tf-download-url mirror.",
+	},
+	TFDownloadPasswordFlag: {
+		description: "Password for HTTP basic auth when downloading Terraform from a custom --tf-download-url mirror." +
+			" For security, set via the ATLANTIS_TF_DOWNLOAD_PASSWORD environment variable.",
+	},
+	TFDownloadTokenFlag: {
+		description: "Bearer token for authenticating against a custom --tf-download-url mirror." +
+			" Takes precedence over basic auth when both are set." +
+			" For security, set via the ATLANTIS_TF_DOWNLOAD_TOKEN environment variable.",
 	},
 	TFEHostnameFlag: {
 		description:  "Hostname of your Terraform Enterprise installation. If using Terraform Cloud no need to set.",
@@ -689,11 +726,11 @@ var boolFlags = map[string]boolFlag{
 		defaultValue: false,
 	},
 	EnableDriftDetectionFlag: {
-		description:  "Enable drift detection API endpoints. Detection does not apply, but can run plan hooks and custom plan commands.",
+		description:  "Enable drift detection API endpoints. Requires --experiments=drift-detection and --api-secret. Detection does not apply, but can run plan hooks and custom plan commands.",
 		defaultValue: false,
 	},
 	EnableDriftRemediationFlag: {
-		description:  "Enable drift remediation apply API actions. Requires --enable-drift-detection.",
+		description:  "Enable drift remediation apply API actions. Requires --experiments=drift-detection, --api-secret, and --enable-drift-detection.",
 		defaultValue: false,
 	},
 	HideUnchangedPlanComments: {
@@ -762,6 +799,11 @@ var ValidAutomergeMethods = []string{"merge", "rebase", "squash"}
 type stringFlag struct {
 	description  string
 	defaultValue string
+	hidden       bool
+}
+type stringSliceFlag struct {
+	description  string
+	defaultValue []string
 	hidden       bool
 }
 type intFlag struct {
@@ -835,7 +877,7 @@ func (s *ServerCmd) Init() *cobra.Command {
 	s.Viper.AutomaticEnv()
 	s.Viper.SetTypeByDefaultValue(true)
 
-	c.SetUsageTemplate(usageTmpl(stringFlags, intFlags, boolFlags))
+	c.SetUsageTemplate(usageTmpl(stringFlags, intFlags, boolFlags, stringSliceFlags))
 	// If a user passes in an invalid flag, tell them what the flag was.
 	c.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		s.printErr(err)
@@ -849,6 +891,14 @@ func (s *ServerCmd) Init() *cobra.Command {
 			usage = fmt.Sprintf("%s (default %q)", usage, f.defaultValue)
 		}
 		c.Flags().String(name, "", usage+"\n")
+		s.Viper.BindPFlag(name, c.Flags().Lookup(name)) // nolint: errcheck
+		if f.hidden {
+			c.Flags().MarkHidden(name) // nolint: errcheck
+		}
+	}
+
+	for name, f := range stringSliceFlags {
+		c.Flags().StringSlice(name, f.defaultValue, f.description+"\n")
 		s.Viper.BindPFlag(name, c.Flags().Lookup(name)) // nolint: errcheck
 		if f.hidden {
 			c.Flags().MarkHidden(name) // nolint: errcheck
@@ -926,6 +976,15 @@ func (s *ServerCmd) run() error {
 	if err := s.Viper.Unmarshal(&userConfig); err != nil {
 		return err
 	}
+	if userConfig.Storage != nil {
+		if err := s.Viper.UnmarshalKey("storage", userConfig.Storage, func(c *mapstructure.DecoderConfig) { c.ErrorUnused = true }); err != nil {
+			return fmt.Errorf("invalid storage configuration: %w", err)
+		}
+		if s.Viper.IsSet(LockingDBType) || s.Viper.IsSet(SharePlanDirFlag) || userConfig.EnableExternalStores {
+			return fmt.Errorf("storage cannot be combined with legacy locking-db-type, share-plan-dir, or enable-external-stores settings")
+		}
+	}
+
 	s.setDefaults(&userConfig, s.Viper)
 
 	// Now that we've parsed the config we can set our local logger to the
@@ -980,6 +1039,9 @@ func (s *ServerCmd) setDefaults(c *server.UserConfig, v *viper.Viper) {
 	}
 	if c.CheckoutDepth <= 0 {
 		c.CheckoutDepth = DefaultCheckoutDepth
+	}
+	if c.AllowAPICommands == "" {
+		c.AllowAPICommands = DefaultAllowAPICommands
 	}
 	if c.AllowCommands == "" {
 		c.AllowCommands = DefaultAllowCommands
@@ -1071,6 +1133,13 @@ func (s *ServerCmd) setDefaults(c *server.UserConfig, v *viper.Viper) {
 }
 
 func (s *ServerCmd) validate(userConfig server.UserConfig) error {
+	// Check before preparing directories; NewServer also validates direct callers.
+	if err := userConfig.ValidateExperiments(); err != nil {
+		return err
+	}
+	if err := userConfig.ValidateTFDownloadMirror(); err != nil {
+		return err
+	}
 	userConfig.LogLevel = strings.ToLower(userConfig.LogLevel)
 	if !isValidLogLevel(userConfig.LogLevel) {
 		return fmt.Errorf("invalid log level: must be one of %v", ValidLogLevels)
@@ -1200,6 +1269,10 @@ func (s *ServerCmd) validate(userConfig server.UserConfig) error {
 	_, patternErr := patternmatcher.New(strings.Split(userConfig.AutoplanFileList, ","))
 	if patternErr != nil {
 		return fmt.Errorf("invalid pattern in --%s, %s: %w", AutoplanFileListFlag, userConfig.AutoplanFileList, patternErr)
+	}
+
+	if _, err := userConfig.ToAllowAPICommandNames(); err != nil {
+		return fmt.Errorf("invalid --%s: %w", AllowAPICommandsFlag, err)
 	}
 
 	if _, err := userConfig.ToAllowCommandNames(); err != nil {
