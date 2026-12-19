@@ -1,0 +1,11 @@
+{{ define "singleProjectPlanUnsuccessful" -}}
+{{ $result := index .Results 0 -}}
+{{ template "planHeading" (dict "Command" .Command "Status" $result.Status) }}
+
+{{ template "projectLine" $result }}
+
+{{ $result.Rendered }}
+
+{{ template "retryStep" (dict "Blocked" (eq $result.Status "blocked") "Exe" .ExecutableName "Verb" "plan" "Result" $result) }}
+{{ template "log" . -}}
+{{ end -}}

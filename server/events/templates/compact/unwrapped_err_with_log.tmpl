@@ -1,0 +1,11 @@
+{{ define "unwrappedErrWithLog" -}}
+{{ if or (eq .CommandName "plan") (eq .CommandName "apply") -}}
+## ❌ {{ .Command }} {{ if eq .CommandName "plan" }}failed{{ else }}did not complete{{ end }}
+
+{{ template "commandError" (dict "D" . "Wrapped" false "NotStarted" true) }}
+{{ template "retryStep" (dict "Blocked" false "Exe" .ExecutableName "Verb" .CommandName) }}
+{{ else -}}
+{{ template "unwrappedErr" . -}}
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}

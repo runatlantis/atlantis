@@ -1,0 +1,13 @@
+{{/* policyProjectSections renders each project of a policy comment, without folding. */}}
+{{ define "policyProjectSections" -}}
+{{ range .Results -}}
+{{ if and $.HideUnchangedPlanComments .NoChanges }}{{ continue }}{{ end -}}
+{{ if and $.QuietPolicyChecks .IsSuccessful }}{{ continue }}{{ end -}}
+---
+
+### {{ template "statusLabel" .Status }} · {{ if .ProjectName }}`{{ .ProjectName }}` · {{ end }}`{{ .RepoRelDir }}` · `{{ .Workspace }}`
+
+{{ .Rendered }}
+
+{{ end -}}
+{{- end }}

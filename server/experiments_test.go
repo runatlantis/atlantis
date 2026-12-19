@@ -38,6 +38,8 @@ func TestValidateExperiments(t *testing.T) {
 		{name: "remediation flag without permission", config: server.UserConfig{EnableDriftRemediation: true}, err: `enable-drift-remediation requires the "drift-detection" experiment`},
 		{name: "remediation requires detection", config: server.UserConfig{Experiments: []string{"drift-detection"}, APISecret: token, EnableDriftRemediation: true}, err: "--enable-drift-remediation requires --enable-drift-detection"},
 		{name: "drift requires authentication", config: server.UserConfig{Experiments: []string{"drift-detection"}, EnableDriftDetection: true}, err: "enable-drift-detection requires api-secret"},
+		{name: "compact comments configured", config: server.UserConfig{Experiments: []string{"compact-comments"}, EnableCompactComments: true}},
+		{name: "compact comments without permission", config: server.UserConfig{EnableCompactComments: true}, err: `enable-compact-comments requires the "compact-comments" experiment`},
 		{name: "unknown", config: server.UserConfig{Experiments: []string{"unknown"}}, err: `unknown server experiment "unknown"`},
 	}
 	for _, tc := range cases {

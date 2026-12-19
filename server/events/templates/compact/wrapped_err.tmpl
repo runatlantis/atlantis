@@ -1,0 +1,17 @@
+{{ define "wrappedErr" -}}
+{{ if or (eq .CommandName "plan") (eq .CommandName "apply") -}}
+{{ template "commandError" (dict "D" . "Wrapped" true) }}
+{{ else -}}
+**{{ .Command }} Error**
+<details><summary>Show Output</summary>
+
+```
+{{ .Error }}
+```
+{{- if ne .RenderedContext "" }}
+{{ .RenderedContext }}
+{{- end }}
+</details>
+{{- template "lockMetadata" . }}
+{{ end -}}
+{{ end -}}

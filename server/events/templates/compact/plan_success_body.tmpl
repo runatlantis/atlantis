@@ -1,0 +1,72 @@
+{{/* planSuccessBody renders one successful plan. Wrapped folds the Terraform output. */}}
+{{ define "planSuccessBody" -}}
+{{ $d := .D -}}
+{{ $s := $d.PlanStats -}}
+{{ $review := or (gt $s.Destroy 0) (gt $s.Forget 0) $s.ChangesOutside -}}
+{{ if not $s.Changes -}}
+Terraform found no differences between the configuration and the infrastructure.
+{{ else -}}
+{{ if $review -}}
+{{ template "alert" (dict "Kind" "WARNING" "Supported" $d.SupportsAlerts) }}
+> Review these changes before applying:
+{{ if gt $s.Destroy 0 }}> - {{ template "resourceCount" $s.Destroy }} will be destroyed or replaced.
+{{ end -}}
+{{ if gt $s.Forget 0 }}> - {{ template "resourceCount" $s.Forget }} will be removed from Terraform state.
+{{ end -}}
+{{ if $s.ChangesOutside }}> - Terraform detected infrastructure changes made outside Terraform.
+{{ end }}
+{{ end -}}
+| Import | Add | Change | Destroy | Forget |
+|---:|---:|---:|---:|---:|
+| {{ $s.Import }} | {{ $s.Add }} | {{ $s.Change }} | {{ if gt $s.Destroy 0 }}**{{ $s.Destroy }}**{{ else }}0{{ end }} | {{ if gt $s.Forget 0 }}**{{ $s.Forget }}**{{ else }}0{{ end }} |
+{{ range $d.ResourceGroups }}
+{{ $label := "➕ Create" -}}
+{{ if eq .Action "destroy" }}{{ $label = "🗑️ Destroy" }}{{ else if eq .Action "replace" }}{{ $label = "🔄 Replace" -}}
+{{ else if eq .Action "forget" }}{{ $label = "📤 Remove from state" }}{{ else if eq .Action "update" }}{{ $label = "✏️ Update" -}}
+{{ else if eq .Action "import" }}{{ $label = "📥 Import" }}{{ end -}}
+{{ template "foldOpen" (dict "Fold" $d.SupportsFolding "Summary" (printf "%s (%d)" $label (len .Addresses))) }}
+
+{{ range .Addresses }}- `{{ . }}`
+{{ end -}}
+{{ template "foldClose" $d.SupportsFolding }}
+{{ end -}}
+{{ end }}
+{{ if .Wrapped -}}
+<details>
+<summary>📄 {{ if $s.Changes }}Review the Terraform plan{{ else }}Show Terraform output{{ end }}</summary>
+
+{{ end -}}
+```diff
+{{ if $d.EnableDiffMarkdownFormat }}{{ $d.DiffMarkdownFormattedTerraformOutput }}{{ else }}{{ $d.TerraformOutput }}{{ end }}
+```
+{{- if .Wrapped }}
+
+</details>
+{{- end }}
+
+{{ if $d.PlanWasDeleted -}}
+Atlantis did not save this plan, because one or more projects failed and automerge requires all plans to pass.
+{{ else -}}
+{{ if and $s.Changes (not $d.DisableApply) -}}
+#### Next step
+
+{{ if $review }}If these changes are expected, comment:{{ else }}To apply this plan, comment:{{ end }}
+
+```shell
+{{ $d.ApplyCmd }}
+```
+
+{{ end -}}
+{{ template "foldOpen" (dict "Fold" $d.SupportsFolding "Summary" "🛠️ Other actions") }}
+
+* To **plan** this project again, comment:
+  ```shell
+  {{ $d.RePlanCmd }}
+  ```
+{{ if not $d.DisableRepoLocking -}}
+* To **delete** this plan and lock, click [here]({{ $d.LockURL }})
+{{ end -}}
+{{ template "foldClose" $d.SupportsFolding }}
+{{ end -}}
+{{ template "mergedAgain" $d -}}
+{{ end -}}

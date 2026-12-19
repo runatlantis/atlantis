@@ -64,6 +64,7 @@ func TestRenderErr(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -125,7 +126,7 @@ func TestRenderWorkingDirLockMetadata(t *testing.T) {
 		return err
 	}
 	newRenderer := func(language string) *events.MarkdownRenderer {
-		return events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, i18n.TranslatorConfig{LanguageCode: language})
+		return events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false, i18n.TranslatorConfig{LanguageCode: language})
 	}
 	ctx := &command.Context{
 		Log:  logging.NewNoopLogger(t).WithHistory(),
@@ -265,6 +266,7 @@ func TestRenderFailure(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -315,6 +317,7 @@ func TestRenderSpanishLocalization(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 		i18n.TranslatorConfig{
 			LanguageCode: "es", // language
 		},
@@ -440,6 +443,7 @@ command_titles:
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 		i18n.TranslatorConfig{
 			LanguageCode: "de",              // unsupported without custom file
 			CatalogPath:  customCatalogPath, // custom language config file
@@ -503,6 +507,7 @@ command_titles:
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 		i18n.TranslatorConfig{
 			LanguageCode: "de",
 			CatalogPath:  customCatalogPath,
@@ -552,6 +557,7 @@ func TestRenderPolicyCheckIncludesPolicyOutputForLocalizedCommand(t *testing.T) 
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 		i18n.TranslatorConfig{
 			LanguageCode: "es",
 		},
@@ -642,6 +648,7 @@ func TestRenderErrAndFailure(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	ctx := &command.Context{
@@ -1958,6 +1965,7 @@ $$$
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -2346,6 +2354,7 @@ $$$
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		true,       // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -2555,6 +2564,7 @@ $$$
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -2748,6 +2758,7 @@ $$$
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -2791,7 +2802,7 @@ func TestRenderCustomMarkdownTemplateWithSprig(t *testing.T) {
 	dir := t.TempDir()
 	const override = `{{ define "unwrappedErrWithLog" }}{{ list "first" "second" | join "," }}{{ end }}`
 	Ok(t, os.WriteFile(filepath.Join(dir, "override.tmpl"), []byte(override), 0600))
-	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, dir, "atlantis", false, false)
+	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, dir, "atlantis", false, false, false)
 	ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 	result := renderer.Render(ctx, command.Result{Error: errors.New("test")}, &events.CommentCommand{Name: command.Plan})
 	Equals(t, "first,second", result)
@@ -2817,6 +2828,7 @@ func TestRenderCustomPolicyCheckTemplate_DisableApplyAll(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -2894,6 +2906,7 @@ func TestRenderProjectResults_DisableFolding(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -3006,6 +3019,7 @@ func TestRenderProjectResults_WrappedErr(t *testing.T) {
 					"atlantis",                // executableName
 					false,                     // hideUnchangedPlanComments
 					false,                     // quietPolicyChecks
+					false,                     // compactComments
 				)
 				logger := logging.NewNoopLogger(t).WithHistory()
 				logText := "log"
@@ -3154,6 +3168,7 @@ func TestRenderProjectResults_WrapSingleProject(t *testing.T) {
 						"atlantis",                // executableName
 						false,                     // hideUnchangedPlanComments
 						false,                     // quietPolicyChecks
+						false,                     // compactComments
 					)
 					logger := logging.NewNoopLogger(t).WithHistory()
 					logText := "log"
@@ -3309,6 +3324,7 @@ func TestRenderProjectResults_MultiProjectApplyWrapped(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -3393,6 +3409,7 @@ func TestRenderProjectResults_MultiProjectPlanWrapped(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -3634,6 +3651,7 @@ This plan was not saved because one or more projects failed and automerge requir
 				"atlantis", // executableName
 				false,      // hideUnchangedPlanComments
 				false,      // quietPolicyChecks
+				false,      // compactComments
 			)
 			logger := logging.NewNoopLogger(t).WithHistory()
 			logText := "log"
@@ -4231,6 +4249,7 @@ $$$
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -4373,6 +4392,7 @@ $$$
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -4835,6 +4855,7 @@ func TestRenderProjectResultsWithEnableDiffMarkdownFormat(t *testing.T) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -4891,6 +4912,7 @@ func BenchmarkRenderProjectResultsWithEnableDiffMarkdownFormat(b *testing.B) {
 		"atlantis", // executableName
 		false,      // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(b).WithHistory()
 	logText := "log"
@@ -5116,6 +5138,7 @@ Ran Plan for 3 projects:
 		"atlantis", // executableName
 		true,       // hideUnchangedPlanComments
 		false,      // quietPolicyChecks
+		false,      // compactComments
 	)
 	logger := logging.NewNoopLogger(t).WithHistory()
 	logText := "log"
@@ -5161,7 +5184,7 @@ func TestOutputRenderingHandlesEmptyOutputAndLocalization(t *testing.T) {
 	name := command.Output
 	for _, language := range []string{"en", "es"} {
 		t.Run(name.String()+language, func(t *testing.T) {
-			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, i18n.TranslatorConfig{LanguageCode: language})
+			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false, i18n.TranslatorConfig{LanguageCode: language})
 			ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 			output := command.ProjectCommandOutput{OutputSuccess: &models.OutputSuccess{}}
 			result := command.Result{ProjectResults: []command.ProjectResult{{ProjectCommandOutput: output, Command: name, ProjectName: "app", RepoRelDir: ".", Workspace: "production"}}}
@@ -5181,7 +5204,7 @@ func TestStateListRenderingHandlesEmptyOutputAndLocalization(t *testing.T) {
 	name := command.StateList
 	for _, language := range []string{"en", "es"} {
 		t.Run(name.String()+language, func(t *testing.T) {
-			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, i18n.TranslatorConfig{LanguageCode: language})
+			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false, i18n.TranslatorConfig{LanguageCode: language})
 			ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 			output := command.ProjectCommandOutput{StateListSuccess: &models.StateListSuccess{}}
 			result := command.Result{ProjectResults: []command.ProjectResult{{ProjectCommandOutput: output, Command: name, ProjectName: "app", RepoRelDir: ".", Workspace: "production"}}}
@@ -5201,7 +5224,7 @@ func TestStateShowRenderingHandlesEmptyOutputAndLocalization(t *testing.T) {
 	name := command.StateShow
 	for _, language := range []string{"en", "es"} {
 		t.Run(name.String()+language, func(t *testing.T) {
-			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, i18n.TranslatorConfig{LanguageCode: language})
+			renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false, i18n.TranslatorConfig{LanguageCode: language})
 			ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 			output := command.ProjectCommandOutput{StateShowSuccess: &models.StateShowSuccess{}}
 			result := command.Result{ProjectResults: []command.ProjectResult{{ProjectCommandOutput: output, Command: name, ProjectName: "app", RepoRelDir: ".", Workspace: "production"}}}
@@ -5218,7 +5241,7 @@ func TestStateShowRenderingHandlesEmptyOutputAndLocalization(t *testing.T) {
 }
 
 func TestOutputRenderingShowsFailures(t *testing.T) {
-	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false)
+	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false)
 	ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 	result := command.Result{ProjectResults: []command.ProjectResult{{ProjectCommandOutput: command.ProjectCommandOutput{Error: errors.New("backend unavailable")}, Command: command.Output, ProjectName: "app"}}}
 	out := renderer.Render(ctx, result, events.CommentCommand{Name: command.Output})
@@ -5227,7 +5250,7 @@ func TestOutputRenderingShowsFailures(t *testing.T) {
 }
 
 func TestStateListRenderingShowsFailures(t *testing.T) {
-	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false)
+	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false)
 	ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 	result := command.Result{ProjectResults: []command.ProjectResult{{ProjectCommandOutput: command.ProjectCommandOutput{Error: errors.New("backend unavailable")}, Command: command.StateList, ProjectName: "app"}}}
 	out := renderer.Render(ctx, result, events.CommentCommand{Name: command.StateList})
@@ -5236,7 +5259,7 @@ func TestStateListRenderingShowsFailures(t *testing.T) {
 }
 
 func TestStateShowRenderingShowsFailures(t *testing.T) {
-	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false)
+	renderer := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false)
 	ctx := &command.Context{Log: logging.NewNoopLogger(t).WithHistory()}
 	result := command.Result{ProjectResults: []command.ProjectResult{{ProjectCommandOutput: command.ProjectCommandOutput{Error: errors.New("backend unavailable")}, Command: command.StateShow, ProjectName: "app"}}}
 	out := renderer.Render(ctx, result, events.CommentCommand{Name: command.StateShow})

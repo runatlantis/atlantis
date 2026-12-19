@@ -1,0 +1,22 @@
+{{/* applySuccessBody renders one successful apply. Wrapped folds the Terraform output. */}}
+{{ define "applySuccessBody" -}}
+{{ $s := .D.Stats -}}
+The infrastructure changes completed successfully.
+{{ if $s.Changes }}
+| Import | Add | Change | Destroy | Forget |
+|---:|---:|---:|---:|---:|
+| {{ $s.Import }} | {{ $s.Add }} | {{ $s.Change }} | {{ $s.Destroy }} | {{ $s.Forget }} |
+{{ end }}
+{{ if .Wrapped -}}
+<details>
+<summary>📄 Show apply output</summary>
+
+{{ end -}}
+```diff
+{{ .D.Output }}
+```
+{{- if .Wrapped }}
+
+</details>
+{{- end }}
+{{- end }}

@@ -1,0 +1,17 @@
+{{ define "failure" -}}
+{{ if or (eq .CommandName "plan") (eq .CommandName "apply") -}}
+{{ template "alert" (dict "Kind" "IMPORTANT" "Supported" .SupportsAlerts) }}
+> Atlantis did not start the {{ lower .Command }}: {{ trim .Failure | replace "\n" "\n> " }}
+{{- if ne .RenderedContext "" }}
+
+{{ .RenderedContext }}
+{{- end }}
+{{ else if and (or (eq .CommandName "policy_check") (eq .CommandName "approve_policies")) (ne .RenderedContext "") -}}
+{{ .RenderedContext }}
+{{ else -}}
+**{{ .Command }} Failed**: {{ .Failure }}
+{{- if ne .RenderedContext ""}}
+{{ .RenderedContext }}
+{{- end }}
+{{ end -}}
+{{ end -}}

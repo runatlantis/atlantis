@@ -1,0 +1,13 @@
+{{ define "singleProjectPlanSuccess" -}}
+{{ $result := index .Results 0 -}}
+{{ if eq .CommandName "policy_check" -}}
+## ✅ {{ .Command }} passed
+{{- else -}}
+{{ template "planHeading" (dict "Command" .Command "Status" $result.Status) }}
+{{- end }}
+
+{{ template "projectLine" $result }}
+
+{{ $result.Rendered }}
+{{ template "log" . -}}
+{{ end -}}

@@ -1491,6 +1491,47 @@ func TestPlanSuccessStats(t *testing.T) {
 	}
 }
 
+func TestNewApplyStats(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		output string
+		exp    models.PlanSuccessStats
+	}{
+		{"empty output", "", models.PlanSuccessStats{}},
+		{"no summary line", "Error: something failed", models.PlanSuccessStats{}},
+		{
+			"basic",
+			"null_resource.a: Creating...\nApply complete! Resources: 3 added, 4 changed, 0 destroyed.",
+			models.PlanSuccessStats{Changes: true, Add: 3, Change: 4},
+		},
+		{
+			"nothing changed",
+			"Apply complete! Resources: 0 added, 0 changed, 0 destroyed.",
+			models.PlanSuccessStats{Changes: true},
+		},
+		{
+			"imports and forget",
+			"Apply complete! Resources: 2 imported, 1 added, 0 changed, 5 destroyed, 7 forgotten.",
+			models.PlanSuccessStats{Changes: true, Import: 2, Add: 1, Destroy: 5, Forget: 7},
+		},
+		{
+			"multiple units are summed",
+			"Apply complete! Resources: 1 added, 0 changed, 0 destroyed.\n" +
+				"Apply complete! Resources: 2 added, 1 changed, 3 destroyed.",
+			models.PlanSuccessStats{Changes: true, Add: 3, Change: 1, Destroy: 3},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if s := models.NewApplyStats(tt.output); s != tt.exp {
+				t.Errorf("\nexp: %#v\ngot: %#v", tt.exp, s)
+			}
+		})
+	}
+}
+
 func TestDiffMarkdownFormattedTerraformOutput(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -2088,6 +2129,53 @@ func TestNewRepo_GithubCloneURLHost(t *testing.T) {
 			} else {
 				ErrEquals(t, c.expErr, err)
 			}
+		})
+	}
+}
+
+func TestNewPlanResourceGroups(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		output string
+		exp    []models.PlanResourceGroup
+	}{
+		{name: "no changes", output: "No changes. Your infrastructure matches the configuration.", exp: []models.PlanResourceGroup{}},
+		{
+			name: "every action, riskiest first",
+			output: `Note: Objects have changed outside of Terraform
+
+  # aws_instance.drift has changed
+  # data.aws_ami.ubuntu will be read during apply
+
+Terraform will perform the following actions:
+
+  # aws_instance.new will be created
+  # aws_instance.web["a b"] will be updated in-place
+  # aws_instance.old will be destroyed
+  # aws_instance.old (deposed object 1a2b3c4d) will be destroyed
+  # aws_instance.db must be replaced
+  # aws_instance.tainted is tainted, so must be replaced
+  # aws_instance.forced will be replaced, as requested
+  # aws_instance.removed will no longer be managed by Terraform
+  # aws_instance.imported will be imported
+  # (because aws_instance.old is not in configuration)
+
+Plan: 1 to import, 1 to add, 1 to change, 2 to destroy, 1 to forget.`,
+			exp: []models.PlanResourceGroup{
+				{Action: "destroy", Addresses: []string{"aws_instance.old", "aws_instance.old (deposed object 1a2b3c4d)"}},
+				{Action: "replace", Addresses: []string{"aws_instance.db", "aws_instance.tainted", "aws_instance.forced"}},
+				{Action: "forget", Addresses: []string{"aws_instance.removed"}},
+				{Action: "update", Addresses: []string{`aws_instance.web["a b"]`}},
+				{Action: "create", Addresses: []string{"aws_instance.new"}},
+				{Action: "import", Addresses: []string{"aws_instance.imported"}},
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			Equals(t, c.exp, models.NewPlanResourceGroups(c.output))
 		})
 	}
 }

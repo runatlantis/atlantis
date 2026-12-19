@@ -84,6 +84,7 @@ const (
 	DiscardApprovalOnPlanFlag        = "discard-approval-on-plan"
 	EmojiReaction                    = "emoji-reaction"
 	EnableDiffMarkdownFormat         = "enable-diff-markdown-format"
+	EnableCompactCommentsFlag        = "enable-compact-comments"
 	EnablePolicyChecksFlag           = "enable-policy-checks"
 	EnableRegExpCmdFlag              = "enable-regexp-cmd"
 	EnableProfilingAPI               = "enable-profiling-api"
@@ -613,6 +614,10 @@ var boolFlags = map[string]boolFlag{
 	},
 	EnableProfilingAPI: {
 		description:  "Enable net/http/pprof routes in server for continuous profiling.",
+		defaultValue: false,
+	},
+	EnableCompactCommentsFlag: {
+		description:  "Use the compact plan, apply, and policy comment layout. English only. Requires --experiments=compact-comments.",
 		defaultValue: false,
 	},
 	EnableDiffMarkdownFormat: {

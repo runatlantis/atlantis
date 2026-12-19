@@ -1,0 +1,12 @@
+{{ define "singleProjectPolicyUnsuccessful" -}}
+{{ $result := index .Results 0 -}}
+## 🛡️ {{ .Command }} needs attention
+
+{{ template "projectLine" $result }}
+
+{{ $result.Rendered }}
+{{ if eq $result.Status "failed" }}
+{{ template "retryStep" (dict "Blocked" false "Exe" .ExecutableName "Verb" "plan" "Result" $result) }}
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}

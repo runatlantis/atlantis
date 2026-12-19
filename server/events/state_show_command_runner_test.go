@@ -26,7 +26,7 @@ func TestStateShowCommandRunner_DispatchesWorkflow(t *testing.T) {
 			builder := mocks.NewMockProjectCommandBuilder()
 			projectRunner := mocks.NewMockProjectCommandRunner()
 			vcs := vcsmocks.NewMockClient()
-			updater := &events.PullUpdater{VCSClient: vcs, MarkdownRenderer: events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false)}
+			updater := &events.PullUpdater{VCSClient: vcs, MarkdownRenderer: events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, false)}
 			runner := events.NewStateShowCommandRunner(updater, builder, projectRunner, true)
 			build := builder.BuildStateShowCommands
 			run := projectRunner.StateShow

@@ -31,7 +31,7 @@ var (
 	// can be before we wrap it in an expandable template.
 	maxUnwrappedLines = 12
 
-	//go:embed templates/*.tmpl templates/i18n/*/*.tmpl
+	//go:embed templates/*.tmpl templates/i18n/*/*.tmpl templates/compact/*.tmpl
 	templatesFS embed.FS
 )
 
@@ -69,6 +69,10 @@ type commonData struct {
 	HideUnchangedPlanComments bool
 	QuietPolicyChecks         bool
 	VcsRequestType            string
+	// SupportsAlerts is true when the VCS renders alerts such as "> [!WARNING]".
+	SupportsAlerts bool
+	// SupportsFolding is true when the VCS renders <details> blocks and folding is enabled.
+	SupportsFolding bool
 }
 
 // errData is data about an error response.
@@ -118,6 +122,14 @@ type planSuccessData struct {
 	DisableRepoLocking       bool
 	EnableDiffMarkdownFormat bool
 	PlanStats                models.PlanSuccessStats
+	SupportsAlerts           bool
+	SupportsFolding          bool
+}
+
+type applySuccessData struct {
+	Output          string
+	Stats           models.PlanSuccessStats
+	SupportsFolding bool
 }
 
 type policyCheckResultsData struct {
@@ -137,6 +149,12 @@ type projectResultTmplData struct {
 	Rendered     string
 	NoChanges    bool
 	IsSuccessful bool
+	// Status is the project result: "failed" (error), "blocked" (failure), or for
+	// successes "review", "ready", "nochanges" (plan), "applied" (apply),
+	// "passed" (policy check and approval), or "success" (other commands).
+	Status string
+	// Stats holds the resource counts of a plan or apply.
+	Stats models.PlanSuccessStats
 }
 
 // Initialize templates
@@ -151,6 +169,7 @@ func NewMarkdownRenderer(
 	executableName string,
 	hideUnchangedPlanComments bool,
 	quietPolicyChecks bool,
+	compactComments bool,
 	localizationConfigs ...i18n.TranslatorConfig,
 ) *MarkdownRenderer {
 	localizationConfig := i18n.TranslatorConfig{LanguageCode: i18n.DefaultLanguage}
@@ -175,6 +194,10 @@ func NewMarkdownRenderer(
 		if localized, localizedErr := templates.ParseFS(templatesFS, localizedPattern); localizedErr == nil {
 			templates = localized
 		}
+	}
+	// ponytail: compact templates are English only; other languages keep their localized templates.
+	if compactComments && translator.LanguageCode() == i18n.DefaultLanguage {
+		templates = template.Must(templates.ParseFS(templatesFS, "templates/compact/*.tmpl"))
 	}
 	if overrides, err := templates.ParseGlob(fmt.Sprintf("%s/*.tmpl", markdownTemplateOverridesDir)); err == nil {
 		// doesn't override if templates directory doesn't exist
@@ -222,6 +245,8 @@ func (m *MarkdownRenderer) Render(ctx *command.Context, res command.Result, cmd 
 		HideUnchangedPlanComments: m.hideUnchangedPlanComments,
 		QuietPolicyChecks:         m.quietPolicyChecks,
 		VcsRequestType:            vcsRequestType,
+		SupportsAlerts:            ctx.Pull.BaseRepo.VCSHost.Type == models.Github,
+		SupportsFolding:           m.supportsFolding(ctx.Pull.BaseRepo.VCSHost.Type),
 	}
 
 	templates := m.markdownTemplates
@@ -237,6 +262,9 @@ func (m *MarkdownRenderer) Render(ctx *command.Context, res command.Result, cmd 
 
 func (m *MarkdownRenderer) renderProjectResults(ctx *command.Context, results []command.ProjectResult, common commonData) string {
 	vcsHost := ctx.Pull.BaseRepo.VCSHost.Type
+	applyData := func(output string) applySuccessData {
+		return applySuccessData{Output: output, Stats: models.NewApplyStats(output), SupportsFolding: common.SupportsFolding}
+	}
 
 	var resultsTmplData []projectResultTmplData
 	numPlanSuccesses := 0
@@ -267,7 +295,10 @@ func (m *MarkdownRenderer) renderProjectResults(ctx *command.Context, results []
 				DisableRepoLocking:       common.DisableRepoLocking,
 				EnableDiffMarkdownFormat: common.EnableDiffMarkdownFormat,
 				PlanStats:                result.PlanSuccess.Stats(),
+				SupportsAlerts:           common.SupportsAlerts,
+				SupportsFolding:          common.SupportsFolding,
 			}
+			resultData.Stats = data.PlanStats
 			if m.shouldUseWrappedTmpl(vcsHost, result.PlanSuccess.TerraformOutput) {
 				data.PlanSummary = result.PlanSuccess.Summary()
 				resultData.Rendered = m.renderTemplateTrimSpace(templates.Lookup("planSuccessWrapped"), data)
@@ -318,10 +349,11 @@ func (m *MarkdownRenderer) renderProjectResults(ctx *command.Context, results []
 		} else if result.ApplySuccess != "" {
 			output := strings.TrimSpace(result.ApplySuccess)
 			if m.shouldUseWrappedTmpl(vcsHost, result.ApplySuccess) {
-				resultData.Rendered = m.renderTemplateTrimSpace(templates.Lookup("applyWrappedSuccess"), struct{ Output string }{output})
+				resultData.Rendered = m.renderTemplateTrimSpace(templates.Lookup("applyWrappedSuccess"), applyData(output))
 			} else {
-				resultData.Rendered = m.renderTemplateTrimSpace(templates.Lookup("applyUnwrappedSuccess"), struct{ Output string }{output})
+				resultData.Rendered = m.renderTemplateTrimSpace(templates.Lookup("applyUnwrappedSuccess"), applyData(output))
 			}
+			resultData.Stats = models.NewApplyStats(output)
 			numApplySuccesses++
 		} else if result.OutputSuccess != nil {
 			output := strings.TrimSpace(result.OutputSuccess.Output)
@@ -387,6 +419,7 @@ func (m *MarkdownRenderer) renderProjectResults(ctx *command.Context, results []
 				numApplyFailures++
 			}
 		}
+		resultData.Status = projectStatus(result)
 		resultsTmplData = append(resultsTmplData, resultData)
 	}
 
@@ -484,20 +517,44 @@ func newErrData(err error, renderedContext string, common commonData) errData {
 // load. Some VCS providers or versions of VCS providers don't support this
 // syntax.
 func (m *MarkdownRenderer) shouldUseWrappedTmpl(vcsHost models.VCSHostType, output string) bool {
+	return m.supportsFolding(vcsHost) && strings.Count(output, "\n") > maxUnwrappedLines
+}
+
+// supportsFolding returns true if comments can use <details> blocks.
+func (m *MarkdownRenderer) supportsFolding(vcsHost models.VCSHostType) bool {
 	if m.disableMarkdownFolding {
 		return false
 	}
-
 	// Bitbucket Cloud and Server don't support the folding markdown syntax.
 	if vcsHost == models.BitbucketServer || vcsHost == models.BitbucketCloud {
 		return false
 	}
+	return vcsHost != models.Gitlab || m.gitlabSupportsCommonMark
+}
 
-	if vcsHost == models.Gitlab && !m.gitlabSupportsCommonMark {
-		return false
+// projectStatus classifies a project result for the templates. See projectResultTmplData.Status.
+func projectStatus(result command.ProjectResult) string {
+	switch {
+	case result.Error != nil:
+		return "failed"
+	case result.Failure != "":
+		return "blocked"
+	case result.PlanSuccess != nil:
+		stats := result.PlanSuccess.Stats()
+		if !stats.Changes {
+			return "nochanges"
+		}
+		if stats.Destroy > 0 || stats.Forget > 0 || stats.ChangesOutside {
+			return "review"
+		}
+		return "ready"
+	case result.ApplySuccess != "":
+		return "applied"
+	case result.PolicyCheckResults != nil:
+		return "passed"
+	default:
+		return "success"
 	}
-
-	return strings.Count(output, "\n") > maxUnwrappedLines
 }
 
 func (m *MarkdownRenderer) renderTemplateTrimSpace(tmpl *template.Template, data any) string {

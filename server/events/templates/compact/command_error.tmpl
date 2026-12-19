@@ -1,0 +1,50 @@
+{{/*
+commandError renders a plan or apply error. A working directory lock means Terraform did not run.
+NotStarted means the error stopped Atlantis before Terraform ran.
+Wrapped shows the Terraform "Error:" lines, or the first 5 lines, and folds the full output.
+*/}}
+{{ define "commandError" -}}
+{{ $d := .D -}}
+{{ if or $d.CommitURL $d.JobURL $d.MultipleJobs -}}
+{{ template "alert" (dict "Kind" "IMPORTANT" "Supported" $d.SupportsAlerts) }}
+> Atlantis did not start the {{ lower $d.Command }}, because another Atlantis job is using this directory.
+{{- else if and .NotStarted (eq $d.CommandName "apply") -}}
+{{ template "alert" (dict "Kind" "IMPORTANT" "Supported" $d.SupportsAlerts) }}
+> Atlantis could not start the {{ lower $d.Command }}.
+{{- else if eq $d.CommandName "apply" -}}
+{{ template "alert" (dict "Kind" "CAUTION" "Supported" $d.SupportsAlerts) }}
+> Terraform may have changed some resources before it stopped.
+> Review the current state and create a new plan before you apply again.
+{{- else -}}
+{{ template "alert" (dict "Kind" "IMPORTANT" "Supported" $d.SupportsAlerts) }}
+> Atlantis could not create a plan. Correct the error, then run the {{ lower $d.Command }} again.
+{{- end }}
+
+#### Error
+
+{{ if .Wrapped -}}
+{{ $errors := regexFindAll "(?m)^Error: .*" $d.Error -1 | uniq -}}
+{{ $lines := splitList "\n" (trim $d.Error) -}}
+```text
+{{ if $errors }}{{ join "\n" $errors }}{{ else }}{{ join "\n" (slice $lines 0 (min 5 (len $lines))) }}{{ end }}
+```
+
+<details>
+<summary>📄 Show {{ lower $d.Command }} output</summary>
+
+```text
+{{ trim $d.Error }}
+```
+
+</details>
+{{- else -}}
+```text
+{{ trim $d.Error }}
+```
+{{- end }}
+{{- template "lockMetadata" $d }}
+{{- if ne $d.RenderedContext "" }}
+
+{{ $d.RenderedContext }}
+{{- end }}
+{{- end }}

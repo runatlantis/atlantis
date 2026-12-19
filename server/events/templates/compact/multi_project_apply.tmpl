@@ -1,0 +1,56 @@
+{{ define "multiProjectApply" -}}
+{{ if not .Results -}}
+## ℹ️ No plans to apply
+
+Atlantis found no saved plans in this {{ .VcsRequestType }}. To create plans, comment:
+
+```shell
+{{ .ExecutableName }} plan
+```
+{{ else -}}
+{{ $blocked := 0 }}{{ $failed := 0 -}}
+{{ range .Results -}}
+{{ if eq .Status "blocked" }}{{ $blocked = add1 $blocked }}{{ else if eq .Status "failed" }}{{ $failed = add1 $failed }}{{ end -}}
+{{ end -}}
+{{ $attention := add $blocked $failed -}}
+{{ if gt $attention 0 -}}
+## ❌ {{ .Command }} incomplete: {{ template "projectCount" $attention }} {{ if eq $attention 1 }}needs{{ else }}need{{ end }} attention
+
+{{ template "alert" (dict "Kind" "CAUTION" "Supported" .SupportsAlerts) }}
+{{ if $failed }}> - **{{ template "projectCount" $failed }}** failed. Terraform may have changed some resources before it stopped.
+{{ end -}}
+{{ if $blocked }}> - **{{ template "projectCount" $blocked }}** {{ if eq $blocked 1 }}is{{ else }}are{{ end }} blocked. Atlantis did not start the apply.
+{{ end -}}
+{{ else -}}
+## ✅ {{ .Command }} completed
+
+All {{ template "projectCount" (len .Results) }} applied.
+{{ end }}
+{{ template "projectTable" (dict "Results" .Results "Changes" true) -}}
+{{ $total := 0 }}{{ range .Results }}{{ $total = add $total (len .Rendered) }}{{ end -}}
+{{/* See multiProjectPlan: large comments do not fold projects. */ -}}
+{{ $fold := and .SupportsFolding (lt $total 60000) -}}
+{{/* GitHub does not render alerts inside <details>, so only applied projects fold. */ -}}
+{{ range .Results }}
+{{ if and $fold (eq .Status "applied") -}}
+<details>
+<summary>✅ {{ template "projectSummaryLine" . }} · Applied</summary>
+
+{{ .Rendered }}
+
+</details>
+{{- else -}}
+---
+
+### {{ template "statusLabel" .Status }} · {{ if .ProjectName }}`{{ .ProjectName }}` · {{ end }}`{{ .RepoRelDir }}` · `{{ .Workspace }}`
+
+{{ .Rendered }}
+{{- if ne .Status "applied" }}
+
+{{ template "applyRetryStep" (dict "Exe" $.ExecutableName "Result" .) }}
+{{- end }}
+{{- end }}
+{{ end -}}
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}

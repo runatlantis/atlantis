@@ -1,0 +1,18 @@
+{{ define "singleProjectApply" -}}
+{{ $result := index .Results 0 -}}
+## {{ if eq $result.Status "applied" }}✅ {{ .Command }} completed{{ else if eq $result.Status "blocked" }}⛔ {{ .Command }} blocked{{ else }}❌ {{ .Command }} did not complete{{ end }}
+
+{{ template "projectLine" $result }}
+
+{{ $result.Rendered }}
+{{ if ne $result.Status "applied" }}
+{{ template "applyRetryStep" (dict "Exe" .ExecutableName "Result" $result) }}
+{{ end -}}
+{{ template "log" . -}}
+{{ end -}}
+
+{{/* applyRetryStep runs a blocked apply again. A failed apply needs a new plan first. */}}
+{{ define "applyRetryStep" -}}
+{{ $blocked := eq .Result.Status "blocked" -}}
+{{ template "retryStep" (dict "Blocked" $blocked "Exe" .Exe "Verb" (ternary "apply" "plan" $blocked) "Result" .Result) }}
+{{- end }}

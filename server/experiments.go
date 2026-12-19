@@ -16,9 +16,10 @@ const (
 	apiExperiment     = "api"
 	driftExperiment   = "drift-detection"
 	durableExperiment = "durable-storage"
+	compactExperiment = "compact-comments"
 )
 
-var knownExperiments = []string{apiExperiment, driftExperiment, durableExperiment}
+var knownExperiments = []string{apiExperiment, driftExperiment, durableExperiment, compactExperiment}
 
 // ValidateExperiments checks permissions and prerequisites before startup.
 func (c UserConfig) ValidateExperiments() error {
@@ -39,6 +40,9 @@ func (c UserConfig) ValidateExperiments() error {
 		if setting.enabled && !drift {
 			return fmt.Errorf("%s requires the %q experiment; add it to experiments or disable %s; see %s", setting.name, driftExperiment, setting.name, ExperimentsDocumentationURL)
 		}
+	}
+	if c.EnableCompactComments && !slices.Contains(c.Experiments, compactExperiment) {
+		return fmt.Errorf("enable-compact-comments requires the %q experiment; add it to experiments or disable enable-compact-comments; see %s", compactExperiment, ExperimentsDocumentationURL)
 	}
 	// Both route groups use the secret; either experiment may authorize it.
 	if c.APISecret != "" && !api && !drift {
