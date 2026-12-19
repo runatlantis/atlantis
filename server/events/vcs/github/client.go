@@ -633,6 +633,12 @@ func (g *Client) LookupRepoId(repo githubv4.String) (githubv4.Int, error) {
 }
 
 func (g *Client) WorkflowRunMatchesWorkflowFileReference(workflowRunFile WorkflowRunFile, workflowFileReference WorkflowFileReference) (bool, error) {
+	// Compare paths first, so check runs from unrelated workflows never trigger a repository lookup.
+	// The token may not be able to read those repositories, and the lookup would then fail.
+	if workflowRunFile.Path != workflowFileReference.Path {
+		return false, nil
+	}
+
 	// Unfortunately, the GitHub API doesn't expose the repositoryId for the WorkflowRunFile from the statusCheckRollup.
 	// Conversely, it doesn't expose the repository name for the WorkflowFileReference from the RepositoryRuleConnection.
 	// Therefore, a second query is required to lookup the association between repositoryId and repositoryName.
@@ -641,7 +647,7 @@ func (g *Client) WorkflowRunMatchesWorkflowFileReference(workflowRunFile Workflo
 		return false, err
 	}
 
-	if repoId != workflowFileReference.RepositoryId || workflowRunFile.Path != workflowFileReference.Path {
+	if repoId != workflowFileReference.RepositoryId {
 		return false, nil
 	} else if workflowFileReference.Sha != nil {
 		return strings.Contains(string(workflowRunFile.RepositoryFileUrl), string(*workflowFileReference.Sha)), nil
@@ -867,7 +873,7 @@ func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun, 
 	return false
 }
 
-func (g *Client) ExpectedWorkflowPassed(expectedWorkflow WorkflowFileReference, checkRuns []CheckRun) (bool, error) {
+func (g *Client) ExpectedWorkflowPassed(logger logging.SimpleLogging, expectedWorkflow WorkflowFileReference, checkRuns []CheckRun) (bool, error) {
 	// If there's no WorkflowRun, we just skip evaluation for given CheckSuite.
 	// If there is WorkflowRun, we assume there can be multiple checkSuites with the given name,
 	// so we retrieve the latest checkRun and evaluate and return the status of the latest CheckSuite.
@@ -879,7 +885,8 @@ func (g *Client) ExpectedWorkflowPassed(expectedWorkflow WorkflowFileReference, 
 		}
 		match, err := g.WorkflowRunMatchesWorkflowFileReference(*checkRun.CheckSuite.WorkflowRun.File, expectedWorkflow)
 		if err != nil {
-			return false, err
+			logger.Warn("cannot tell whether check run %q satisfies required workflow %s, treating it as not satisfying it: %s", checkRun.Name, expectedWorkflow.Path, err)
+			continue
 		}
 		if match {
 			if checkRun.CheckSuite.WorkflowRun.RunNumber > latestCheckSuiteNumber {
@@ -935,7 +942,7 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
 		}
 	}
 	for _, requiredWorkflow := range requiredWorkflows {
-		passed, err := g.ExpectedWorkflowPassed(requiredWorkflow, checkRuns)
+		passed, err := g.ExpectedWorkflowPassed(logger, requiredWorkflow, checkRuns)
 		if err != nil {
 			return false, err
 		}
