@@ -764,23 +764,40 @@ func (g *Client) GetMergeRequest(logger logging.SimpleLogging, repoFullName stri
 	return mr, err
 }
 
-func (g *Client) WaitForSuccessPipeline(logger logging.SimpleLogging, ctx context.Context, pull models.PullRequest) {
+// activePipelineStatuses are the GitLab pipeline statuses for a pipeline that
+// has not finished yet. GitLab answers a plain merge with 405 while the head
+// pipeline is in one of these states.
+var activePipelineStatuses = map[string]struct{}{
+	"created":              {},
+	"waiting_for_resource": {},
+	"preparing":            {},
+	"pending":              {},
+	"running":              {},
+}
+
+// WaitForSuccessPipeline waits up to 10 seconds for the head pipeline of the
+// merge request to succeed. It returns the head pipeline status as last
+// observed, or an empty string when no pipeline status was available.
+func (g *Client) WaitForSuccessPipeline(logger logging.SimpleLogging, ctx context.Context, pull models.PullRequest) string {
 	logger.Debug("Waiting for GitLab success pipeline for merge request %d", pull.Num)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	for wait := true; wait; {
+	var status string
+	for {
 		select {
 		case <-ctx.Done():
 			// validation check time out
-			cancel()
-			return // ctx.Err()
+			return status
 
 		default:
 			mr, _ := g.GetMergeRequest(logger, pull.BaseRepo.FullName, pull.Num)
-			// check if pipeline has a success state to merge
-			if mr.HeadPipeline.Status == "success" {
-				return
+			if mr != nil && mr.HeadPipeline != nil {
+				// check if pipeline has a success state to merge
+				status = mr.HeadPipeline.Status
+			}
+			if status == "success" {
+				return status
 			}
 			time.Sleep(time.Second)
 		}
@@ -804,17 +821,26 @@ func (g *Client) MergePull(logger logging.SimpleLogging, pull models.PullRequest
 		return fmt.Errorf("unable to merge merge request, it was not possible to check the project requirements: %w", err)
 	}
 
+	mergeOptions := &gitlab.AcceptMergeRequestOptions{
+		MergeCommitMessage:       &commitMsg,
+		ShouldRemoveSourceBranch: &pullOptions.DeleteSourceBranchOnMerge,
+	}
+
 	if project != nil && project.OnlyAllowMergeIfPipelineSucceeds {
-		g.WaitForSuccessPipeline(logger, context.Background(), pull)
+		if _, pipelineActive := activePipelineStatuses[g.WaitForSuccessPipeline(logger, context.Background(), pull)]; pipelineActive {
+			// The head pipeline is still active after waiting. Ask GitLab to
+			// merge the merge request once the pipeline succeeds instead of
+			// sending a plain merge, which GitLab answers with 405 while the
+			// pipeline is still running.
+			autoMerge := true
+			mergeOptions.AutoMerge = &autoMerge
+		}
 	}
 
 	_, resp, err = g.Client.MergeRequests.AcceptMergeRequest(
 		pull.BaseRepo.FullName,
 		int64(pull.Num),
-		&gitlab.AcceptMergeRequestOptions{
-			MergeCommitMessage:       &commitMsg,
-			ShouldRemoveSourceBranch: &pullOptions.DeleteSourceBranchOnMerge,
-		})
+		mergeOptions)
 	if resp != nil {
 		logger.Debug("PUT /projects/%s/merge_requests/%d/merge returned: %d", pull.BaseRepo.FullName, pull.Num, resp.StatusCode)
 	}
