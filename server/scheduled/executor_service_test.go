@@ -4,48 +4,59 @@
 package scheduled
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	pegomock "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/logging"
-	"github.com/runatlantis/atlantis/server/scheduled/mocks"
 )
 
+type blockingJob struct {
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (j *blockingJob) Run() {
+	j.calls.Add(1)
+	<-j.release
+}
+
 func TestExecutorService_Run(t *testing.T) {
-	pegomock.RegisterMockTestingT(t)
-	mockJob := mocks.NewMockJob()
-	type fields struct {
-		log  logging.SimpleLogging
-		jobs []JobDefinition
-	}
-	tests := []struct {
-		name   string
-		fields fields
-	}{
-		{
-			name: "test",
-			fields: fields{
-				log: logging.NewNoopLogger(t),
-				jobs: []JobDefinition{
-					{
-						Job:    mockJob,
-						Period: 1 * time.Second,
-					},
-				},
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := &ExecutorService{
-				log:  tt.fields.log,
-				jobs: make([]JobDefinition, 0),
-			}
-			s.AddJob(tt.fields.jobs[0])
-			go s.Run()
-			time.Sleep(1050 * time.Millisecond)
-			mockJob.VerifyWasCalledOnce().Run()
-		})
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		job := &blockingJob{release: make(chan struct{})}
+		s := &ExecutorService{log: logging.NewNoopLogger(t)}
+		s.AddJob(JobDefinition{Job: job, Period: time.Second})
+		done := make(chan struct{})
+		go func() {
+			s.run(ctx)
+			close(done)
+		}()
+
+		synctest.Wait()
+		if job.calls.Load() != 0 {
+			t.Error("job ran before the first tick")
+		}
+		// Advance past two ticks while the first invocation is still blocked.
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if calls := job.calls.Load(); calls != 1 {
+			t.Errorf("expected one in-flight job, got %d", calls)
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("scheduler returned before the active job finished")
+		default:
+		}
+		close(job.release)
+		<-done
+		if calls := job.calls.Load(); calls != 1 {
+			t.Errorf("a pending tick restarted the cancelled job: %d calls", calls)
+		}
+	})
 }
