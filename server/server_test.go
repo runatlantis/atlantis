@@ -127,6 +127,11 @@ func TestNewServer_EnableDriftRemediationRequiresDriftDetection(t *testing.T) {
 
 // todo: test what happens if we set different flags. The generated config should be different.
 
+func TestNewServer_ValidateTFDownloadMirror(t *testing.T) {
+	_, err := server.NewServer(server.UserConfig{TFDownloadToken: "mirror-token"}, server.Config{})
+	ErrEquals(t, "a custom --tf-download-url is required when Terraform mirror credentials are set", err)
+}
+
 func TestNewServer_InvalidAtlantisURL(t *testing.T) {
 	tmpDir := t.TempDir()
 	_, err := server.NewServer(server.UserConfig{
@@ -399,4 +404,17 @@ func TestSetupRoutes_APIRoutesRegistered(t *testing.T) {
 				"route %s %s should be registered but was not found", c.method, c.path)
 		})
 	}
+}
+
+func TestNewServer_WiresAPITeamAuthorization(t *testing.T) {
+	s, err := server.NewServer(server.UserConfig{
+		DataDir: t.TempDir(), AtlantisURL: testAtlantisUrl,
+		LockingDBType: testLockingDBType, GithubHostname: testGitHubHostName, GithubUser: testGitHubUser,
+		GithubTeamAllowlist: "*:state_list",
+	}, server.Config{AtlantisVersion: testAtlantisVersion})
+	Ok(t, err)
+	checker := s.APIController.TeamAllowlistChecker
+	Assert(t, checker != nil, "expected API team authorization checker")
+	Assert(t, checker.IsCommandAllowedForAnyTeam(models.TeamAllowlistCheckerContext{API: true}, nil, "state_list"), "expected configured wildcard rule")
+	Assert(t, !checker.IsCommandAllowedForAnyTeam(models.TeamAllowlistCheckerContext{API: true}, nil, "output"), "unexpected output permission")
 }

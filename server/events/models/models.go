@@ -297,6 +297,8 @@ func (p PullRequestEventType) String() string {
 // User is a VCS user.
 // During an autoplan, the user will be the Atlantis API user.
 type User struct {
+	// ID is the provider's account ID when a webhook supplies one.
+	ID       string
 	Username string
 	Teams    []string
 }
@@ -723,6 +725,18 @@ type ImportSuccess struct {
 	Output string
 	// RePlanCmd is the command that users should run to re-plan this project.
 	RePlanCmd string
+}
+
+type OutputSuccess struct {
+	Output string
+}
+
+type StateListSuccess struct {
+	Output string
+}
+
+type StateShowSuccess struct {
+	Output string
 }
 
 // StateRmSuccess is the result of a successful state rm run.

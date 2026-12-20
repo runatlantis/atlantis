@@ -6,7 +6,7 @@ package raw_test
 import (
 	"testing"
 
-	validation "github.com/go-ozzo/ozzo-validation"
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	. "github.com/runatlantis/atlantis/testing"
@@ -401,6 +401,9 @@ func TestConfig_ToValid(t *testing.T) {
 						PolicyCheck: valid.DefaultPolicyCheckStage,
 						Apply:       valid.DefaultApplyStage,
 						Import:      valid.DefaultImportStage,
+						Output:      valid.DefaultOutputStage,
+						StateList:   valid.DefaultStateListStage,
+						StateShow:   valid.DefaultStateShowStage,
 						StateRm:     valid.DefaultStateRmStage,
 					},
 				},
@@ -504,6 +507,9 @@ func TestConfig_ToValid(t *testing.T) {
 								},
 							},
 						},
+						Output:    valid.DefaultOutputStage,
+						StateList: valid.DefaultStateListStage,
+						StateShow: valid.DefaultStateShowStage,
 						StateRm: valid.Stage{
 							Steps: []valid.Step{
 								{

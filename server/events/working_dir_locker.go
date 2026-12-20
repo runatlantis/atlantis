@@ -45,11 +45,14 @@ type WorkingDirLocker interface {
 	// TryLockPull tries to acquire a pull-level lock for a command. It is used to
 	// coordinate commands that can make pull-wide plan state inconsistent.
 	TryLockPull(repoFullName string, pullNum int, cmdName command.Name, metadata WorkingDirLockMetadata) (func(), error)
-	// TryLock tries to acquire a lock for this repo, pull, workspace, and path.
+	// TryLock acquires a project lock that also conflicts with a checkout lock.
 	// It returns a function that should be used to unlock the workspace and
 	// an error if the workspace is already locked. The error is expected to
 	// be printed to the pull request.
 	TryLock(repoFullName string, pullNum int, workspace string, path string, projectName string, cmdName command.Name, metadata WorkingDirLockMetadata) (func(), error)
+	// TryLockCheckout excludes all project operations in the workspace while
+	// a caller can refresh the shared checkout and discard stale plan files.
+	TryLockCheckout(repoFullName string, pullNum int, workspace string, cmdName command.Name, metadata WorkingDirLockMetadata) (func(), error)
 	// HasCommandLock reports whether this pull request has an active lock for cmdName.
 	HasCommandLock(repoFullName string, pullNum int, cmdName command.Name) bool
 	// UnlockByPull unlocks all workspaces for a specific pull request
@@ -74,17 +77,43 @@ func (d *DefaultWorkingDirLocker) TryLock(repoFullName string, pullNum int, work
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	workspaceKey := d.workspaceKey(repoFullName, pullNum, workspace, path, projectName)
-	if currentLock, exists := d.locks[workspaceKey]; exists {
+	lockKey := d.workspaceKey(repoFullName, pullNum, workspace, path, projectName)
+	currentLock, exists := d.locks[d.checkoutKey(repoFullName, pullNum, workspace)]
+	if !exists {
+		currentLock, exists = d.locks[lockKey]
+	}
+	if exists {
 		return func() {}, &workingDirLockError{
 			message: fmt.Sprintf("cannot run %q: the %s workspace at path %s is currently locked for this pull request by %q%s.\n"+
 				"Wait until the previous command is complete and try again", cmdName, workspace, path, currentLock.Command, formatCommitSuffix(currentLock)),
 			metadata: currentLock.WorkingDirLockMetadata,
 		}
 	}
-	d.locks[workspaceKey] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
+	d.locks[lockKey] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
 	return func() {
-		d.unlock(repoFullName, pullNum, workspace, path, projectName)
+		d.unlock(lockKey)
+	}, nil
+}
+
+func (d *DefaultWorkingDirLocker) TryLockCheckout(repoFullName string, pullNum int, workspace string, cmdName command.Name, metadata WorkingDirLockMetadata) (func(), error) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+
+	checkoutKey := d.checkoutKey(repoFullName, pullNum, workspace)
+	workspaceRoot := strings.TrimSuffix(checkoutKey, "/")
+	pullKey := d.pullKey(repoFullName, pullNum)
+	for key, lock := range d.locks {
+		if key != pullKey && (strings.HasPrefix(key, checkoutKey) || key == workspaceRoot) {
+			return func() {}, &workingDirLockError{
+				message: fmt.Sprintf("cannot run %q: the %s checkout is currently locked for this pull request by %q%s.\n"+
+					"Wait until the previous command is complete and try again", cmdName, workspace, lock.Command, formatCommitSuffix(lock)),
+				metadata: lock.WorkingDirLockMetadata,
+			}
+		}
+	}
+	d.locks[checkoutKey] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
+	return func() {
+		d.unlock(checkoutKey)
 	}, nil
 }
 
@@ -105,7 +134,7 @@ func (d *DefaultWorkingDirLocker) TryLockPull(repoFullName string, pullNum int, 
 	}
 	d.locks[pullKey] = workingDirLock{Command: cmdName, WorkingDirLockMetadata: metadata}
 	return func() {
-		d.unlockPull(repoFullName, pullNum)
+		d.unlock(pullKey)
 	}, nil
 }
 
@@ -196,24 +225,19 @@ func (d *DefaultWorkingDirLocker) UnlockByPull(repoFullName string, pullNum int)
 	}
 }
 
-// Unlock unlocks the workspace for this pull.
-func (d *DefaultWorkingDirLocker) unlock(repoFullName string, pullNum int, workspace string, path string, projectName string) {
+func (d *DefaultWorkingDirLocker) unlock(key string) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	workspaceKey := d.workspaceKey(repoFullName, pullNum, workspace, path, projectName)
-	delete(d.locks, workspaceKey)
-}
-
-func (d *DefaultWorkingDirLocker) unlockPull(repoFullName string, pullNum int) {
-	d.mutex.Lock()
-	defer d.mutex.Unlock()
-
-	delete(d.locks, d.pullKey(repoFullName, pullNum))
+	delete(d.locks, key)
 }
 
 func (d *DefaultWorkingDirLocker) workspaceKey(repo string, pull int, workspace string, path string, projectName string) string {
 	return strings.TrimRight(fmt.Sprintf("%s%s/%s/%s", d.pullLockPrefix(repo, pull), workspace, path, projectName), "/")
+}
+
+func (d *DefaultWorkingDirLocker) checkoutKey(repo string, pull int, workspace string) string {
+	return d.pullLockPrefix(repo, pull) + workspace + "/"
 }
 
 func (d *DefaultWorkingDirLocker) pullKey(repo string, pull int) string {
