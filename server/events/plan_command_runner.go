@@ -6,6 +6,7 @@ package events
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -307,6 +308,15 @@ func (p *PlanCommandRunner) run(ctx *command.Context, cmd *CommentCommand) {
 		return
 	}
 	projectCmds, policyCheckCmds := p.partitionProjectCmds(ctx, projectCmds)
+	if len(projectCmds) > 0 && cmd.IsForSpecificProject() && cmd.RepoRelDir != "" {
+		if missingDir, ok := p.missingTargetedProjectDir(ctx, projectCmds); ok {
+			p.pullUpdater.updatePull(ctx, cmd, command.Result{Error: DirNotExistErr{RepoRelDir: missingDir}})
+			if pullStatus, statusErr := p.pullStatusFetcher.GetPullStatus(pull); statusErr == nil && pullStatus != nil {
+				p.updateCommitStatus(ctx, *pullStatus, command.Plan)
+			}
+			return
+		}
+	}
 	if len(projectCmds) > 0 {
 		p.updatePendingCommitStatus(ctx, command.Plan)
 	}
@@ -376,6 +386,22 @@ func (p *PlanCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 	} else {
 		p.run(ctx, cmd)
 	}
+}
+
+func (p *PlanCommandRunner) missingTargetedProjectDir(ctx *command.Context, projectCmds []command.ProjectContext) (string, bool) {
+	if p.workingDir == nil {
+		return "", false
+	}
+	for _, projCtx := range projectCmds {
+		repoDir, err := p.workingDir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, projCtx.Workspace)
+		if err != nil || repoDir == "" {
+			continue
+		}
+		if err := utils.EnsureSubPathResolved(repoDir, filepath.Join(repoDir, projCtx.RepoRelDir)); errors.Is(err, fs.ErrNotExist) {
+			return projCtx.RepoRelDir, true
+		}
+	}
+	return "", false
 }
 
 func (p *PlanCommandRunner) clearPlansAndPullStatusForNoProjects(ctx *command.Context, pull models.PullRequest) (models.PullStatus, error) {

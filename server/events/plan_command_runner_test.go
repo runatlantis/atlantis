@@ -1236,3 +1236,77 @@ func TestPlanCommandRunner_PersistenceBeforePublication(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanCommandRunner_TargetedMissingDirDoesNotLeaveFailedStatus(t *testing.T) {
+	for _, withPriorPlan := range []bool{false, true} {
+		name := "without_prior_plan"
+		if withPriorPlan {
+			name = "with_prior_plan"
+		}
+		t.Run(name, func(t *testing.T) {
+			RegisterMockTestingT(t)
+
+			repoDir := t.TempDir()
+			storage, err := boltdb.New(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { storage.Close() })
+
+			setter := mocks.NewMockJobURLSetter()
+			messages := mocks.NewMockJobMessageSender()
+			vcsClient := setup(t, func(tc *TestConfig) {
+				tc.database = storage
+				tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+					return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+				}
+			})
+
+			if withPriorPlan {
+				_, err = storage.UpdatePullWithResults(testdata.Pull, []command.ProjectResult{
+					{
+						Command:    command.Plan,
+						RepoRelDir: "datadog",
+						Workspace:  "default",
+						ProjectCommandOutput: command.ProjectCommandOutput{
+							PlanSuccess: &models.PlanSuccess{},
+						},
+					},
+				})
+				Ok(t, err)
+			}
+
+			ctx := &command.Context{
+				User:     testdata.User,
+				Log:      logging.NewNoopLogger(t),
+				Scope:    metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"),
+				Pull:     testdata.Pull,
+				HeadRepo: testdata.GithubRepo,
+				Trigger:  command.CommentTrigger,
+			}
+			cmd := &events.CommentCommand{
+				Name:       command.Plan,
+				RepoRelDir: "datadog/default",
+				Workspace:  "default",
+			}
+			project := command.ProjectContext{
+				CommandName: command.Plan,
+				RepoRelDir:  "datadog/default",
+				Workspace:   "default",
+				Log:         ctx.Log,
+			}
+
+			When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{project}, nil)
+			When(workingDir.GetWorkingDir(testdata.Pull.BaseRepo, testdata.Pull, "default")).ThenReturn(repoDir, nil)
+
+			planCommandRunner.Run(ctx, cmd)
+
+			setter.VerifyWasCalled(Never()).SetJobURLWithStatus(Any[command.ProjectContext](), Any[command.Name](), Any[models.CommitStatus](), Any[*command.ProjectCommandOutput]())
+			commitUpdater.VerifyWasCalled(Never()).UpdateCombined(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.FailedCommitStatus), Eq(command.Plan))
+			if withPriorPlan {
+				commitUpdater.VerifyWasCalledOnce().UpdateCombinedCount(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.SuccessCommitStatus), Eq(command.Plan), Eq(models.ProjectCounts{Success: 1, Total: 1}))
+			}
+
+			_, _, _, comment, _ := vcsClient.VerifyWasCalledOnce().CreateComment(Any[logging.SimpleLogging](), Any[models.Repo](), Any[int](), Any[string](), Any[string]()).GetCapturedArguments()
+			Assert(t, strings.Contains(comment, `dir "datadog/default" does not exist`), "expected missing dir error in comment, got: %s", comment)
+		})
+	}
+}
