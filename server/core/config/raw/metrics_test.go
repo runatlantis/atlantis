@@ -149,3 +149,22 @@ func TestMetrics_Validate_Error(t *testing.T) {
 		})
 	}
 }
+
+func TestMetrics_ToValid_BothStatsdAndPrometheus(t *testing.T) {
+	rawMetrics := raw.Metrics{
+		Statsd: &raw.Statsd{
+			Host: "127.0.0.1",
+			Port: "8125",
+		},
+		Prometheus: &raw.Prometheus{
+			Endpoint: "/metrics",
+		},
+	}
+
+	got := rawMetrics.ToValid()
+	assert.NotNil(t, got.Statsd)
+	assert.Equal(t, "127.0.0.1", got.Statsd.Host)
+	assert.Equal(t, "8125", got.Statsd.Port)
+	assert.NotNil(t, got.Prometheus)
+	assert.Equal(t, "/metrics", got.Prometheus.Endpoint)
+}
