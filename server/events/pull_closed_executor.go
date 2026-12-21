@@ -136,7 +136,10 @@ func (p *PullClosedExecutor) cleanUp(logger logging.SimpleLogging, repo models.R
 	}
 
 	if workspaceErr != nil {
-		return workspaceErr
+		if p.Execution == nil {
+			return workspaceErr
+		}
+		logger.Warn("could not delete cached checkout: %s", workspaceErr)
 	}
 
 	// Finally, delete locks. We do this last because when someone
