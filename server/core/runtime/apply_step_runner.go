@@ -90,6 +90,12 @@ func (a *ApplyStepRunner) Run(ctx command.ProjectContext, extraArgs []string, pa
 		// needs no quoting; quoting it would make the quotes part of the path.
 		args := append(append(append([]string{"apply", "-input=false"}, extraArgs...), ctx.CommentArgs...), executionPlanPath)
 		out, err = a.TerraformExecutor.RunCommandWithVersion(ctx, path, args, envs, tfDistribution, tfVersion, ctx.Workspace)
+		// HCP Terraform rejects applying a saved plan with no changes, where a
+		// local backend applies it as a no-op. Match the local behaviour.
+		if err != nil && IsCloudSavedPlan(contents) && strings.Contains(out, cloudSavedPlanNoChangesErr) {
+			ctx.Log.Info("cloud saved plan has no changes, nothing to apply")
+			out, err = cloudSavedPlanNoChangesOutput, nil
+		}
 	}
 
 	// If the apply was successful, delete the plan.
@@ -278,6 +284,12 @@ Actual Plan:
 This likely occurred because someone applied a change to this state in-between
 your plan and apply commands.
 To resolve, re-run plan.`
+
+// cloudSavedPlanNoChangesErr is the error Terraform prints when applying a
+// cloud saved plan that contains no changes.
+const cloudSavedPlanNoChangesErr = "Error: Saved plan has no changes"
+
+const cloudSavedPlanNoChangesOutput = "No changes. The saved plan contains no changes, so there is nothing to apply.\n"
 
 // waitingForConfirmation is what is printed during a remote apply when
 // terraform is waiting for confirmation to apply the plan.

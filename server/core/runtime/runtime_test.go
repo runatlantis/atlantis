@@ -152,6 +152,31 @@ func TestIsRemotePlan(t *testing.T) {
 	}
 }
 
+func TestIsCloudSavedPlan(t *testing.T) {
+	cases := []struct {
+		name     string
+		contents []byte
+		exp      bool
+	}{
+		{name: "nil plan"},
+		{name: "binary plan", contents: []byte("PK\x03\x04 binary plan")},
+		{name: "remote ops plan", contents: []byte("Atlantis: this plan was created by remote ops\n")},
+		{name: "unrelated json", contents: []byte(`{"format_version":"1.2"}`)},
+		{name: "missing run id", contents: []byte(`{"remote_plan_format":1}`)},
+		{
+			name:     "cloud saved plan",
+			contents: []byte(`{"remote_plan_format":1,"run_id":"run-abc123","hostname":"app.terraform.io"}`),
+			exp:      true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			Equals(t, c.exp, runtime.IsCloudSavedPlan(c.contents))
+		})
+	}
+}
+
 func TestProjectNameFromPlanfile(t *testing.T) {
 	cases := []struct {
 		workspace string
