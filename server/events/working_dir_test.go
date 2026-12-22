@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -413,6 +415,52 @@ func TestClone_CheckoutMergeGithubAppNoSourceRemote(t *testing.T) {
 	remotes := runCmd(t, cloneDir, "git", "remote")
 	Assert(t, !strings.Contains(remotes, "source"), "expected no \"source\" remote on the GitHub App path, got remotes: %q", remotes)
 	Assert(t, strings.Contains(remotes, "origin"), "expected \"origin\" remote, got remotes: %q", remotes)
+}
+
+// Test that on the GitHub App path the merge waits for GitHub to move
+// pull/<n>/head to the pull request's head commit. GitHub updates that ref
+// asynchronously, so the webhook for a push can arrive before it does.
+func TestClone_CheckoutMergeGithubAppWaitsForPullHead(t *testing.T) {
+	repoDir := initRepo(t)
+
+	runCmd(t, repoDir, "git", "checkout", "branch")
+	runCmd(t, repoDir, "git", "commit", "--allow-empty", "-m", "old-head")
+	oldHead := strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD"))
+	runCmd(t, repoDir, "git", "commit", "--allow-empty", "-m", "new-head")
+	newHead := strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD"))
+	runCmd(t, repoDir, "git", "checkout", "main")
+
+	// pull/1/head still points at the previous push and moves a moment later.
+	runCmd(t, repoDir, "git", "update-ref", "refs/pull/1/head", oldHead)
+	moved := make(chan struct{})
+	go func() {
+		defer close(moved)
+		time.Sleep(1500 * time.Millisecond)
+		cmd := exec.Command("git", "update-ref", "refs/pull/1/head", newHead)
+		cmd.Dir = repoDir
+		_ = cmd.Run()
+	}()
+	t.Cleanup(func() { <-moved })
+
+	overrideURL := fmt.Sprintf("file://%s", repoDir)
+	wd := &events.FileWorkspace{
+		DataDir:                     t.TempDir(),
+		CheckoutMerge:               true,
+		TestingOverrideHeadCloneURL: overrideURL,
+		TestingOverrideBaseCloneURL: overrideURL,
+		GpgNoSigningEnabled:         true,
+		GithubAppEnabled:            true,
+	}
+
+	cloneDir, err := wd.Clone(logging.NewNoopLogger(t), models.Repo{}, models.PullRequest{
+		BaseRepo:   models.Repo{},
+		HeadBranch: "branch",
+		HeadCommit: newHead,
+		BaseBranch: "main",
+		Num:        1,
+	}, "default")
+	Ok(t, err)
+	Equals(t, newHead, strings.TrimSpace(runCmd(t, cloneDir, "git", "rev-parse", "HEAD^2")))
 }
 
 func TestClone_CheckoutMergeGithubAppNonGithubUsesSourceRemote(t *testing.T) {

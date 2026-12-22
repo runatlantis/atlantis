@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/moby/patternmatcher"
 	"github.com/runatlantis/atlantis/server/core/runtime"
@@ -862,14 +863,12 @@ func (w *FileWorkspace) mergeToBaseBranch(logger logging.SimpleLogging, c wrappe
 	}
 
 	// if no checkout depth, omit depth arg
-	if w.CheckoutDepth == 0 {
-		if err := w.wrappedGit(logger, c, "fetch", fetchRemote, fetchRef); err != nil {
-			return err
-		}
-	} else {
-		if err := w.wrappedGit(logger, c, "fetch", "--depth", fmt.Sprint(w.CheckoutDepth), fetchRemote, fetchRef); err != nil {
-			return err
-		}
+	fetchArgs := []string{"fetch", fetchRemote, fetchRef}
+	if w.CheckoutDepth != 0 {
+		fetchArgs = []string{"fetch", "--depth", fmt.Sprint(w.CheckoutDepth), fetchRemote, fetchRef}
+	}
+	if err := w.wrappedGit(logger, c, fetchArgs...); err != nil {
+		return err
 	}
 
 	if err := w.wrappedGit(logger, c, "merge-base", c.pr.BaseBranch, "FETCH_HEAD"); err != nil {
@@ -886,6 +885,21 @@ func (w *FileWorkspace) mergeToBaseBranch(logger logging.SimpleLogging, c wrappe
 		}
 	}
 
+	// GitHub updates pull/<n>/head asynchronously, so the webhook for a push can
+	// arrive while the ref still points at the previous commit. Merging that
+	// commit fails the post-merge verification in updateToRef, and the forced
+	// clone that follows deletes the clone dir after pre-workflow hooks already
+	// ran in it (e.g. dropping a generated atlantis.yaml).
+	if fetchRemote == "origin" && c.pr.HeadCommit != "" {
+		for attempt := 1; !w.isFetchHeadAt(c, c.pr.HeadCommit) && attempt <= pullHeadFetchAttempts; attempt++ {
+			logger.Info("%s does not point at %q yet, fetching again (%d/%d)", fetchRef, c.pr.HeadCommit, attempt, pullHeadFetchAttempts)
+			time.Sleep(pullHeadFetchDelay)
+			if err := w.wrappedGit(logger, c, fetchArgs...); err != nil {
+				return err
+			}
+		}
+	}
+
 	// We use --no-ff because we always want there to be a merge commit.
 	// This way, our branch will look the same regardless if the merge
 	// could be fast forwarded. This is useful later when we run
@@ -893,6 +907,22 @@ func (w *FileWorkspace) mergeToBaseBranch(logger logging.SimpleLogging, c wrappe
 	// always succeed whereas without --no-ff, if the merge was fast
 	// forwarded then git rev-parse HEAD^2 would fail.
 	return w.wrappedGit(logger, c, "merge", "-q", "--no-ff", "-m", "atlantis-merge", "FETCH_HEAD")
+}
+
+// How long mergeToBaseBranch waits for GitHub to move pull/<n>/head to the
+// pull request's head commit.
+const (
+	pullHeadFetchAttempts = 10
+	pullHeadFetchDelay    = time.Second
+)
+
+// isFetchHeadAt reports whether FETCH_HEAD is at targetRef. Prefix matching as
+// in isBranchAtTargetRef.
+func (w *FileWorkspace) isFetchHeadAt(c wrappedGitContext, targetRef string) bool {
+	cmd := exec.Command("git", "rev-parse", "FETCH_HEAD") // #nosec
+	cmd.Dir = c.dir
+	out, err := cmd.Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), targetRef)
 }
 
 // GetWorkingDir returns the path to the workspace for this repo and pull.
