@@ -6,6 +6,9 @@ package sqlstore
 import (
 	"fmt"
 	"net/url"
+	"time"
+
+	"github.com/runatlantis/atlantis/server/core/db"
 
 	"github.com/google/uuid"
 
@@ -34,6 +37,23 @@ type pull struct {
 type project struct {
 	ID, RepositoryID           string
 	Directory, Name, Workspace string
+}
+
+type job struct {
+	Kind                 models.JobKind
+	ID                   string `gorm:"primaryKey"`
+	ExecutionID          string
+	RepositoryID, PullID string
+	ProjectID            *string
+	Command, SubCommand  string
+	Arguments            []string `gorm:"serializer:json"`
+	Steps, Issuer        string
+	IssuerTeams          []string `gorm:"serializer:json"`
+	Trigger, Revision    string
+	State, Error         string
+	Private              bool
+	StartedAt            time.Time
+	FinishedAt           *time.Time
 }
 
 func repoIDs(tx *gorm.DB, repo models.Repo) *gorm.DB {
@@ -77,8 +97,24 @@ func savePull(tx *gorm.DB, p models.PullRequest) (pull, error) {
 	}
 	row := pull{ID: uuid.NewString(), RepositoryID: r.ID, Number: p.Num, HeadCommit: p.HeadCommit, URL: p.URL, HeadBranch: p.HeadBranch, BaseBranch: p.BaseBranch, Author: p.Author, State: p.State}
 	conflict := clause.OnConflict{Columns: []clause.Column{{Name: "repository_id"}, {Name: "number"}}, DoUpdates: clause.AssignmentColumns([]string{"head_commit", "url", "head_branch", "base_branch", "author", "state"})}
-	if err := tx.Clauses(conflict).Create(&row).Error; err != nil {
-		return pull{}, err
+	if p.Num < 0 {
+		conflict = clause.OnConflict{DoNothing: true}
+	}
+	result := tx.Clauses(conflict).Create(&row)
+	if result.Error != nil {
+		return pull{}, result.Error
+	}
+	if p.Num < 0 && result.RowsAffected == 0 {
+		if p.ExecutionID() == "" {
+			return pull{}, db.ErrSyntheticPullCollision
+		}
+		var bound int64
+		if err := tx.Table("execution_claims").Where("execution_id = ? AND pull_id IN (?)", p.ExecutionID(), tx.Model(&pull{}).Select("id").Where("repository_id = ? AND number = ?", r.ID, p.Num)).Count(&bound).Error; err != nil {
+			return pull{}, err
+		}
+		if bound != 1 {
+			return pull{}, db.ErrSyntheticPullCollision
+		}
 	}
 	row.ID = ""
 	err = tx.Where("repository_id = ? AND number = ?", r.ID, p.Num).Take(&row).Error

@@ -29,6 +29,7 @@ import (
 	driftmocks "github.com/runatlantis/atlantis/server/core/drift/mocks"
 	. "github.com/runatlantis/atlantis/server/core/locking/mocks"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	. "github.com/runatlantis/atlantis/server/events/mocks"
@@ -1625,6 +1626,8 @@ func TestAPIController_PlanSkipsPullReqStatusWhenNoPR(t *testing.T) {
 	ac, projectCommandBuilder, _ := setup(t)
 	fetcher := NewMockPullReqStatusFetcher()
 	ac.PullReqStatusFetcher = fetcher
+	statuses := &recordingPullStatusFetcher{}
+	ac.PullStatusFetcher = statuses
 
 	body, _ := json.Marshal(controllers.APIRequest{
 		Repository: "Repo",
@@ -1643,7 +1646,10 @@ func TestAPIController_PlanSkipsPullReqStatusWhenNoPR(t *testing.T) {
 		BuildPlanCommands(Any[*command.Context](), Any[*events.CommentCommand]()).
 		GetCapturedArguments()
 	Assert(t, planCtx.Pull.Num < 0, "expected no-PR API request to use an isolated synthetic pull number")
+	// Without durable storage the synthetic number keeps the legacy clock-derived range.
+	Assert(t, planCtx.Pull.Num > -(1<<40), "legacy synthetic pull number %d left the clock range", planCtx.Pull.Num)
 	Assert(t, planCtx.Pull.HardenedNonPRRefCheckout, "expected no-PR API request to use hardened checkout")
+	Equals(t, 0, len(statuses.calls))
 }
 
 func TestAPIController_PlanContinuesWhenPullReqStatusFetchFails(t *testing.T) {
@@ -1757,34 +1763,45 @@ func TestAPISetup_PRWithoutBaseBranchSeedsLivePRBase(t *testing.T) {
 }
 
 func TestAPISetup_PRWithoutBaseBranchSeedsLiveBaseBeforeClone(t *testing.T) {
-	ac, _, _ := setup(t)
-	repoDir, headCommit := initAPIControllerGitRepo(t)
-	workingDir := ac.WorkingDir.(*MockWorkingDir)
-	var clonePull models.PullRequest
-	When(workingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(events.DefaultWorkspace))).
-		Then(func(args []Param) ReturnValues {
-			clonePull = args[2].(models.PullRequest)
-			return ReturnValues{repoDir, nil}
+	for _, durable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("durable=%t", durable), func(t *testing.T) {
+			ac, _, _ := setup(t)
+			if durable {
+				store, err := sqlstore.OpenServer(t.TempDir())
+				Ok(t, err)
+				defer store.Close()
+				ac.Execution = &events.ExecutionCoordinator{Store: store}
+			}
+			repoDir, headCommit := initAPIControllerGitRepo(t)
+			workingDir := ac.WorkingDir.(*MockWorkingDir)
+			var clonePull models.PullRequest
+			When(workingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(events.DefaultWorkspace))).
+				Then(func(args []Param) ReturnValues {
+					clonePull = args[2].(models.PullRequest)
+					return ReturnValues{repoDir, nil}
+				})
+			ac.LivePullHeadFetcher = fakeControllerLivePullHeadFetcher{
+				pull: models.PullRequest{HeadCommit: headCommit, BaseBranch: "main", State: models.OpenPullState},
+			}
+
+			body, _ := json.Marshal(controllers.APIRequest{
+				Repository: "Repo",
+				Ref:        "feature",
+				Type:       "Gitlab",
+				PR:         42,
+				Projects:   []string{"default"},
+			})
+			req, _ := http.NewRequest("POST", "", bytes.NewBuffer(body))
+			req.Header.Set(atlantisTokenHeader, atlantisToken)
+			w := httptest.NewRecorder()
+			ac.Plan(w, req)
+
+			ResponseContains(t, w, http.StatusOK, "")
+			Equals(t, "main", clonePull.BaseBranch)
+			Equals(t, "feature", clonePull.HeadBranch)
+			Equals(t, "feature", clonePull.HeadCommit)
 		})
-	ac.LivePullHeadFetcher = fakeControllerLivePullHeadFetcher{
-		pull: models.PullRequest{HeadCommit: headCommit, BaseBranch: "main"},
 	}
-
-	body, _ := json.Marshal(controllers.APIRequest{
-		Repository: "Repo",
-		Ref:        "feature",
-		Type:       "Gitlab",
-		PR:         42,
-		Projects:   []string{"default"},
-	})
-	req, _ := http.NewRequest("POST", "", bytes.NewBuffer(body))
-	req.Header.Set(atlantisTokenHeader, atlantisToken)
-	w := httptest.NewRecorder()
-	ac.Plan(w, req)
-
-	ResponseContains(t, w, http.StatusOK, "")
-	Equals(t, "main", clonePull.BaseBranch)
-	Equals(t, "feature", clonePull.HeadBranch)
 }
 
 func TestAPISetup_MergeCheckoutCloneReceivesLivePRBase(t *testing.T) {

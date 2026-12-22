@@ -1150,6 +1150,21 @@ func (w *FileWorkspace) SetCheckForUpstreamChanges() {
 	w.CheckForUpstreamChanges = true
 }
 
+// DeletePlans removes saved plans across the pull's workspaces.
+func (w *FileWorkspace) DeletePlans(repo models.Repo, pullNum int) error {
+	dir, err := w.planPullDir(repo, models.PullRequest{Num: pullNum})
+	if err != nil {
+		return err
+	}
+	if err := utils.EnsureSubPathResolved(filepath.Join(w.localSharePlanDir(), workingDirPrefix), dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return removeTfPlanFiles(dir)
+}
+
 func (w *FileWorkspace) DeletePlan(logger logging.SimpleLogging, r models.Repo, p models.PullRequest, workspace string, projectPath string, projectName string) error {
 	planDir, err := w.planProjectDir(r, p, workspace, projectPath)
 	if err != nil {

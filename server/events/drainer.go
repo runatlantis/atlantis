@@ -25,10 +25,16 @@ type DrainStatus struct {
 // StartOp tries to start a new operation. It returns false if Atlantis is
 // shutting down.
 func (d *Drainer) StartOp() bool {
+	return d.start(false)
+}
+
+// start admits close cleanup during shutdown until the drain reaches zero, so
+// shutdown waits for it before closing storage.
+func (d *Drainer) start(closeCleanup bool) bool {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
-	if d.status.ShuttingDown {
+	if d.status.ShuttingDown && (!closeCleanup || d.status.InProgressOps == 0) {
 		return false
 	}
 	d.status.InProgressOps++

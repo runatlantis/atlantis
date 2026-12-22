@@ -6,6 +6,8 @@
 package db
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -52,4 +54,62 @@ type RepoScopedLocks interface {
 	UnlockInRepo(repo models.Repo, project models.Project, workspace string) (*models.ProjectLock, error)
 	UnlockInRepoIfOwnedByPull(repo models.Repo, project models.Project, workspace string, pullNum int) (*models.ProjectLock, error)
 	UnlockByPullInRepo(repo models.Repo, pullNum int) ([]models.ProjectLock, error)
+}
+
+var ErrExecutionClaimLost = errors.New("execution claim lost")
+
+// ErrExecutionBusy rejects a claim that another execution owns or left uncertain.
+// Stores return it as an *ExecutionBusyError that names the holder.
+var ErrExecutionBusy = errors.New("pull request is locked by another command")
+
+// ExecutionBusyError names the command holding a pull request's claim, in the
+// wording of the legacy working-directory lock error.
+type ExecutionBusyError struct {
+	Requested, Holder, Revision string
+	Pull                        int
+	// Uncertain is set when the holder did not finish cleanly.
+	Uncertain bool
+}
+
+func (e *ExecutionBusyError) Error() string {
+	msg := fmt.Sprintf("cannot run %q: pull request %d is currently locked by %q", e.Requested, e.Pull, e.Holder)
+	if e.Revision != "" {
+		msg += " for commit " + e.Revision[:min(len(e.Revision), 7)]
+	}
+	if e.Uncertain {
+		return msg + ", which did not finish cleanly.\nVerify that its Terraform and workflow processes have stopped, then run `atlantis unlock --confirm-stopped`"
+	}
+	return msg + ".\nWait until the previous command is complete and try again"
+}
+
+func (e *ExecutionBusyError) Unwrap() error { return ErrExecutionBusy }
+
+// ErrClosePending keeps a claim held until its holder runs deferred close cleanup.
+var ErrClosePending = errors.New("close cleanup is pending")
+
+// ErrSyntheticPullCollision rejects reuse of a historical API identity.
+var ErrSyntheticPullCollision = errors.New("synthetic API pull number already reserved")
+
+// ExecutionStore fences mutations while work owns a pull execution claim.
+type ExecutionStore interface {
+	AcquireClaim(p models.PullRequest, executionID, commandName string) error
+	AcquireCloseClaim(p models.PullRequest, executionID string) error
+	CheckClaim(models.PullRequest) error
+	CheckExecutionStopped(models.PullRequest) error
+	DiscardPlans(models.PullRequest) error
+	MarkUncertain(models.PullRequest) error
+	ReleaseClaim(models.PullRequest) error
+	FinishCloseCleanup(models.PullRequest) error
+	CancelPull(models.PullRequest) error
+	IsCancelled(models.PullRequest) (bool, error)
+}
+
+type JobReader interface {
+	Job(string) (*models.Job, error)
+}
+
+type JobStore interface {
+	JobReader
+	StartJob(models.Job) error
+	FinishJob(id, executionID, state, message string) error
 }

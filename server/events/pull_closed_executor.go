@@ -6,6 +6,7 @@ package events
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -16,9 +17,11 @@ import (
 	"github.com/runatlantis/atlantis/server/logging"
 
 	"github.com/runatlantis/atlantis/server/core/db"
+
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/planstore"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/events/vcs"
 	"github.com/runatlantis/atlantis/server/jobs"
@@ -42,6 +45,7 @@ type PullCleaner interface {
 // PullClosedExecutor executes the tasks required to clean up a closed pull
 // request.
 type PullClosedExecutor struct {
+	Execution                *ExecutionCoordinator
 	Locker                   locking.Locker
 	VCSClient                vcs.Client
 	WorkingDir               WorkingDir
@@ -72,8 +76,32 @@ func (t *PullClosedEventTemplate) Execute(wr io.Writer, data any) error {
 	return pullClosedTemplate.Execute(wr, data)
 }
 
-// CleanUpPull cleans up after a closed pull request.
+// CleanUpPull cleans up after a closed pull request. With durable storage, a
+// busy claim defers the cleanup to that claim's release.
 func (p *PullClosedExecutor) CleanUpPull(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest) error {
+	if p.Execution == nil {
+		return p.cleanUp(logger, repo, pull)
+	}
+	pull.Execution = nil
+	pull.BaseRepo.Execution = nil
+	ctx := &command.Context{Log: logger, Pull: pull}
+	release, err := p.Execution.AcquireClose(ctx)
+	if errors.Is(err, db.ErrExecutionBusy) {
+		logger.Info("close cleanup deferred until the current execution releases its claim")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("close cleanup could not start: %w", err)
+	}
+	return release()
+}
+
+// CleanUpClaimed runs close cleanup under the pull's existing execution claim.
+func (p *PullClosedExecutor) CleanUpClaimed(pull models.PullRequest, logger logging.SimpleLogging) error {
+	return p.cleanUp(logger, pull.BaseRepo, pull)
+}
+
+func (p *PullClosedExecutor) cleanUp(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest) error {
 	pullStatus, err := p.Database.GetPullStatus(pull)
 	if err != nil {
 		// Log and continue to clean up other resources.
@@ -108,7 +136,10 @@ func (p *PullClosedExecutor) CleanUpPull(logger logging.SimpleLogging, repo mode
 	}
 
 	if workspaceErr != nil {
-		return workspaceErr
+		if p.Execution == nil {
+			return workspaceErr
+		}
+		logger.Warn("could not delete cached checkout: %s", workspaceErr)
 	}
 
 	// Finally, delete locks. We do this last because when someone
@@ -119,7 +150,7 @@ func (p *PullClosedExecutor) CleanUpPull(logger logging.SimpleLogging, repo mode
 		return fmt.Errorf("cleaning up locks: %w", err)
 	}
 
-	// Delete pull from DB.
+	// Delete pull status while keeping job history.
 	if err := p.Database.DeletePullStatus(pull); err != nil {
 		logger.Err("deleting pull from db: %s", err)
 	}
