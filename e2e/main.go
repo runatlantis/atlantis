@@ -34,16 +34,22 @@ func getVCSClient() (VCSClient, error) {
 }
 
 func isGitHub() bool {
+	if isMock() {
+		return true
+	}
 	return os.Getenv("ATLANTIS_GH_USER") != "" || os.Getenv("ATLANTIS_GH_APP_ID") != ""
 }
 
 func main() {
-	atlantisURL := os.Getenv("ATLANTIS_URL")
-	if atlantisURL == "" {
-		atlantisURL = defaultAtlantisURL
+	switch mode := e2eMode(); mode {
+	case modeLive, modeMock:
+	default:
+		log.Fatalf("unknown E2E_MODE %q, expected %q or %q", mode, modeLive, modeMock)
 	}
-	atlantisURL = fmt.Sprintf("%s/events", atlantisURL)
+	os.Exit(run())
+}
 
+func run() int {
 	cloneDirRoot := os.Getenv("CLONE_DIR")
 	if cloneDirRoot == "" {
 		cloneDirRoot = "/tmp/atlantis-tests"
@@ -51,12 +57,8 @@ func main() {
 
 	log.Print("cleaning workspace")
 	if err := cleanDir(cloneDirRoot); err != nil {
-		log.Fatalf("failed to clean dir: %v", err)
-	}
-
-	vcsClient, err := getVCSClient()
-	if err != nil {
-		log.Fatalf("failed to get vcs client: %v", err)
+		log.Printf("failed to clean dir: %v", err)
+		return 1
 	}
 
 	// Cancelling a workflow run sends SIGINT and then SIGTERM. Stop the tests
@@ -64,15 +66,47 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Print("deleting webhooks left by earlier runs")
-	if err := deleteLeftoverHooks(ctx, vcsClient); err != nil {
-		log.Printf("could not delete leftover webhooks, continuing: %v", err)
+	var (
+		vcsClient   VCSClient
+		atlantisURL string
+		mockEnv     *mockEnvironment
+	)
+	if isMock() {
+		log.Print("running in mock mode: no external VCS API is used")
+		configureMockTimings()
+		var err error
+		mockEnv, err = startMockEnvironment()
+		if err != nil {
+			log.Printf("starting mock environment: %v", err)
+			return 1
+		}
+		defer mockEnv.Stop()
+		vcsClient = mockEnv.client
+		atlantisURL = mockEnv.atlantisURL
+	} else {
+		var err error
+		vcsClient, err = getVCSClient()
+		if err != nil {
+			log.Printf("failed to get vcs client: %v", err)
+			return 1
+		}
+		atlantisURL = os.Getenv("ATLANTIS_URL")
+		if atlantisURL == "" {
+			atlantisURL = defaultAtlantisURL
+		}
+
+		log.Print("deleting webhooks left by earlier runs")
+		if err := deleteLeftoverHooks(ctx, vcsClient); err != nil {
+			log.Printf("could not delete leftover webhooks, continuing: %v", err)
+		}
 	}
+	atlantisURL = fmt.Sprintf("%s/events", atlantisURL)
 
 	log.Print("creating atlantis webhook")
 	hookID, err := vcsClient.CreateAtlantisWebhook(ctx, atlantisURL)
 	if err != nil {
-		log.Fatalf("error creating atlantis webhook: %v", err)
+		log.Printf("error creating atlantis webhook: %v", err)
+		return 1
 	}
 
 	cases := activeCases()
@@ -95,8 +129,13 @@ func main() {
 	fmt.Println("---------------------------")
 
 	if err != nil {
-		log.Fatalf("%v", err)
+		log.Printf("%v", err)
+		if mockEnv != nil {
+			mockEnv.DumpDiagnostics()
+		}
+		return 1
 	}
+	return 0
 }
 
 func activeCases() []TestCase {
@@ -114,6 +153,11 @@ func activeCases() []TestCase {
 				log.Printf("skipping opt-in case %q (set E2E_OPT_IN=1): %s", tc.Name, tc.SkipReason)
 				continue
 			}
+		}
+
+		if isMock() && tc.LiveOnly {
+			log.Printf("skipping live-only case %q in mock mode", tc.Name)
+			continue
 		}
 
 		switch tc.VCS {

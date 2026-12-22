@@ -46,6 +46,15 @@ type TestCase struct {
 	// MutateContent is written to MutateFile. Defaults to a null_resource.
 	MutateContent string
 
+	// MockMutateContent replaces MutateContent in mock mode. The mock repo has
+	// no provider registry access, so it must only use built-in providers.
+	MockMutateContent string
+
+	// LiveOnly excludes the case from mock mode, for scenarios that need
+	// behavior the mock GitHub does not implement (such as apply, which needs
+	// the GraphQL mergeability API).
+	LiveOnly bool
+
 	// ExpectedStatusContexts lists the exact per-project commit status contexts
 	// that must appear on GitHub (e.g. "atlantis/plan: project1").
 	// Empty means no project-level assertion (only aggregate success).
@@ -88,6 +97,30 @@ const defaultMutateContent = `resource "null_resource" "e2e" {
   }
 }
 `
+
+// mockDefaultMutateContent is the mock mode equivalent of defaultMutateContent.
+// terraform_data is built into Terraform, so planning it needs no network.
+const mockDefaultMutateContent = `resource "terraform_data" "e2e" {
+  triggers_replace = timestamp()
+}
+`
+
+// mutateContent returns the file content to write for the current mode.
+func (tc TestCase) mutateContent() string {
+	if isMock() {
+		if tc.MockMutateContent != "" {
+			return tc.MockMutateContent
+		}
+		if tc.MutateContent == "" {
+			return mockDefaultMutateContent
+		}
+		return tc.MutateContent
+	}
+	if tc.MutateContent == "" {
+		return defaultMutateContent
+	}
+	return tc.MutateContent
+}
 
 // projectStatusPrefix is the prefix for per-project Atlantis statuses.
 // The aggregate status is "atlantis/plan" (no colon/space).
@@ -182,6 +215,16 @@ var testCases = []TestCase{
   }
 }
 `,
+		MockMutateContent: `{
+  "resource": {
+    "terraform_data": {
+      "json_e2e": {
+        "input": "e2e"
+      }
+    }
+  }
+}
+`,
 		VCS:    VCSGitHub,
 		Status: CaseActive,
 	},
@@ -271,5 +314,6 @@ var testCases = []TestCase{
 		Status:                 CaseOptIn,
 		SkipReason:             "Exercises apply plus two-PR repo-lock lifecycle; enable with E2E_OPT_IN=1.",
 		Scenario:               ScenarioOnApplyLockPreservation,
+		LiveOnly:               true,
 	},
 }
