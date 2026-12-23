@@ -29,6 +29,16 @@ generate an access token. Read on for the instructions for your specific Git hos
 
 ### GitHub user
 
+::: warning Fine-grained PAT limitation
+**Fine-grained personal access tokens (FG-PATs) cannot access the [GitHub Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations)**, which Atlantis uses internally to evaluate branch protection rules, rulesets, and status checks when checking pull request mergeability.
+
+If you configure `apply_requirements` with `approved` or `undiverged`, Atlantis will fail to fetch the required PR status and silently assume the PR is not approved and not mergeable, blocking `apply` with a misleading error.
+
+**Recommendation:** use a [GitHub App](#github-app) (preferred) or a [classic personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-personal-access-token-classic) with the `repo` scope if you rely on `apply_requirements`.
+
+If you use a FG-PAT and do not configure `apply_requirements`, basic plan/apply operations work without issue.
+:::
+
 * Create a [Personal Access Token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/creating-a-personal-access-token#creating-a-fine-grained-personal-access-token)
 * Create the token with **repo** scope
   * The following repository permissions are the minimum required:
