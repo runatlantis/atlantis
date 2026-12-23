@@ -931,6 +931,45 @@ func TestParseBitbucketCloudCommentEvent_MultipleStates(t *testing.T) {
 	}
 }
 
+func TestParseBitbucketCloudCommentEvent_UsesPullRequestAuthor(t *testing.T) {
+	path := filepath.Join("testdata", "bitbucket-cloud-comment-event.json")
+	bytes, err := os.ReadFile(path)
+	Ok(t, err)
+
+	// The actor (commenter) differs from the pull request author.
+	var event map[string]any
+	Ok(t, json.Unmarshal(bytes, &event))
+	event["actor"].(map[string]any)["account_id"] = "557058:commenter-0000-0000-0000-000000000000"
+	commenterBytes, err := json.Marshal(event)
+	Ok(t, err)
+
+	pull, _, _, user, _, err := parser.ParseBitbucketCloudPullCommentEvent(commenterBytes)
+	Ok(t, err)
+	// pull.Author is the pull request author, not the commenter.
+	Equals(t, "557058:dc3817de-68b5-45cd-b81c-5c39d2560090", pull.Author)
+	// user is still the actor (the commenter).
+	Equals(t, "557058:commenter-0000-0000-0000-000000000000", user.Username)
+}
+
+func TestParseBitbucketCloudCommentEvent_FallsBackToActorWhenAuthorMissing(t *testing.T) {
+	path := filepath.Join("testdata", "bitbucket-cloud-comment-event.json")
+	bytes, err := os.ReadFile(path)
+	Ok(t, err)
+
+	var event map[string]any
+	Ok(t, json.Unmarshal(bytes, &event))
+	event["actor"].(map[string]any)["account_id"] = "557058:commenter-0000-0000-0000-000000000000"
+	event["pullrequest"].(map[string]any)["author"].(map[string]any)["account_id"] = ""
+	noAuthorBytes, err := json.Marshal(event)
+	Ok(t, err)
+
+	pull, _, _, user, _, err := parser.ParseBitbucketCloudPullCommentEvent(noAuthorBytes)
+	Ok(t, err)
+	// With no usable author on the pull request, fall back to the actor.
+	Equals(t, "557058:commenter-0000-0000-0000-000000000000", pull.Author)
+	Equals(t, "557058:commenter-0000-0000-0000-000000000000", user.Username)
+}
+
 func TestParseBitbucketCloudPullEvent_ValidEvent(t *testing.T) {
 	path := filepath.Join("testdata", "bitbucket-cloud-pull-event-created.json")
 	bytes, err := os.ReadFile(path)
@@ -1192,6 +1231,45 @@ func TestParseBitbucketServerCommentEvent_MultipleStates(t *testing.T) {
 			Equals(t, c.exp, pull.State)
 		})
 	}
+}
+
+func TestParseBitbucketServerCommentEvent_UsesPullRequestAuthor(t *testing.T) {
+	path := filepath.Join("testdata", "bitbucket-server-comment-event.json")
+	bytes, err := os.ReadFile(path)
+	Ok(t, err)
+
+	// The actor (commenter) differs from the pull request author.
+	var event map[string]any
+	Ok(t, json.Unmarshal(bytes, &event))
+	event["actor"].(map[string]any)["name"] = "commenter"
+	commenterBytes, err := json.Marshal(event)
+	Ok(t, err)
+
+	pull, _, _, user, _, err := parser.ParseBitbucketServerPullCommentEvent(commenterBytes)
+	Ok(t, err)
+	// pull.Author is the pull request author, not the commenter.
+	Equals(t, "lkysow", pull.Author)
+	// user is still the actor (the commenter).
+	Equals(t, "commenter", user.Username)
+}
+
+func TestParseBitbucketServerCommentEvent_FallsBackToActorWhenAuthorMissing(t *testing.T) {
+	path := filepath.Join("testdata", "bitbucket-server-comment-event.json")
+	bytes, err := os.ReadFile(path)
+	Ok(t, err)
+
+	var event map[string]any
+	Ok(t, json.Unmarshal(bytes, &event))
+	event["actor"].(map[string]any)["name"] = "commenter"
+	event["pullRequest"].(map[string]any)["author"].(map[string]any)["user"].(map[string]any)["name"] = ""
+	noAuthorBytes, err := json.Marshal(event)
+	Ok(t, err)
+
+	pull, _, _, user, _, err := parser.ParseBitbucketServerPullCommentEvent(noAuthorBytes)
+	Ok(t, err)
+	// With no usable author on the pull request, fall back to the actor.
+	Equals(t, "commenter", pull.Author)
+	Equals(t, "commenter", user.Username)
 }
 
 func TestParseBitbucketServerPullEvent_ValidEvent(t *testing.T) {
