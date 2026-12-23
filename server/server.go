@@ -1369,6 +1369,7 @@ func (s *Server) Start() error {
 	stop := make(chan os.Signal, 1)
 	// Stop on SIGINTs and SIGTERMs.
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
 
 	go s.ScheduledExecutorService.Run()
 
@@ -1424,6 +1425,7 @@ func (s *Server) waitForDrain() {
 		drainComplete <- true
 	}()
 	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-drainComplete:
