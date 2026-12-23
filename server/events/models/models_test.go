@@ -7,6 +7,7 @@ package models_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -2151,4 +2152,13 @@ func TestPullStatus_UnmarshalJSON_PreV044PolicyStatus(t *testing.T) {
 	Ok(t, json.Unmarshal([]byte(serialized), &pull))
 	Equals(t, 1, len(pull.Projects))
 	Equals(t, []models.PolicySetStatus{{PolicySetName: "opa-checks", Passed: true}}, pull.Projects[0].PolicyStatus)
+}
+
+func TestExecutionAuthorityIsNotSerialized(t *testing.T) {
+	execution := &models.Execution{ID: "private-owner", Release: func() {}}
+	repo := models.Repo{FullName: "org/repo", Execution: execution}
+	pull := models.PullRequest{BaseRepo: repo, Execution: execution}
+	data, err := json.Marshal(pull)
+	Ok(t, err)
+	Assert(t, !strings.Contains(string(data), "private-"), "execution authority leaked into stored or public identity")
 }

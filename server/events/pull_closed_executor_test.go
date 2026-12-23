@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/runatlantis/atlantis/server/core/boltdb"
+	"github.com/runatlantis/atlantis/server/core/locking"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/stretchr/testify/assert"
@@ -49,6 +51,51 @@ func TestCleanUpPullWorkspaceErr(t *testing.T) {
 	When(w.Delete(logger, testdata.GithubRepo, testdata.Pull)).ThenReturn(err)
 	actualErr := pce.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)
 	Equals(t, "cleaning workspace: err", actualErr.Error())
+}
+
+func TestDurableCleanUpPullWorkspaceErrReleasesLocksAndClearsStatus(t *testing.T) {
+	RegisterMockTestingT(t)
+	logger := logging.NewNoopLogger(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	execution := &events.ExecutionCoordinator{Store: store}
+	pull := testdata.Pull
+	pull.BaseRepo = testdata.GithubRepo
+	ctx := &command.Context{Pull: pull, Log: logger}
+	release, err := execution.Acquire(ctx, command.Plan)
+	Ok(t, err)
+	acquired, _, err := store.TryLock(models.ProjectLock{
+		Pull:      ctx.Pull,
+		Project:   models.NewProject(pull.BaseRepo.FullName, ".", ""),
+		Workspace: "default",
+	})
+	Ok(t, err)
+	Assert(t, acquired, "could not acquire project lock")
+	_, err = store.UpdatePullWithResults(ctx.Pull, nil)
+	Ok(t, err)
+	release()
+
+	w := mocks.NewMockWorkingDir()
+	When(w.Delete(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]())).ThenReturn(errors.New("checkout storage unavailable"))
+	pce := events.PullClosedExecutor{
+		Execution:          execution,
+		Locker:             locking.NewClient(store),
+		VCSClient:          vcsmocks.NewMockClient(),
+		WorkingDir:         w,
+		Database:           store,
+		PullClosedTemplate: &events.PullClosedEventTemplate{},
+	}
+	execution.CloseCleanup = pce.CleanUpClaimed
+
+	Ok(t, pce.CleanUpPull(logger, pull.BaseRepo, pull))
+	locks, err := store.List()
+	Ok(t, err)
+	Equals(t, 0, len(locks))
+	status, err := store.GetPullStatus(pull)
+	Ok(t, err)
+	Assert(t, status == nil, "close retained pull status")
 }
 
 func TestCleanUpPullWorkspaceErrStillDeletesExternalPlans(t *testing.T) {
@@ -95,7 +142,7 @@ func TestCleanUpPullUnlockErr(t *testing.T) {
 		PullClosedTemplate: &events.PullClosedEventTemplate{},
 	}
 	err = errors.New("err")
-	l.EXPECT().UnlockByPull(testdata.GithubRepo.FullName, testdata.Pull.Num).Return(nil, err)
+	l.EXPECT().UnlockByPull(testdata.GithubRepo, testdata.Pull.Num).Return(nil, err)
 	actualErr := pce.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)
 	Equals(t, "cleaning up locks: err", actualErr.Error())
 }
@@ -120,7 +167,7 @@ func TestCleanUpPullNoLocks(t *testing.T) {
 		WorkingDir: w,
 		Database:   db,
 	}
-	l.EXPECT().UnlockByPull(testdata.GithubRepo.FullName, testdata.Pull.Num).Return(nil, nil)
+	l.EXPECT().UnlockByPull(testdata.GithubRepo, testdata.Pull.Num).Return(nil, nil)
 	err = pce.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)
 	Ok(t, err)
 	cp.VerifyWasCalled(Never()).CreateComment(Any[logging.SimpleLogging](), Any[models.Repo](), Any[int](), Any[string](), Any[string]())
@@ -222,7 +269,7 @@ func TestCleanUpPullComments(t *testing.T) {
 				Database:   db,
 			}
 			t.Log("testing: " + c.Description)
-			l.EXPECT().UnlockByPull(testdata.GithubRepo.FullName, testdata.Pull.Num).Return(c.Locks, nil)
+			l.EXPECT().UnlockByPull(testdata.GithubRepo, testdata.Pull.Num).Return(c.Locks, nil)
 			err = pce.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)
 			Ok(t, err)
 			_, _, _, comment, _ := cp.VerifyWasCalledOnce().CreateComment(
@@ -312,7 +359,7 @@ func TestCleanUpLogStreaming(t *testing.T) {
 				Workspace: "default",
 			},
 		}
-		locker.EXPECT().UnlockByPull(testdata.GithubRepo.FullName, testdata.Pull.Num).Return(locks, nil)
+		locker.EXPECT().UnlockByPull(testdata.GithubRepo, testdata.Pull.Num).Return(locks, nil)
 
 		// Clean up.
 		err = pullClosedExecutor.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)
@@ -380,7 +427,7 @@ func TestCleanUpPullWithCorrectJobContext(t *testing.T) {
 	}
 
 	// Setup mock expectations
-	locker.EXPECT().UnlockByPull(testdata.GithubRepo.FullName, testdata.Pull.Num).Return(nil, nil)
+	locker.EXPECT().UnlockByPull(testdata.GithubRepo, testdata.Pull.Num).Return(nil, nil)
 
 	// Execute CleanUpPull
 	err = pce.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)

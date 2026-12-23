@@ -38,10 +38,11 @@ Names are lowercase and match exactly. Unknown names, wildcard values, `all`, an
 | --- | --- | --- | --- | --- | --- | --- |
 | [API](api-endpoints.md#main-endpoints) | `api` | Experimental | Plan/apply: v0.19.8+. Experiment gate: unreleased (Main only). | Requires `api`; authenticated commands also require `api-secret` | [ADR 0002](/contributing/adr/0002-api-enhancement-drift-detection.md) | [API development #6162](https://github.com/runatlantis/atlantis/issues/6162) |
 | [Drift detection](api-endpoints.md#drift-detection-and-remediation-alpha) | `drift-detection` | Experimental | Legacy API: v0.45.0+. Experiment gate: unreleased (Main only). | Requires `drift-detection`, `api-secret`, and drift enable flags | [ADR 0002](/contributing/adr/0002-api-enhancement-drift-detection.md) | [Development #7033](https://github.com/runatlantis/atlantis/issues/7033) |
+| [Durable storage](#durable-storage) | `durable-storage` | Experimental | Unreleased (Main only). | Requires `durable-storage` and structured `storage` configuration | [ADR 0005](/contributing/adr/0005-use-durable-storage-with-one-data-model.md) | [Development #7031](https://github.com/runatlantis/atlantis/issues/7031) |
 
-The supported names are `api` and `drift-detection`. Each permits its own route group and does not grant the other permission. No current release tag contains this setting.
+The supported names are `api`, `drift-detection`, and `durable-storage`. API and drift detection permit separate route groups. Durable storage permits the structured storage configuration; it grants no API or drift permission. No current release tag contains this setting.
 
-Both experiments share ADR 0002, but have separate tracking issues and graduation criteria. Graduating either one does not make the other stable.
+API and drift detection share ADR 0002, but have separate tracking issues and graduation criteria. Graduating either one does not make the other stable.
 
 ## Upgrading existing alpha features
 
@@ -71,7 +72,7 @@ Add `api` to `experiments` to permit command and lock routes. To use authenticat
 
 Request and response fields, error handling, supported providers, and non-PR execution remain experimental. Command and lock responses currently use legacy top-level bodies; drift endpoints use a different envelope. See the [API documentation](api-endpoints.md) for endpoint-specific behavior and limitations.
 
-To disable all command and lock routes, remove `api` from `experiments` and restart. Remove `api-secret` too unless a permitted drift installation still needs it. These routes return HTTP 404 without permission. When `api` is permitted but no secret is configured, the existing read-only lock listing remains available; command requests require a secret.
+To disable all command and lock routes, remove `api` from `experiments` and restart. Remove `api-secret` too unless a permitted drift installation still needs it. These routes return HTTP 404 without permission. When `api` is permitted but no secret is configured, the existing read-only lock listing remains available; command requests require a secret. With durable storage configured, lock listing also requires authentication.
 
 ### API graduation checklist
 
@@ -101,3 +102,179 @@ Results currently use in-memory storage and are lost on restart. Drift detection
 - [ ] Record the graduation decision and first stable release in [development tracker #7033](https://github.com/runatlantis/atlantis/issues/7033).
 
 See the [feature lifecycle ADR](/contributing/adr/0004-govern-feature-lifecycles.md) for the lifecycle policy and graduation requirements.
+
+## Durable storage
+
+::: warning Incomplete implementation
+This experiment implements the first SQLite portion of ADR 0005: project locks,
+global command locks, PR status, job history, execution claims, and
+cancellation. Plans, logs, PostgreSQL, and multi-instance operation are not
+durable yet.
+Use it only for development and testing.
+:::
+
+SQLite uses versioned Goose SQL migrations and works in CGO-disabled builds.
+The database owns project locks, global command locks, PR status, job records,
+execution claims, and cancellation requests. Plans stay in the working
+directory, as with BoltDB.
+
+### Enable
+
+Drain the old installation, retain its data, and use a fresh data directory.
+Existing BoltDB or Redis data is not imported. Regenerate plans before applying.
+
+```yaml
+experiments: [durable-storage]
+data-dir: /var/lib/atlantis-durable
+storage:
+  database:
+    type: sqlite
+```
+
+Supply the usual VCS credentials and repository allowlist. See
+[storage configuration](server-configuration.md#durable-storage-configuration)
+for details. Do not combine `storage` with `locking-db-type`, `share-plan-dir`,
+or `enable-external-stores`.
+
+Experiment permission alone leaves the selected backend unchanged. Configuring
+`storage` without permission rejects startup. Database open or migration errors
+stop startup.
+
+### BoltDB deprecation
+
+::: warning Deprecated
+BoltDB locking (`--locking-db-type=boltdb`, the current default) is deprecated.
+:::
+
+- **Why:** [ADR 0005](/contributing/adr/0005-use-durable-storage-with-one-data-model.md)
+  replaces BoltDB with one relational data model. This experiment covers what
+  BoltDB does for single-instance installs.
+- **Replacement:** the `durable-storage` experiment with `storage.database.type: sqlite`.
+- **Migration:** follow [Enable](#enable). Drain commands, start with a fresh
+  `data-dir`, and replan open PRs. BoltDB locks, PR status, and plans are not imported.
+- **Deprecated in:** the first release that includes this notice. From that
+  release, Atlantis logs a warning at startup when BoltDB is the locking backend.
+- **Earliest removal:** no sooner than 2 minor releases and 60 days after durable
+  storage graduates. Removal is a separate reviewed PR.
+
+Redis and `--enable-external-stores` are not deprecated yet. Their replacements,
+PostgreSQL for shared deployments and object storage for artifacts, are not part
+of this experiment.
+
+### Behavior and limits
+
+- SQLite requires a 64-bit server and one Atlantis process on local or block-backed storage. NFS/EFS
+  and multiple instances are unsupported. Kubernetes deployments must stop the old
+  pod before starting its replacement, for example with `strategy: Recreate`.
+- VCS instances, repositories, PRs, projects, and jobs share foreign-key relationships.
+  Locks and status are keyed by VCS instance, so same-named repositories on
+  different instances never share them. Working directories and their in-process
+  locks include the VCS instance to prevent same-named repo collisions.
+- Keep `data-dir` on persistent storage. It holds the database and the working
+  directories with their plans; losing it loses locks, PR status, job history,
+  execution claims, and pending plans.
+- Every command, autoplan, unlock, and API call holds an execution claim on its
+  PR or API invocation for its whole run, including hooks and publication. Each
+  project command records a job with its issuer, trigger, revision, arguments,
+  workflow step names, outcome, and timestamps. Step commands and environment
+  values are not stored.
+- `atlantis cancel` prevents queued jobs from starting; running jobs continue to
+  completion while their execution claim remains held. Active-process interruption
+  is deferred. After a crash, prior claims become uncertain and block new commands
+  on the affected PR or API invocation. They never permit automatic Terraform
+  retries. There are no heartbeats or expiring leases in this single-instance
+  implementation.
+- `atlantis cancel` skips pre- and post-workflow hooks so it can run while
+  another command owns the checkout.
+- Close cleanup requires the PR's execution claim. If a command owns the claim,
+  for example an apply that automerged and is still running post-workflow hooks,
+  the close is recorded and the command runs the cleanup when it finishes. A
+  failed cleanup is logged and not retried; use `atlantis unlock` or the locks
+  page to release locks and discard plans. GitHub reopen webhooks do not trigger
+  autoplan.
+- Commands report claim rejection on the PR and name the command and commit
+  that hold the claim, as legacy locking does. A rejected autoplan fails the plan
+  commit status. Atlantis does not retry that autoplan.
+- API calls associated with a PR preserve that PR's project reservations.
+  Non-PR API calls remain synchronous. Their temporary negative identifiers are
+  reserved before checkout; a collision retries or fails without reusing history.
+  This experiment adds no execution-group identifiers, persistent API group
+  lifecycle, retries, or group-management UI.
+- Project locks survive successful apply until closure, merge, or explicit unlock.
+  `disable-repo-locking` disables project locks, while execution claims remain active.
+
+### Unfinished execution after a crash
+
+`atlantis unlock` clears plans and project reservations only after acquiring
+execution ownership. It refuses active work. After a restart, unfinished claims
+are uncertain: Atlantis cannot prove that Terraform or workflow children stopped.
+
+Independently verify that those processes have stopped, including remote work
+started by custom steps, then have an authorized operator comment:
+
+```text
+atlantis unlock --confirm-stopped
+```
+
+The stopped-work attestation uses the same permission as ordinary `unlock`.
+Restrict `unlock` to operators who can verify that execution has stopped.
+When team authorization has no rules, any commenter otherwise allowed to run
+commands on the PR can attest. A wildcard grant can also give broad access.
+
+Recovery marks unfinished jobs interrupted and acquires recovery ownership in
+one transaction. The server logs the attesting actor. After the pre-workflow
+hooks, unlock invalidates unapplied plan status, removes saved plan files and
+releases project reservations. This also discards plans when project locking is disabled.
+Job history remains available. A failed recovery write rolls back, and uncertain
+work never permits automatic retry. If apply
+may have changed infrastructure, inspect its outcome and create a fresh plan. Do
+not retry the old saved plan.
+
+For a non-PR API invocation, use the authenticated recovery endpoint instead:
+
+```text
+POST /api/jobs/{job-id}/unlock
+X-Atlantis-Token: <api-secret>
+Content-Type: application/json
+
+{"confirm_stopped": true}
+```
+
+The endpoint is available only with durable storage and API or drift permission.
+It resolves the existing invocation by job UUID, refuses active work,
+and reconciles all projects in that invocation. Its response contains the job UUID
+and released-reservation count. It exposes no execution-group identifier and never
+allocates a new synthetic identity or retries Terraform. Durable command results include `job_id`; an
+API-enabled authenticated `GET /api/locks` also identifies a job for each held
+non-PR reservation if the original client disconnected. The shared API credential
+is recorded in the server log as `api-token`. Protect that
+credential as an operator recovery capability.
+
+The UI directs non-PR reservation recovery to this endpoint and does not override
+uncertain ownership. To abandon a test database instead,
+stop Atlantis, verify stopped work, preserve a matching database backup,
+then use a fresh data directory and replan all open PRs. This does not recover
+history or migrate existing plans.
+
+### Disable, upgrade, and roll back
+
+Stop Atlantis before backing up the database. For SQLite, include WAL sidecars or
+use a consistent SQLite backup.
+
+To disable or roll back, drain commands, independently verify Terraform has stopped,
+and retain matching binary, configuration, and database backups. Remove
+`storage` and experiment permission when returning to a legacy configuration.
+A legacy server started on a data directory that contains durable storage logs a
+warning and runs on its legacy backend; it ignores the locks and plans recorded there.
+Replan before applying against an empty or restored store. Changing configuration
+does not migrate state.
+
+### Durable storage graduation checklist
+
+- [ ] Validate locks, status, jobs, and claims against supported SQLite and PostgreSQL versions. Initial evidence: `server/core/sqlstore/store_test.go` and `store_internal_test.go` cover persistence, concurrency, ownership, constraints, and transaction rollback. `server/jobs/service_test.go` covers job recording and history preservation for uncertain executions.
+- [ ] Test competing commands, duplicate webhooks, cancellation, PR close, and instance failure before supporting multiple instances.
+- [ ] Verify restoring pending plans across restarts and PR cleanup.
+- [ ] Test backup, upgrade, clean cutover, and rollback procedures for released schemas.
+- [ ] Review stable configuration and document remaining operational limits.
+
+Graduation, changing defaults, and removing BoltDB are separate reviewed changes. The experiment implements only part of the SQLite portion of ADR 0005 and is not ready for production use. Track remaining work in [#7031](https://github.com/runatlantis/atlantis/issues/7031).

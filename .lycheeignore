@@ -9,5 +9,10 @@ https://gitlab.com/gitlab-org/gitlab/-/blob/master/fixtures/emojis/digests.json
 # These sites intermittently time out for the link checker
 https://grafana.com/docs/pyroscope/
 
+# HCP Terraform's app host times out for the link checker. goo.gl/X5t5EM
+# redirects to its signup page.
+https://app.terraform.io/
+https://goo.gl/X5t5EM
+
 # ADR routes are generated; VitePress validates them against the route inventory.
 /contributing/adr/

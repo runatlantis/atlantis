@@ -109,6 +109,9 @@ type CommentParser struct {
 	// extra args (after "--").
 	// Populated by NewCommentParser from UserConfig.ToBlockedExtraArgs().
 	BlockedExtraArgs []string
+
+	// UnlockRecoveryEnabled exposes stopped-work attestation only with durable storage.
+	UnlockRecoveryEnabled bool
 }
 
 // NewCommentParser returns a CommentParser.
@@ -244,7 +247,11 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 	}
 
 	// Need to have allow commands at this point.
-	if !e.isAllowedCommand(cmd) {
+	allowed := e.isAllowedCommand(cmd)
+	if cmd == "state" {
+		allowed = allowed || e.isAllowedCommand("state_list") || e.isAllowedCommand("state_show")
+	}
+	if !allowed {
 		var allowCommandList []string
 		for _, allowCommand := range e.AllowCommands {
 			allowCommandList = append(allowCommandList, allowCommand.String())
@@ -257,6 +264,7 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 	var project string
 	var policySet string
 	var clearPolicyApproval bool
+	var confirmedStopped bool
 	var verbose bool
 	var autoMergeDisabled bool
 	var autoMergeMethod string
@@ -297,6 +305,9 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 		name = command.Unlock
 		flagSet = pflag.NewFlagSet(command.Unlock.String(), pflag.ContinueOnError)
 		flagSet.SetOutput(io.Discard)
+		if e.UnlockRecoveryEnabled {
+			flagSet.BoolVar(&confirmedStopped, "confirm-stopped", false, "Attest that all Terraform and workflow processes from an uncertain execution have stopped.")
+		}
 	case command.Cancel.String():
 		name = command.Cancel
 		flagSet = pflag.NewFlagSet(command.Cancel.String(), pflag.ContinueOnError)
@@ -307,6 +318,14 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 		flagSet.StringVarP(&workspace, workspaceFlagLong, workspaceFlagShort, "", "Switch to this Terraform workspace before running version.")
 		flagSet.StringVarP(&dir, dirFlagLong, dirFlagShort, "", "Which directory to run version in relative to root of repo, ex. 'child/dir'.")
 		flagSet.StringVarP(&project, projectFlagLong, projectFlagShort, "", "Print the version for this project. Refers to the name of the project configured in a repo config file.")
+		flagSet.BoolVarP(&verbose, verboseFlagLong, verboseFlagShort, false, "Append Atlantis log to comment.")
+	case command.Output.String(), command.StateList.String(), command.StateShow.String():
+		name, _ = command.ParseCommandName(cmd)
+		flagSet = pflag.NewFlagSet(cmd, pflag.ContinueOnError)
+		flagSet.SetOutput(io.Discard)
+		flagSet.StringVarP(&workspace, workspaceFlagLong, workspaceFlagShort, "", "Inspect this Terraform workspace.")
+		flagSet.StringVarP(&dir, dirFlagLong, dirFlagShort, "", "Inspect this directory, relative to the repository root.")
+		flagSet.StringVarP(&project, projectFlagLong, projectFlagShort, "", "Inspect this configured project.")
 		flagSet.BoolVarP(&verbose, verboseFlagLong, verboseFlagShort, false, "Append Atlantis log to comment.")
 	case command.Import.String():
 		name = command.Import
@@ -333,6 +352,20 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 		return CommentParseResult{CommentResponse: errResult}
 	}
 
+	if name == command.State {
+		switch subName {
+		case "list":
+			name, subName = command.StateList, ""
+		case "show":
+			name, subName = command.StateShow, ""
+		}
+	}
+	if !e.isAllowedCommand(name.String()) {
+		return CommentParseResult{CommentResponse: e.errMarkdown(fmt.Sprintf("command %q is disabled by --allow-commands", name.String()), name.DefaultUsage(), flagSet)}
+	}
+	if name.IsInspection() && flagSet.ArgsLenAtDash() != -1 {
+		return CommentParseResult{CommentResponse: e.errMarkdown("inspection commands only accept positional Terraform arguments", name.DefaultUsage(), flagSet)}
+	}
 	dir, err = e.validateDir(dir)
 	if err != nil {
 		return CommentParseResult{CommentResponse: e.errMarkdown(err.Error(), cmd, flagSet)}
@@ -369,9 +402,9 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 		}
 	}
 
-	return CommentParseResult{
-		Command: NewCommentCommand(dir, extraArgs, name, subName, verbose, autoMergeDisabled, autoMergeMethod, workspace, project, policySet, clearPolicyApproval),
-	}
+	parsed := NewCommentCommand(dir, extraArgs, name, subName, verbose, autoMergeDisabled, autoMergeMethod, workspace, project, policySet, clearPolicyApproval)
+	parsed.ConfirmStopped = confirmedStopped
+	return CommentParseResult{Command: parsed}
 }
 
 func (e *CommentParser) parseArgs(name command.Name, args []string, flagSet *pflag.FlagSet) (string, []string, string) {
@@ -383,7 +416,7 @@ func (e *CommentParser) parseArgs(name command.Name, args []string, flagSet *pfl
 	}
 	if err != nil {
 		if name == command.Unlock {
-			return "", nil, fmt.Sprintf(UnlockUsage, e.ExecutableName)
+			return "", nil, e.unlockUsage()
 		}
 		return "", nil, e.errMarkdown(err.Error(), name.String(), flagSet)
 	}
@@ -613,25 +646,33 @@ func (e *CommentParser) HelpComment() string {
 	buf := &bytes.Buffer{}
 	var tmpl = template.Must(template.New("").Parse(helpCommentTemplate))
 	if err := tmpl.Execute(buf, struct {
-		ExecutableName       string
-		AllowVersion         bool
-		AllowPlan            bool
-		AllowApply           bool
-		AllowCancel          bool
-		AllowUnlock          bool
-		AllowApprovePolicies bool
-		AllowImport          bool
-		AllowState           bool
+		ExecutableName        string
+		AllowVersion          bool
+		AllowPlan             bool
+		AllowApply            bool
+		AllowCancel           bool
+		AllowUnlock           bool
+		AllowApprovePolicies  bool
+		AllowImport           bool
+		AllowOutput           bool
+		AllowStateList        bool
+		AllowStateShow        bool
+		AllowState            bool
+		UnlockRecoveryEnabled bool
 	}{
-		ExecutableName:       e.ExecutableName,
-		AllowVersion:         e.isAllowedCommand(command.Version.String()),
-		AllowPlan:            e.isAllowedCommand(command.Plan.String()),
-		AllowApply:           e.isAllowedCommand(command.Apply.String()),
-		AllowCancel:          e.isAllowedCommand(command.Cancel.String()),
-		AllowUnlock:          e.isAllowedCommand(command.Unlock.String()),
-		AllowApprovePolicies: e.isAllowedCommand(command.ApprovePolicies.String()),
-		AllowImport:          e.isAllowedCommand(command.Import.String()),
-		AllowState:           e.isAllowedCommand(command.State.String()),
+		ExecutableName:        e.ExecutableName,
+		AllowVersion:          e.isAllowedCommand(command.Version.String()),
+		AllowPlan:             e.isAllowedCommand(command.Plan.String()),
+		AllowApply:            e.isAllowedCommand(command.Apply.String()),
+		AllowCancel:           e.isAllowedCommand(command.Cancel.String()),
+		AllowUnlock:           e.isAllowedCommand(command.Unlock.String()),
+		AllowApprovePolicies:  e.isAllowedCommand(command.ApprovePolicies.String()),
+		AllowImport:           e.isAllowedCommand(command.Import.String()),
+		AllowOutput:           e.isAllowedCommand(command.Output.String()),
+		AllowStateList:        e.isAllowedCommand(command.StateList.String()),
+		AllowStateShow:        e.isAllowedCommand(command.StateShow.String()),
+		AllowState:            e.isAllowedCommand(command.State.String()),
+		UnlockRecoveryEnabled: e.UnlockRecoveryEnabled,
 	}); err != nil {
 		return fmt.Sprintf("Failed to render template, this is a bug: %v", err)
 	}
@@ -678,6 +719,9 @@ Commands:
 {{- if .AllowUnlock }}
   unlock   Removes all atlantis locks and discards all plans for this PR.
            To unlock a specific plan you can use the Atlantis UI.
+{{- if .UnlockRecoveryEnabled }}
+           Use --confirm-stopped for uncertain durable work only after verifying all processes stopped.
+{{- end }}
 {{- end }}
 {{- if .AllowApprovePolicies }}
   approve_policies
@@ -690,6 +734,18 @@ Commands:
   import ADDRESS ID
            Runs 'terraform import' for the passed address resource.
            To import a specific project, use the -d, -w and -p flags.
+{{- end }}
+{{- if .AllowOutput }}
+  output [NAME]
+           Runs 'terraform output' for the selected project.
+{{- end }}
+{{- if .AllowStateList }}
+  state list [ADDRESS...]
+           Lists resources in the selected project's Terraform state.
+{{- end }}
+{{- if .AllowStateShow }}
+  state show ADDRESS
+           Shows a resource in the selected project's Terraform state.
 {{- end }}
 {{- if .AllowState }}
   state rm ADDRESS...
@@ -726,3 +782,13 @@ var UnlockUsage = "`Usage of unlock:`\n\n ```cmake\n" +
   Arguments or flags are not supported at the moment.
   If you need to unlock a specific project please use the atlantis UI.` +
 	"\n```"
+
+func (e *CommentParser) unlockUsage() string {
+	usage := fmt.Sprintf(UnlockUsage, e.ExecutableName)
+	if e.UnlockRecoveryEnabled {
+		// Durable storage adds --confirm-stopped, so the legacy no-flags note does not apply.
+		usage = strings.Replace(usage, "  Arguments or flags are not supported at the moment.\n", "", 1)
+		usage += "\n\nUse `" + e.ExecutableName + " unlock --confirm-stopped` only after independently verifying that all processes from the uncertain execution have stopped."
+	}
+	return usage
+}

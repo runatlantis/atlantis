@@ -18,11 +18,12 @@ import (
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/metrics/metricstest"
 
-	"github.com/google/go-github/v88/github"
+	"github.com/google/go-github/v93/github"
 	. "github.com/petergtz/pegomock/v4"
 	lockingmocks "github.com/runatlantis/atlantis/server/core/locking/mocks"
 	"github.com/runatlantis/atlantis/server/events"
@@ -147,7 +148,7 @@ func setup(t *testing.T, options ...func(testConfig *TestConfig)) *vcsmocks.Mock
 	// Tests that need specific return values should set applyLockCheckerReturn/applyLockCheckerErr in TestConfig.
 	applyLockChecker.EXPECT().CheckApplyLock().Return(testConfig.applyLockCheckerReturn, testConfig.applyLockCheckerErr).AnyTimes()
 	// Plan cleanup only deletes selected on_plan locks through owner-scoped cleanup.
-	lockingLocker.EXPECT().UnlockIfOwnedByPull(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	lockingLocker.EXPECT().UnlockIfOwnedByPull(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 
 	dbUpdater = &events.DBUpdater{
 		Database: testConfig.database,
@@ -308,6 +309,7 @@ func setup(t *testing.T, options ...func(testConfig *TestConfig)) *vcsmocks.Mock
 		PreWorkflowHooksCommandRunner:  preWorkflowHooksCommandRunner,
 		PostWorkflowHooksCommandRunner: postWorkflowHooksCommandRunner,
 		PullStatusFetcher:              testConfig.database,
+		PullReqStatusFetcher:           pullReqStatusFetcher,
 		CommitStatusUpdater:            commitUpdater,
 	}
 
@@ -367,6 +369,31 @@ func TestRunCommentCommand_CommentPreWorkflowHookFailure(t *testing.T) {
 		Any[logging.SimpleLogging](), Any[models.Repo](), Any[int](), Any[string](), Any[string]()).GetCapturedArguments()
 
 	Assert(t, strings.Contains(comment, "Error: Pre-workflow hook failed"), fmt.Sprintf("comment should be about a pre-workflow hook failure but was %q", comment))
+}
+
+func TestRunCommentCommandOutputPassesPullRequestStatus(t *testing.T) {
+	setup(t)
+	ch.CommentCommandRunnerByCmd[command.Output] = events.NewOutputCommandRunner(pullUpdater, projectCommandBuilder, projectCommandRunner, true)
+	pull := models.PullRequest{
+		Num:      testdata.Pull.Num,
+		BaseRepo: testdata.GithubRepo,
+		State:    models.OpenPullState,
+	}
+	status := models.PullReqStatus{
+		ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
+		MergeableStatus: models.MergeableStatus{IsMergeable: true},
+	}
+	When(pullReqStatusFetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).ThenReturn(status, nil)
+	When(projectCommandBuilder.BuildOutputCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(func(params []Param) ReturnValues {
+		ctx := params[0].(*command.Context)
+		Equals(t, status, ctx.PullRequestStatus)
+		return ReturnValues{[]command.ProjectContext{}, nil}
+	})
+
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, &pull, testdata.User, pull.Num, &events.CommentCommand{Name: command.Output})
+
+	pullReqStatusFetcher.VerifyWasCalledOnce().FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
+	projectCommandBuilder.VerifyWasCalledOnce().BuildOutputCommands(Any[*command.Context](), Any[*events.CommentCommand]())
 }
 
 func TestRunCommentCommand_TeamAllowListChecker(t *testing.T) {
@@ -836,7 +863,7 @@ func TestPlanCommandRunner_HoldsPlanInFlightLockAcrossCleanupPlanAndDBWrite(t *t
 	setup(t, func(tc *TestConfig) {
 		tc.workingDirLocker = locker
 	})
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num, HeadCommit: "abc123"}
 	cmd := &events.CommentCommand{Name: command.Plan}
 	projectCtx := command.ProjectContext{
@@ -868,7 +895,7 @@ func TestPlanCommandRunner_HoldsPlanLockDuringStalePlanCleanup(t *testing.T) {
 	setup(t, func(tc *TestConfig) {
 		tc.workingDirLocker = locker
 	})
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num, HeadCommit: "abc123"}
 	cmd := &events.CommentCommand{Name: command.Plan}
 	projectCtx := command.ProjectContext{
@@ -911,7 +938,7 @@ func TestPlanCommandRunner_HoldsPlanLockDuringPullStatusWrite(t *testing.T) {
 		tc.database = database
 		tc.workingDirLocker = locker
 	})
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num, HeadCommit: "abc123"}
 	cmd := &events.CommentCommand{Name: command.Plan}
 	projectCtx := command.ProjectContext{
@@ -1036,7 +1063,7 @@ func TestRunCommentCommand_IgnoredTargetedDirNoOp(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			vcsClient := setup(t)
 			ch.FailOnPreWorkflowHookError = true
-			pull := &github.PullRequest{State: github.Ptr("open")}
+			pull := &github.PullRequest{State: new("open")}
 			modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 			cmd := &events.CommentCommand{Name: c.commandName, SubName: c.subName, RepoRelDir: "ignored"}
 
@@ -1106,7 +1133,7 @@ func TestRunCommentCommand_IgnoredTargetedDirSkipsValidationComments(t *testing.
 				c.setup(t, vcsClient)
 			}
 
-			pull := &github.PullRequest{State: github.Ptr("open")}
+			pull := &github.PullRequest{State: new("open")}
 			When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 			When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(c.modelPull, c.modelPull.BaseRepo, c.headRepo, nil)
 			When(projectCommandBuilder.ShouldIgnoreTargetedDir(Any[*command.Context](), Any[*events.CommentCommand]())).ThenReturn(true)
@@ -1182,7 +1209,7 @@ func TestRunCommentCommand_IgnoredTargetedDirValidatesPullBeforeIgnoreCheck(t *t
 				c.setup()
 			}
 
-			pull := &github.PullRequest{State: github.Ptr("open")}
+			pull := &github.PullRequest{State: new("open")}
 			When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 			When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(c.modelPull, c.modelPull.BaseRepo, c.headRepo, nil)
 			When(projectCommandBuilder.ShouldIgnoreTargetedDir(Any[*command.Context](), Any[*events.CommentCommand]())).ThenReturn(true)
@@ -1204,7 +1231,7 @@ func TestRunCommentCommand_IgnoredTargetedDirValidatesPullBeforeIgnoreCheck(t *t
 
 func TestRunCommentCommand_IgnoredTargetedDirNoHooksDoesNotUseLocalConfig(t *testing.T) {
 	setup(t)
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	cmd := &events.CommentCommand{Name: command.Apply, RepoRelDir: "ignored"}
 	ignoreChecks := 0
@@ -1229,7 +1256,7 @@ func TestRunCommentCommand_IgnoredTargetedDirPreHooksCanGenerateExplicitConfig(t
 	configuredPreHooks := &configuredPreWorkflowHooksCommandRunner{hasHooks: true}
 	preWorkflowHooksCommandRunner = configuredPreHooks
 	ch.PreWorkflowHooksCommandRunner = configuredPreHooks
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "ignored"}
 	projectCtx := command.ProjectContext{
@@ -1262,7 +1289,7 @@ func TestRunCommentCommand_IgnoredTargetedDirNonFatalPreHookErrorCanGenerateExpl
 	configuredPreHooks := &configuredPreWorkflowHooksCommandRunner{hasHooks: true, err: errors.New("hook error")}
 	preWorkflowHooksCommandRunner = configuredPreHooks
 	ch.PreWorkflowHooksCommandRunner = configuredPreHooks
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "ignored"}
 	projectCtx := command.ProjectContext{
@@ -1891,12 +1918,12 @@ func (l failUnlockByPullLocker) List() (map[string]models.ProjectLock, error) {
 	return nil, nil
 }
 
-func (l failUnlockByPullLocker) UnlockByPull(string, int) ([]models.ProjectLock, error) {
+func (l failUnlockByPullLocker) UnlockByPull(models.Repo, int) ([]models.ProjectLock, error) {
 	l.t.Fatalf("no-project cleanup must not call UnlockByPull")
 	return nil, nil
 }
 
-func (l failUnlockByPullLocker) UnlockIfOwnedByPull(models.Project, string, int) (*models.ProjectLock, error) {
+func (l failUnlockByPullLocker) UnlockIfOwnedByPull(models.Repo, models.Project, string, int) (*models.ProjectLock, error) {
 	return nil, nil
 }
 
@@ -1937,7 +1964,7 @@ func TestRunCommentCommand_DisableApplyAllDisabled(t *testing.T) {
 	vcsClient := setup(t)
 	applyCommandRunner.DisableApplyAll = true
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
@@ -2025,7 +2052,7 @@ func TestRunCommentCommand_ClosedPull(t *testing.T) {
 		" comment saying that this is not allowed")
 	vcsClient := setup(t)
 	pull := &github.PullRequest{
-		State: github.Ptr("closed"),
+		State: new("closed"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.ClosedPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
@@ -2078,12 +2105,12 @@ func TestRunUnlockCommand_VCSComment(t *testing.T) {
 	}{
 		{
 			name:    "PR open",
-			prState: github.Ptr("open"),
+			prState: new("open"),
 		},
 
 		{
 			name:    "PR closed",
-			prState: github.Ptr("closed"),
+			prState: new("closed"),
 		},
 	}
 
@@ -2106,7 +2133,7 @@ func TestRunUnlockCommand_VCSComment(t *testing.T) {
 				&events.CommentCommand{Name: command.Unlock})
 
 			deleteLockCommand.VerifyWasCalledOnce().DeleteLocksByPull(Any[logging.SimpleLogging](),
-				Eq(testdata.GithubRepo.FullName), Eq(testdata.Pull.Num))
+				Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))
 			vcsClient.VerifyWasCalledOnce().CreateComment(
 				Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num),
 				Eq("All Atlantis locks for this PR have been unlocked and plans discarded"), Eq("unlock"))
@@ -2120,14 +2147,14 @@ func TestRunUnlockCommandFail_VCSComment(t *testing.T) {
 
 	vcsClient := setup(t)
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo,
 		testdata.GithubRepo, nil)
-	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo.FullName),
+	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(0, errors.New("err"))
 
 	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num,
@@ -2144,14 +2171,14 @@ func TestRunUnlockCommandFail_DisableUnlockLabel(t *testing.T) {
 
 	vcsClient := setup(t)
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo,
 		testdata.GithubRepo, nil)
-	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo.FullName),
+	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(0, errors.New("err"))
 	When(ch.VCSClient.GetPullLabels(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(modelPull))).ThenReturn([]string{doNotUnlock, "need-help"}, nil)
@@ -2168,14 +2195,14 @@ func TestRunUnlockCommandFail_GetLabelsFail(t *testing.T) {
 
 	vcsClient := setup(t)
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo,
 		testdata.GithubRepo, nil)
-	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo.FullName),
+	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(0, errors.New("err"))
 	When(ch.VCSClient.GetPullLabels(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(modelPull))).ThenReturn(nil, errors.New("err"))
@@ -2194,14 +2221,14 @@ func TestRunUnlockCommandDoesntRetrieveLabelsIfDisableUnlockLabelNotSet(t *testi
 
 	vcsClient := setup(t)
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo,
 		testdata.GithubRepo, nil)
-	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo.FullName),
+	When(deleteLockCommand.DeleteLocksByPull(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(testdata.Pull.Num))).ThenReturn(0, errors.New("err"))
 	When(ch.VCSClient.GetPullLabels(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo),
 		Eq(modelPull))).ThenReturn([]string{doNotUnlock, "need-help"}, nil)
@@ -2447,7 +2474,7 @@ func TestRunCommentCommand_FailedPreWorkflowHook_FailOnPreWorkflowHookError_Fals
 
 	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
 	When(workingDir.GetPullDir(Any[models.Repo](), Any[models.PullRequest]())).ThenReturn(tmp, nil)
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
@@ -2508,7 +2535,7 @@ func TestRunGenericPlanCommand_DeletePlans(t *testing.T) {
 		},
 	})
 	When(workingDir.GetPullDir(Any[models.Repo](), Any[models.PullRequest]())).ThenReturn(tmp, nil)
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
@@ -2610,7 +2637,7 @@ func TestRunGenericPlanCommand_DiscardApprovals(t *testing.T) {
 
 	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
 	When(workingDir.GetPullDir(Any[models.Repo](), Any[models.PullRequest]())).ThenReturn(tmp, nil)
-	pull := &github.PullRequest{State: github.Ptr("open")}
+	pull := &github.PullRequest{State: new("open")}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
@@ -2636,7 +2663,7 @@ func TestApplyMergeablityWhenPolicyCheckFails(t *testing.T) {
 	defer func() { autoMerger.GlobalAutomerge = false }()
 
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 
 	modelPull := models.PullRequest{
@@ -2783,12 +2810,32 @@ func setupApplyWithAutoMerge(t *testing.T, options ...func(testConfig *TestConfi
 
 	vcsClient := setup(t, options...)
 	pull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
-	_, err := dbUpdater.Database.UpdatePullWithResults(modelPull, nil)
+	// Automerge requires that at least one project was applied.
+	projectCtx := command.ProjectContext{
+		CommandName:       command.Apply,
+		RepoRelDir:        ".",
+		Workspace:         events.DefaultWorkspace,
+		AutomergeEnabled:  true,
+		ProjectPlanStatus: models.PlannedPlanStatus,
+		Pull:              modelPull,
+	}
+	When(projectCommandBuilder.BuildApplyCommands(Any[*command.Context](), Any[*events.CommentCommand]())).
+		ThenReturn([]command.ProjectContext{projectCtx}, nil)
+	When(projectCommandRunner.Apply(Any[command.ProjectContext]())).
+		ThenReturn(command.ProjectCommandOutput{ApplySuccess: "applied"})
+	_, err := dbUpdater.Database.UpdatePullWithResults(modelPull, []command.ProjectResult{{
+		Command:    command.Plan,
+		RepoRelDir: ".",
+		Workspace:  events.DefaultWorkspace,
+		ProjectCommandOutput: command.ProjectCommandOutput{
+			PlanSuccess: &models.PlanSuccess{TerraformOutput: "tf-output", LockURL: "lock-url"},
+		},
+	}})
 	Ok(t, err)
 	autoMerger.GlobalAutomerge = true
 	autoMerger.GlobalAutomergeMethod = ""
@@ -2832,7 +2879,7 @@ func TestRunApply_DiscardedProjects(t *testing.T) {
 	Ok(t, err)
 	Ok(t, boltDB.UpdateProjectStatus(pull, "default", ".", models.DiscardedPlanStatus))
 	ghPull := &github.PullRequest{
-		State: github.Ptr("open"),
+		State: new("open"),
 	}
 	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(ghPull, nil)
 	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(ghPull))).ThenReturn(pull, pull.BaseRepo, testdata.GithubRepo, nil)
@@ -2986,4 +3033,98 @@ func TestRunCommentCommand_VarFileOutsideAllowlistRejectedForEveryCommand(t *tes
 				Eq("```\nvar file path /etc/passwd is not allowed by the current allowlist: []\n```"), Eq(""))
 		})
 	}
+}
+
+// A durable execution claim that autoplan cannot take is reported like a busy
+// working-directory pull lock in legacy autoplan: failed plan status and a PR
+// comment, with no retry.
+func TestRunAutoplanCommand_DurableClaimRejectionFailsPlan(t *testing.T) {
+	vcsClient := setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := testdata.Pull
+	pull.BaseRepo = testdata.GithubRepo
+	Ok(t, store.AcquireClaim(pull, "running-command", "plan"))
+
+	ch.RunAutoplanCommand(testdata.GithubRepo, testdata.GithubRepo, pull, testdata.User)
+
+	projectCommandBuilder.VerifyWasCalled(Never()).BuildAutoplanCommands(Any[*command.Context]())
+	commitUpdater.VerifyWasCalledOnce().UpdateCombined(
+		Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Any[models.PullRequest](), Eq(models.FailedCommitStatus), Eq(command.Plan))
+	_, _, _, comment, _ := vcsClient.VerifyWasCalledOnce().CreateComment(
+		Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(pull.Num), Any[string](), Eq("plan")).GetCapturedArguments()
+	Assert(t, strings.Contains(comment, "Plan Error"), "got: %s", comment)
+	Assert(t, strings.Contains(comment, `is currently locked by "plan"`), "got: %s", comment)
+}
+
+type recordingCommentRunner struct{ runs int }
+
+func (r *recordingCommentRunner) Run(*command.Context, *events.CommentCommand) { r.runs++ }
+
+func TestRunCommentCommand_DurableUnlockRunsHooksUnderClaim(t *testing.T) {
+	setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	competing := models.PullRequest{BaseRepo: testdata.GithubRepo, Num: testdata.Pull.Num, Execution: &models.Execution{ID: "next"}}
+	claimed := func() bool { return errors.Is(store.AcquireClaim(competing, "next", "plan"), db.ErrExecutionBusy) }
+	var preHookClaimed, postHookClaimed bool
+	When(preWorkflowHooksCommandRunner.RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]())).
+		Then(func([]Param) ReturnValues { preHookClaimed = claimed(); return ReturnValues{nil} })
+	When(postWorkflowHooksCommandRunner.(*mocks.MockPostWorkflowHooksCommandRunner).RunPostHooks(Any[*command.Context](), Any[*events.CommentCommand]())).
+		Then(func([]Param) ReturnValues { postHookClaimed = claimed(); return ReturnValues{nil} })
+
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num, &events.CommentCommand{Name: command.Unlock})
+
+	Assert(t, preHookClaimed, "pre-workflow hooks ran without the unlock claim")
+	Assert(t, postHookClaimed, "post-workflow hooks ran without the unlock claim")
+	deleteLockCommand.VerifyWasCalledOnce().DeleteLocksByPull(Any[logging.SimpleLogging](), Any[models.Repo](), Eq(testdata.Pull.Num))
+	Ok(t, store.AcquireClaim(competing, "next", "plan"))
+	Ok(t, store.ReleaseClaim(competing))
+}
+
+func TestRunCommentCommand_DurableUnlockStopsOnPreHookFailure(t *testing.T) {
+	setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	ch.FailOnPreWorkflowHookError = true
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	When(preWorkflowHooksCommandRunner.RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]())).ThenReturn(errors.New("hook failed"))
+
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num, &events.CommentCommand{Name: command.Unlock})
+
+	deleteLockCommand.VerifyWasCalled(Never()).DeleteLocksByPull(Any[logging.SimpleLogging](), Any[models.Repo](), Any[int]())
+	competing := models.PullRequest{BaseRepo: testdata.GithubRepo, Num: testdata.Pull.Num, Execution: &models.Execution{ID: "next"}}
+	Ok(t, store.AcquireClaim(competing, "next", "plan"))
+	Ok(t, store.ReleaseClaim(competing))
+}
+
+func TestRunCommentCommand_DurableCancelSkipsHooks(t *testing.T) {
+	setup(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ch.Execution = &events.ExecutionCoordinator{Store: store}
+	pull := &github.PullRequest{State: new("open")}
+	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
+	When(githubGetter.GetPullRequest(Any[logging.SimpleLogging](), Eq(testdata.GithubRepo), Eq(testdata.Pull.Num))).ThenReturn(pull, nil)
+	When(eventParsing.ParseGithubPull(Any[logging.SimpleLogging](), Eq(pull))).ThenReturn(modelPull, modelPull.BaseRepo, testdata.GithubRepo, nil)
+	cancel := &recordingCommentRunner{}
+	ch.CommentCommandRunnerByCmd[command.Cancel] = cancel
+	ch.RunCommentCommand(testdata.GithubRepo, &testdata.GithubRepo, nil, testdata.User, testdata.Pull.Num, &events.CommentCommand{Name: command.Cancel})
+	Equals(t, 1, cancel.runs)
+	preWorkflowHooksCommandRunner.(*mocks.MockPreWorkflowHooksCommandRunner).VerifyWasCalled(Never()).RunPreHooks(Any[*command.Context](), Any[*events.CommentCommand]())
+	postWorkflowHooksCommandRunner.(*mocks.MockPostWorkflowHooksCommandRunner).VerifyWasCalled(Never()).RunPostHooks(Any[*command.Context](), Any[*events.CommentCommand]())
 }

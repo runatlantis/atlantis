@@ -11,7 +11,7 @@ import (
 	"io"
 	"net/http"
 
-	gitlab "gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 const secretHeader = "X-Gitlab-Token" // #nosec

@@ -24,6 +24,10 @@ import (
 // single comment.
 const maxCommentLength = 32768
 
+func (b *Client) IsAtlantisUser(_ models.Repo, user models.User) (bool, error) {
+	return b.username != "" && user.Username != "" && strings.EqualFold(b.username, user.Username), nil
+}
+
 type Client struct {
 	httpClient  *http.Client
 	username    string
@@ -224,6 +228,14 @@ func (b *Client) GetPullRequestIdentity(logger logging.SimpleLogging, repo model
 	}
 	pull.HeadCommit = *pullResp.FromRef.LatestCommit
 	pull.BaseBranch = *pullResp.ToRef.DisplayID
+	switch strings.ToUpper(*pullResp.State) {
+	case "OPEN":
+		pull.State = models.OpenPullState
+	default:
+		// Callers outside durable storage read only the head and base. Durable
+		// storage treats any state other than OPEN as closed.
+		pull.State = models.ClosedPullState
+	}
 	return pull, nil
 }
 

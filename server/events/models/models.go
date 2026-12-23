@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/runatlantis/atlantis/server/logging"
@@ -60,6 +61,7 @@ type PullReqStatus struct {
 
 // Repo is a VCS repository.
 type Repo struct {
+	Execution *Execution `json:"-"`
 	// FullName is the owner and repo name separated
 	// by a "/", ex. "runatlantis/atlantis", "gitlab/subgroup/atlantis",
 	// "Bitbucket Server/atlantis", "azuredevops/project/atlantis".
@@ -220,9 +222,36 @@ type MergeableStatus struct {
 	BlockingStatuses []string
 }
 
+// Execution shares claim ownership across command contexts and repository models.
+type Execution struct {
+	ID      string
+	Release func()
+	once    sync.Once
+}
+
+// Close releases ownership once, including when nested API cleanup paths converge.
+func (e *Execution) Close() {
+	if e != nil {
+		e.once.Do(func() {
+			if e.Release != nil {
+				e.Release()
+			}
+		})
+	}
+}
+func (e *Execution) id() string {
+	if e == nil {
+		return ""
+	}
+	return e.ID
+}
+func (p PullRequest) ExecutionID() string { return p.Execution.id() }
+func (r Repo) ExecutionID() string        { return r.Execution.id() }
+
 // PullRequest is a VCS pull request.
 // GitLab calls these Merge Requests.
 type PullRequest struct {
+	Execution *Execution `json:"-"`
 	// Num is the pull request number or ID.
 	Num int
 	// HeadCommit is a sha256 that points to the head of the branch that is being
@@ -299,6 +328,8 @@ func (p PullRequestEventType) String() string {
 // User is a VCS user.
 // During an autoplan, the user will be the Atlantis API user.
 type User struct {
+	// ID is the provider's account ID when a webhook supplies one.
+	ID       string
 	Username string
 	Teams    []string
 }
@@ -756,6 +787,18 @@ type ImportSuccess struct {
 	RePlanCmd string
 }
 
+type OutputSuccess struct {
+	Output string
+}
+
+type StateListSuccess struct {
+	Output string
+}
+
+type StateShowSuccess struct {
+	Output string
+}
+
 // StateRmSuccess is the result of a successful state rm run.
 type StateRmSuccess struct {
 	// Output is the output from terraform state rm
@@ -849,6 +892,37 @@ func (p *PolicySetResult) PolicySetHashes(policyItemRegex string) ([]string, err
 
 type VersionSuccess struct {
 	VersionOutput string
+}
+
+type JobKind string
+
+const CommandJob JobKind = "command"
+
+type Job struct {
+	Kind        JobKind
+	ID          string
+	ExecutionID string `json:"-"`
+	Pull        PullRequest
+	Project     Project
+	Workspace   string
+	Command     string
+	SubCommand  string
+	Arguments   []string
+	Steps       string
+	Issuer      User
+	Trigger     string
+	Revision    string
+	State       string
+	Error       string
+	Private     bool
+	StartedAt   time.Time
+	FinishedAt  *time.Time
+}
+
+// JobStep preserves workflow order without persisting commands or argument values.
+type JobStep struct {
+	Name         string `json:"name"`
+	HasExtraArgs bool   `json:"has_extra_args,omitempty"`
 }
 
 // PullStatus is the current status of a pull request that is in progress.

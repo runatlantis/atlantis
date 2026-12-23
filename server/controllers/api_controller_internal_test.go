@@ -4,6 +4,9 @@
 package controllers
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+
+	"github.com/runatlantis/atlantis/server/core/locking"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
+	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -204,4 +213,242 @@ func runControllerGitAllowError(dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	output, err := cmd.CombinedOutput()
 	return string(output), err
+}
+
+type reservationRecorder struct {
+	locking.Locker
+	calls int
+	repo  models.Repo
+}
+
+func (r *reservationRecorder) UnlockByPull(repo models.Repo, _ int) ([]models.ProjectLock, error) {
+	r.calls++
+	r.repo = repo
+	return nil, nil
+}
+
+func TestAPICleanupPreservesPRReservations(t *testing.T) {
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	defer store.Close()
+	locker := &reservationRecorder{}
+	controller := &APIController{Locker: locker, Execution: &events.ExecutionCoordinator{Store: store}}
+	controller.cleanupProjectLocks(&command.Context{Pull: models.PullRequest{Num: 42}, Log: logging.NewNoopLogger(t)})
+	Equals(t, 0, locker.calls)
+}
+
+func TestAPICleanupRequiresPersistedCompletion(t *testing.T) {
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	defer store.Close()
+	locker := &reservationRecorder{}
+	controller := &APIController{Locker: locker, Execution: &events.ExecutionCoordinator{Store: store}}
+	pull := models.PullRequest{Num: -1, BaseRepo: models.Repo{FullName: "org/repo"}, Execution: &models.Execution{ID: "owner"}}
+	Ok(t, store.AcquireClaim(pull, "owner", "plan"))
+	pull.BaseRepo.Execution = pull.Execution
+	job := models.Job{ID: "apply", Pull: pull, Project: models.NewProject("org/repo", ".", ""), Workspace: "default", Command: "apply"}
+	Ok(t, store.StartJob(job))
+	ctx := &command.Context{Pull: pull, HeadRepo: models.Repo{FullName: "fork/repo"}, Log: logging.NewNoopLogger(t)}
+	controller.cleanupProjectLocks(ctx)
+	Equals(t, 0, locker.calls)
+	Ok(t, store.FinishJob(job.ID, job.Pull.ExecutionID(), "succeeded", ""))
+	controller.cleanupProjectLocks(ctx)
+	Equals(t, 1, locker.calls)
+	Equals(t, "org/repo", locker.repo.FullName)
+	Ok(t, store.MarkUncertain(pull))
+	controller.cleanupProjectLocks(ctx)
+	Equals(t, 1, locker.calls)
+}
+
+// Legacy cleanup keeps the head repository unlock it had before durable storage.
+func TestLegacyAPICleanupUsesHeadRepository(t *testing.T) {
+	locker := &reservationRecorder{}
+	controller := &APIController{Locker: locker}
+	controller.cleanupProjectLocks(&command.Context{Pull: models.PullRequest{Num: 42, BaseRepo: models.Repo{FullName: "base/repo"}}, HeadRepo: models.Repo{FullName: "fork/repo"}, Log: logging.NewNoopLogger(t)})
+	Equals(t, 1, locker.calls)
+	Equals(t, "fork/repo", locker.repo.FullName)
+}
+
+// Without durable storage, synthetic pull numbers keep the legacy clock and
+// counter derivation.
+func TestLegacyNextNonPRPullNumUsesClockRange(t *testing.T) {
+	controller := &APIController{}
+	for range 128 {
+		n := controller.nextNonPRPullNum()
+		if n >= 0 || int64(-n) > 0x3fffffff+nonPRPullCounter.Load() {
+			t.Fatalf("legacy synthetic pull number %d is outside the clock range", n)
+		}
+	}
+}
+
+func TestDurableSyntheticPullNumStaysNegative(t *testing.T) {
+	controller := &APIController{Execution: &events.ExecutionCoordinator{}}
+	n := controller.nextNonPRPullNum()
+	Assert(t, n < 0, "synthetic pull number %d is not negative", n)
+}
+
+func TestDurableAPISetupFailureCleansCheckoutOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		preclaimed bool
+	}{
+		{name: "setup acquires claim"},
+		{name: "caller already owns claim", preclaimed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := sqlstore.OpenServer(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { Ok(t, store.Close()) })
+			drainer := &events.Drainer{}
+			execution := &events.ExecutionCoordinator{Store: store, Drainer: drainer}
+			locker := events.NewDefaultWorkingDirLocker()
+			repo := models.Repo{FullName: "org/infra"}
+			pull := models.PullRequest{Num: -7, BaseRepo: repo}
+			scopedRepo := repo
+			scopedRepo.Execution = &models.Execution{ID: "workspace-holder"}
+			unlock, err := locker.TryLock(events.WorkingDirectoryRepoKey(scopedRepo), pull.Num, events.DefaultWorkspace, events.DefaultRepoRelDir, "", command.Plan, events.WorkingDirLockMetadata{})
+			Ok(t, err)
+			defer unlock()
+			dir := &recoveryWorkingDir{}
+			controller := &APIController{Execution: execution, WorkingDirLocker: locker, WorkingDir: dir}
+			ctx := &command.Context{API: true, Pull: pull, Log: logging.NewNoopLogger(t)}
+			if tc.preclaimed {
+				release, err := execution.Acquire(ctx, command.Plan)
+				Ok(t, err)
+				defer release()
+				Equals(t, 1, drainer.GetStatus().InProgressOps)
+			}
+
+			ErrContains(t, "currently locked", controller.apiSetup(ctx, command.Plan))
+			Equals(t, 1, dir.calls)
+			ErrContains(t, "claim is missing", store.CheckClaim(ctx.Pull))
+			Equals(t, 0, drainer.GetStatus().InProgressOps)
+		})
+	}
+}
+
+type recoveryWorkingDir struct {
+	events.WorkingDir
+	err   error
+	calls int
+}
+
+func (d *recoveryWorkingDir) Delete(logging.SimpleLogging, models.Repo, models.PullRequest) error {
+	d.calls++
+	return d.err
+}
+
+func recoveryAPI(t *testing.T) (*APIController, *sqlstore.Store, models.PullRequest, []models.Job, *recoveryWorkingDir) {
+	t.Helper()
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	pull := models.PullRequest{Num: -1, BaseRepo: models.Repo{FullName: "org/repo", VCSHost: models.VCSHost{Hostname: "git.example"}}, Execution: &models.Execution{ID: "old-owner"}}
+	Ok(t, store.AcquireClaim(pull, pull.ExecutionID(), "plan"))
+	pull.BaseRepo.Execution = pull.Execution
+	var jobs []models.Job
+	for _, name := range []string{"first", "second"} {
+		job := models.Job{ID: uuid.NewString(), Pull: pull, Project: models.NewProject("org/repo", name, name), Workspace: "default", Command: "apply"}
+		Ok(t, store.StartJob(job))
+		acquired, _, err := store.TryLock(models.ProjectLock{Pull: pull, Project: job.Project, Workspace: job.Workspace})
+		Ok(t, err)
+		Assert(t, acquired, "project reservation was not acquired")
+		jobs = append(jobs, job)
+	}
+	allowed, err := events.NewRepoAllowlistChecker("*")
+	Ok(t, err)
+	directory := &recoveryWorkingDir{}
+	controller := &APIController{APISecret: []byte("secret"), Logger: logging.NewNoopLogger(t), Execution: &events.ExecutionCoordinator{Store: store, Drainer: &events.Drainer{}}, Locker: locking.NewClient(store), WorkingDir: directory, RepoAllowlistChecker: allowed}
+	return controller, store, pull, jobs, directory
+}
+
+func unlockAPIRequest(t *testing.T, controller *APIController, id, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/api/jobs/"+id+"/unlock", strings.NewReader(body))
+	r.Header.Set(atlantisTokenHeader, token)
+	r = mux.SetURLVars(r, map[string]string{"job-id": id})
+	w := httptest.NewRecorder()
+	controller.UnlockJob(w, r)
+	return w
+}
+
+func TestAPIJobUnlockReconcilesWholeInvocation(t *testing.T) {
+	controller, store, pull, jobs, directory := recoveryAPI(t)
+	Equals(t, http.StatusUnauthorized, unlockAPIRequest(t, controller, jobs[0].ID, "", `{"confirm_stopped":true}`).Code)
+	Equals(t, http.StatusBadRequest, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{}`).Code)
+	Equals(t, http.StatusConflict, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`).Code)
+	Equals(t, 0, directory.calls)
+	Ok(t, store.MarkUncertain(pull))
+	response := unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`)
+	Assert(t, response.Code == http.StatusOK, "recovery failed: %s", response.Body.String())
+	for _, old := range jobs {
+		job, err := store.Job(old.ID)
+		Ok(t, err)
+		Equals(t, "interrupted", job.State)
+		Equals(t, pull.Num, job.Pull.Num)
+		Equals(t, pull.ExecutionID(), job.ExecutionID)
+	}
+	locks, err := store.List()
+	Ok(t, err)
+	Equals(t, 0, len(locks))
+	ErrContains(t, "claim is missing", store.CheckClaim(pull))
+	Equals(t, http.StatusOK, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`).Code)
+}
+
+func TestAPIJobUnlockRetainsReservationsOnCleanupFailure(t *testing.T) {
+	controller, store, pull, jobs, directory := recoveryAPI(t)
+	Ok(t, store.MarkUncertain(pull))
+	directory.err = errors.New("filesystem unavailable")
+	Equals(t, http.StatusInternalServerError, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`).Code)
+	locks, err := store.List()
+	Ok(t, err)
+	Equals(t, 2, len(locks))
+	directory.err = nil
+	Equals(t, http.StatusOK, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`).Code)
+}
+
+func TestAPIJobUnlockRejectsMalformedAndDisallowedRequests(t *testing.T) {
+	controller, store, pull, jobs, _ := recoveryAPI(t)
+	Ok(t, store.MarkUncertain(pull))
+	for _, body := range []string{`{"confirm_stopped":false}`, `{"confirm_stopped":true,"actor":"spoofed"}`, `{"confirm_stopped":true} {}`, strings.Repeat(" ", 1025)} {
+		Equals(t, http.StatusBadRequest, unlockAPIRequest(t, controller, jobs[0].ID, "secret", body).Code)
+	}
+	Equals(t, http.StatusNotFound, unlockAPIRequest(t, controller, uuid.NewString(), "secret", `{"confirm_stopped":true}`).Code)
+	allowed, err := events.NewRepoAllowlistChecker("git.example/other/*")
+	Ok(t, err)
+	controller.RepoAllowlistChecker = allowed
+	Equals(t, http.StatusForbidden, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`).Code)
+	locks, err := store.List()
+	Ok(t, err)
+	Equals(t, 2, len(locks))
+}
+
+func TestAPIJobUnlockDoesNotRecoverAnotherInvocation(t *testing.T) {
+	controller, store, pull, jobs, _ := recoveryAPI(t)
+	for _, job := range jobs {
+		Ok(t, store.FinishJob(job.ID, job.Pull.ExecutionID(), "failed", "failed"))
+	}
+	Ok(t, store.ReleaseClaim(pull))
+	other := pull
+	other.Num--
+	other.Execution = &models.Execution{ID: "another-invocation"}
+	other.BaseRepo.Execution = other.Execution
+	Ok(t, store.AcquireClaim(other, other.ExecutionID(), "plan"))
+	project := models.NewProject(other.BaseRepo.FullName, "another-project", "")
+	acquired, _, err := store.TryLock(models.ProjectLock{Pull: other, Project: project, Workspace: "default"})
+	Ok(t, err)
+	Assert(t, acquired, "another invocation's reservation missing")
+	otherJob := models.Job{ID: uuid.NewString(), Pull: other, Project: project, Workspace: "default", Command: "apply"}
+	Ok(t, store.StartJob(otherJob))
+	Ok(t, store.MarkUncertain(other))
+	Equals(t, http.StatusOK, unlockAPIRequest(t, controller, jobs[0].ID, "secret", `{"confirm_stopped":true}`).Code)
+	locks, err := store.List()
+	Ok(t, err)
+	Equals(t, 1, len(locks))
+	Equals(t, other.Num, locks[0].Pull.Num)
+	ErrContains(t, "claim is inactive", store.CheckClaim(other))
+	unchanged, err := store.Job(otherJob.ID)
+	Ok(t, err)
+	Equals(t, "running", unchanged.State)
+	Equals(t, other.ExecutionID(), unchanged.ExecutionID)
 }

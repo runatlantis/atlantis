@@ -19,6 +19,14 @@ command:
     stdout: []
     stderr: []
 
+  ssh-client-available:
+    exec: "ssh -G localhost"
+    exit-status: 0
+
+  ps-available:
+    exec: "ps"
+    exit-status: 0
+
   # ensure git-lfs is available
   git-lfs-available:
     exec: "git-lfs -v"
@@ -56,6 +64,8 @@ command:
       - "Set --default-tf-version"
 
 file:
+  /usr/sbin/sshd:
+    exists: false
   /usr/local/bin/terraform:
     exists: false
   /usr/local/bin/tofu:
