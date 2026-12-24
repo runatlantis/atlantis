@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	homedir "github.com/mitchellh/go-homedir"
 	"github.com/moby/patternmatcher"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -1306,11 +1305,11 @@ func (s *ServerCmd) setDataDir(userConfig *server.UserConfig) error {
 
 	// Convert ~ to the actual home dir.
 	if strings.HasPrefix(finalPath, "~/") {
-		var err error
-		finalPath, err = homedir.Expand(finalPath)
+		home, err := os.UserHomeDir()
 		if err != nil {
 			return fmt.Errorf("determining home directory: %w", err)
 		}
+		finalPath = filepath.Join(home, finalPath[2:])
 	}
 
 	// Convert relative paths to absolute.
@@ -1332,11 +1331,11 @@ func (s *ServerCmd) setSharePlanDir(userConfig *server.UserConfig) error {
 
 	finalPath := userConfig.SharePlanDir
 	if strings.HasPrefix(finalPath, "~/") {
-		var err error
-		finalPath, err = homedir.Expand(finalPath)
+		home, err := os.UserHomeDir()
 		if err != nil {
 			return fmt.Errorf("determining home directory: %w", err)
 		}
+		finalPath = filepath.Join(home, finalPath[2:])
 	}
 
 	finalPath, err := filepath.Abs(finalPath)
@@ -1355,11 +1354,11 @@ func (s *ServerCmd) setMarkdownTemplateOverridesDir(userConfig *server.UserConfi
 
 	// Convert ~ to the actual home dir.
 	if strings.HasPrefix(finalPath, "~/") {
-		var err error
-		finalPath, err = homedir.Expand(finalPath)
+		home, err := os.UserHomeDir()
 		if err != nil {
 			return fmt.Errorf("determining home directory: %w", err)
 		}
+		finalPath = filepath.Join(home, finalPath[2:])
 	}
 
 	// Convert relative paths to absolute.

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	homedir "github.com/mitchellh/go-homedir"
 	"github.com/runatlantis/atlantis/server"
 	githubtestdata "github.com/runatlantis/atlantis/server/events/vcs/github/testdata"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -194,10 +193,10 @@ func TestExecute_Defaults(t *testing.T) {
 	Ok(t, err)
 
 	// Get our home dir since that's what data-dir and markdown-template-overrides-dir defaulted to.
-	dataDir, err := homedir.Expand("~/.atlantis")
+	home, err := os.UserHomeDir()
 	Ok(t, err)
-	markdownTemplateOverridesDir, err := homedir.Expand("~/.markdown_templates")
-	Ok(t, err)
+	dataDir := filepath.Join(home, ".atlantis")
+	markdownTemplateOverridesDir := filepath.Join(home, ".markdown_templates")
 
 	strExceptions := map[string]string{
 		GHUserFlag:                       "user",
@@ -470,7 +469,7 @@ func TestExecute_ExpandHomeInSharePlanDir(t *testing.T) {
 	err := c.Execute()
 	Ok(t, err)
 
-	home, err := homedir.Dir()
+	home, err := os.UserHomeDir()
 	Ok(t, err)
 	Equals(t, home+"/this/is/a/path", passedConfig.SharePlanDir)
 }
@@ -1013,7 +1012,7 @@ func TestExecute_ExpandHomeInDataDir(t *testing.T) {
 	err := c.Execute()
 	Ok(t, err)
 
-	home, err := homedir.Dir()
+	home, err := os.UserHomeDir()
 	Ok(t, err)
 	Equals(t, home+"/this/is/a/path", passedConfig.DataDir)
 }
