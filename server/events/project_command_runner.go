@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/runtime"
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -162,9 +163,23 @@ type ProjectStateCommandRunner interface {
 	StateRm(ctx command.ProjectContext) command.ProjectCommandOutput
 }
 
-// ProjectCommandRunner runs project commands. A project command is a command
-// for a specific TF project.
+type ProjectOutputCommandRunner interface {
+	Output(ctx command.ProjectContext) command.ProjectCommandOutput
+}
+
+type ProjectStateListCommandRunner interface {
+	StateList(ctx command.ProjectContext) command.ProjectCommandOutput
+}
+
+type ProjectStateShowCommandRunner interface {
+	StateShow(ctx command.ProjectContext) command.ProjectCommandOutput
+}
+
+// ProjectCommandRunner runs commands for a specific Terraform project.
 type ProjectCommandRunner interface {
+	ProjectOutputCommandRunner
+	ProjectStateListCommandRunner
+	ProjectStateShowCommandRunner
 	ProjectPlanCommandRunner
 	ProjectApplyCommandRunner
 	ProjectPolicyCheckCommandRunner
@@ -356,6 +371,9 @@ type DefaultProjectCommandRunner struct {
 	PolicyCheckStepRunner     StepRunner
 	VersionStepRunner         StepRunner
 	ImportStepRunner          StepRunner
+	OutputStepRunner          StepRunner
+	StateListStepRunner       StepRunner
+	StateShowStepRunner       StepRunner
 	StateRmStepRunner         StepRunner
 	RunStepRunner             CustomStepRunner
 	EnvStepRunner             EnvStepRunner
@@ -373,6 +391,8 @@ type DefaultProjectCommandRunner struct {
 	// repository is cloned, so that a committed symlink cannot point a
 	// repository-relative path at a file outside the clone.
 	VarFileAllowlistChecker *VarFileAllowlistChecker
+	Execution               *ExecutionCoordinator
+	Jobs                    *jobs.Service
 }
 
 // checkVarFilesResolved rejects comment var-file arguments that resolve, with
@@ -400,71 +420,85 @@ func (p *DefaultProjectCommandRunner) workingDirLockMetadata(ctx command.Project
 
 // Plan runs terraform plan for the project described by ctx.
 func (p *DefaultProjectCommandRunner) Plan(ctx command.ProjectContext) command.ProjectCommandOutput {
-	planSuccess, failure, err := p.doPlan(ctx)
-	return command.ProjectCommandOutput{
-		PlanSuccess: planSuccess,
-		Error:       err,
-		Failure:     failure,
-	}
+	return p.withDurableJob(ctx, command.Plan, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		planSuccess, failure, err := p.doPlan(ctx)
+		return command.ProjectCommandOutput{
+			PlanSuccess: planSuccess,
+			Error:       err,
+			Failure:     failure,
+		}
+	})
 }
 
 // PolicyCheck evaluates policies defined with Rego for the project described by ctx.
 func (p *DefaultProjectCommandRunner) PolicyCheck(ctx command.ProjectContext) command.ProjectCommandOutput {
-	policySuccess, failure, err := p.doPolicyCheck(ctx)
-	return command.ProjectCommandOutput{
-		PolicyCheckResults: policySuccess,
-		Error:              err,
-		Failure:            failure,
-	}
+	return p.withDurableJob(ctx, command.PolicyCheck, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		policySuccess, failure, err := p.doPolicyCheck(ctx)
+		return command.ProjectCommandOutput{
+			PolicyCheckResults: policySuccess,
+			Error:              err,
+			Failure:            failure,
+		}
+	})
 }
 
 // Apply runs terraform apply for the project described by ctx.
 func (p *DefaultProjectCommandRunner) Apply(ctx command.ProjectContext) command.ProjectCommandOutput {
-	applyOut, applyURL, failure, err := p.doApply(ctx)
-	return command.ProjectCommandOutput{
-		Failure:         failure,
-		Error:           err,
-		ApplySuccess:    applyOut,
-		ApplySuccessURL: applyURL,
-	}
+	return p.withDurableJob(ctx, command.Apply, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		applyOut, applyURL, failure, err := p.doApply(ctx)
+		return command.ProjectCommandOutput{
+			Failure:         failure,
+			Error:           err,
+			ApplySuccess:    applyOut,
+			ApplySuccessURL: applyURL,
+		}
+	})
 }
 
 func (p *DefaultProjectCommandRunner) ApprovePolicies(ctx command.ProjectContext) command.ProjectCommandOutput {
-	approvedOut, failure, err := p.doApprovePolicies(ctx)
-	return command.ProjectCommandOutput{
-		Failure:            failure,
-		Error:              err,
-		PolicyCheckResults: approvedOut,
-	}
+	return p.withDurableJob(ctx, command.ApprovePolicies, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		approvedOut, failure, err := p.doApprovePolicies(ctx)
+		return command.ProjectCommandOutput{
+			Failure:            failure,
+			Error:              err,
+			PolicyCheckResults: approvedOut,
+		}
+	})
 }
 
 func (p *DefaultProjectCommandRunner) Version(ctx command.ProjectContext) command.ProjectCommandOutput {
-	versionOut, failure, err := p.doVersion(ctx)
-	return command.ProjectCommandOutput{
-		Failure:        failure,
-		Error:          err,
-		VersionSuccess: versionOut,
-	}
+	return p.withDurableJob(ctx, command.Version, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		versionOut, failure, err := p.doVersion(ctx)
+		return command.ProjectCommandOutput{
+			Failure:        failure,
+			Error:          err,
+			VersionSuccess: versionOut,
+		}
+	})
 }
 
 // Import runs terraform import for the project described by ctx.
 func (p *DefaultProjectCommandRunner) Import(ctx command.ProjectContext) command.ProjectCommandOutput {
-	importSuccess, failure, err := p.doImport(ctx)
-	return command.ProjectCommandOutput{
-		ImportSuccess: importSuccess,
-		Error:         err,
-		Failure:       failure,
-	}
+	return p.withDurableJob(ctx, command.Import, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		importSuccess, failure, err := p.doImport(ctx)
+		return command.ProjectCommandOutput{
+			ImportSuccess: importSuccess,
+			Error:         err,
+			Failure:       failure,
+		}
+	})
 }
 
 // StateRm runs terraform state rm for the project described by ctx.
 func (p *DefaultProjectCommandRunner) StateRm(ctx command.ProjectContext) command.ProjectCommandOutput {
-	stateRmSuccess, failure, err := p.doStateRm(ctx)
-	return command.ProjectCommandOutput{
-		StateRmSuccess: stateRmSuccess,
-		Error:          err,
-		Failure:        failure,
-	}
+	return p.withDurableJob(ctx, command.State, func(ctx command.ProjectContext) command.ProjectCommandOutput {
+		stateRmSuccess, failure, err := p.doStateRm(ctx)
+		return command.ProjectCommandOutput{
+			StateRmSuccess: stateRmSuccess,
+			Error:          err,
+			Failure:        failure,
+		}
+	})
 }
 
 func (p *DefaultProjectCommandRunner) doApprovePolicies(ctx command.ProjectContext) (*models.PolicyCheckResults, string, error) {
@@ -479,7 +513,7 @@ func (p *DefaultProjectCommandRunner) doApprovePolicies(ctx command.ProjectConte
 	ctx.Log.Debug("acquired lock for project")
 
 	// Acquire internal lock for the directory we're going to operate in.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.ApprovePolicies, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.ApprovePolicies, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		return nil, "", err
 	}
@@ -596,7 +630,7 @@ func (p *DefaultProjectCommandRunner) doPolicyCheck(ctx command.ProjectContext) 
 	// Acquire internal lock for the directory we're going to operate in.
 	// We should refactor this to keep the lock for the duration of plan and policy check since as of now
 	// there is a small gap where we don't have the lock and if we can't get this here, we should just unlock the PR.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.PolicyCheck, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.PolicyCheck, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		return nil, "", err
 	}
@@ -836,7 +870,7 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 	ctx.Log.Debug("acquired lock for project")
 
 	// Acquire internal lock for the directory we're going to operate in.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Plan, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Plan, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
 			ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
@@ -984,7 +1018,7 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 	ctx.Log.Debug("acquired lock for project")
 
 	// Acquire internal lock for the directory we're going to operate in.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Apply, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Apply, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		return "", "", "", err
 	}
@@ -1078,6 +1112,55 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 	return strings.Join(outputs, "\n"), remoteApplyRunURL, "", nil
 }
 
+func (p *DefaultProjectCommandRunner) Output(ctx command.ProjectContext) command.ProjectCommandOutput {
+	output, failure, err := p.runInspectionWorkflow(ctx, command.Output)
+	if err != nil || failure != "" {
+		return command.ProjectCommandOutput{Error: err, Failure: failure}
+	}
+	return command.ProjectCommandOutput{OutputSuccess: &models.OutputSuccess{Output: output}}
+}
+
+func (p *DefaultProjectCommandRunner) StateList(ctx command.ProjectContext) command.ProjectCommandOutput {
+	output, failure, err := p.runInspectionWorkflow(ctx, command.StateList)
+	if err != nil || failure != "" {
+		return command.ProjectCommandOutput{Error: err, Failure: failure}
+	}
+	return command.ProjectCommandOutput{StateListSuccess: &models.StateListSuccess{Output: output}}
+}
+
+func (p *DefaultProjectCommandRunner) StateShow(ctx command.ProjectContext) command.ProjectCommandOutput {
+	output, failure, err := p.runInspectionWorkflow(ctx, command.StateShow)
+	if err != nil || failure != "" {
+		return command.ProjectCommandOutput{Error: err, Failure: failure}
+	}
+	return command.ProjectCommandOutput{StateShowSuccess: &models.StateShowSuccess{Output: output}}
+}
+
+func (p *DefaultProjectCommandRunner) runInspectionWorkflow(ctx command.ProjectContext, name command.Name) (string, string, error) {
+	unlock, err := p.WorkingDirLocker.TryLockCheckout(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, name, p.workingDirLockMetadata(ctx))
+	if err != nil {
+		return "", "", err
+	}
+	defer unlock()
+	repoDir, err := p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, ctx.Workspace)
+	if err != nil {
+		return "", "", err
+	}
+	absPath := filepath.Join(repoDir, ctx.RepoRelDir)
+	if err := checkProjectDir(ctx, repoDir, absPath); err != nil {
+		return "", "", err
+	}
+	failure, err := p.CommandRequirementHandler.ValidatePlanProject(repoDir, ctx)
+	if err != nil || failure != "" {
+		return "", failure, err
+	}
+	outputs, err := p.runSteps(ctx.Steps, ctx, absPath)
+	if err != nil {
+		return "", "", errorWithStepOutput(err, outputs)
+	}
+	return strings.Join(outputs, "\n"), "", nil
+}
+
 func (p *DefaultProjectCommandRunner) doVersion(ctx command.ProjectContext) (versionOut string, failure string, err error) {
 	repoDir, err := p.WorkingDir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, ctx.Workspace)
 	if err != nil {
@@ -1092,7 +1175,7 @@ func (p *DefaultProjectCommandRunner) doVersion(ctx command.ProjectContext) (ver
 	}
 
 	// Acquire internal lock for the directory we're going to operate in.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Version, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Version, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		return "", "", err
 	}
@@ -1136,7 +1219,7 @@ func (p *DefaultProjectCommandRunner) doImport(ctx command.ProjectContext) (out 
 	ctx.Log.Debug("acquired lock for project")
 
 	// Acquire internal lock for the directory we're going to operate in.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Import, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.Import, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		return nil, "", err
 	}
@@ -1185,7 +1268,7 @@ func (p *DefaultProjectCommandRunner) doStateRm(ctx command.ProjectContext) (out
 	ctx.Log.Debug("acquired lock for project")
 
 	// Acquire internal lock for the directory we're going to operate in.
-	unlockFn, err := p.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.State, p.workingDirLockMetadata(ctx))
+	unlockFn, err := p.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName, command.State, p.workingDirLockMetadata(ctx))
 	if err != nil {
 		return nil, "", err
 	}
@@ -1233,6 +1316,11 @@ func (p *DefaultProjectCommandRunner) runSteps(steps []valid.Step, ctx command.P
 
 	envs := make(map[string]string)
 	for _, step := range steps {
+		if p.Execution != nil {
+			if err := p.Execution.Store.CheckClaim(ctx.Pull); err != nil {
+				return outputs, err
+			}
+		}
 		var out string
 		var err error
 		switch step.StepName {
@@ -1258,6 +1346,12 @@ func (p *DefaultProjectCommandRunner) runSteps(steps []valid.Step, ctx command.P
 			out, err = p.VersionStepRunner.Run(ctx, step.ExtraArgs, absPath, envs)
 		case "import":
 			out, err = p.ImportStepRunner.Run(ctx, step.ExtraArgs, absPath, envs)
+		case "output":
+			out, err = p.OutputStepRunner.Run(ctx, step.ExtraArgs, absPath, envs)
+		case "state_list":
+			out, err = p.StateListStepRunner.Run(ctx, step.ExtraArgs, absPath, envs)
+		case "state_show":
+			out, err = p.StateShowStepRunner.Run(ctx, step.ExtraArgs, absPath, envs)
 		case "state_rm":
 			out, err = p.StateRmStepRunner.Run(ctx, step.ExtraArgs, absPath, envs)
 		case "run":
@@ -1321,4 +1415,31 @@ func (p *ProjectOutputWrapper) PublishDeferredPlanStatuses(projectCmds []command
 			break
 		}
 	}
+}
+
+func (p *DefaultProjectCommandRunner) withDurableJob(ctx command.ProjectContext, name command.Name, execute func(command.ProjectContext) command.ProjectCommandOutput) (result command.ProjectCommandOutput) {
+	if p.Jobs == nil {
+		return execute(ctx)
+	}
+	ctx.CommandName = name
+	if ctx.JobID == "" {
+		ctx.JobID = uuid.NewString()
+	}
+	if err := p.Jobs.Begin(ctx); err != nil {
+		return command.ProjectCommandOutput{Error: fmt.Errorf("starting durable job: %w", err)}
+	}
+	defer func() {
+		result.JobID = ctx.JobID
+		crashed := recover()
+		if crashed != nil {
+			result.Error = fmt.Errorf("command panicked: %v", crashed)
+		}
+		if err := p.Jobs.Finish(ctx, result); err != nil {
+			result.Error = errors.Join(result.Error, fmt.Errorf("finishing durable job %s: %w", ctx.JobID, err))
+		}
+		if crashed != nil {
+			panic(crashed)
+		}
+	}()
+	return execute(ctx)
 }

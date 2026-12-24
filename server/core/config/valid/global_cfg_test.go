@@ -57,6 +57,9 @@ func TestNewGlobalCfg(t *testing.T) {
 				},
 			},
 		},
+		Output:    valid.DefaultOutputStage,
+		StateList: valid.DefaultStateListStage,
+		StateShow: valid.DefaultStateShowStage,
 		StateRm: valid.Stage{
 			Steps: []valid.Step{
 				{
@@ -590,6 +593,9 @@ policies:
 					Plan:        valid.DefaultPlanStage,
 					PolicyCheck: valid.DefaultPolicyCheckStage,
 					Import:      valid.DefaultImportStage,
+					Output:      valid.DefaultOutputStage,
+					StateList:   valid.DefaultStateListStage,
+					StateShow:   valid.DefaultStateShowStage,
 					StateRm:     valid.DefaultStateRmStage,
 				},
 				PolicySets: valid.PolicySets{
@@ -641,6 +647,9 @@ policies:
 					Plan:        valid.DefaultPlanStage,
 					PolicyCheck: valid.DefaultPolicyCheckStage,
 					Import:      valid.DefaultImportStage,
+					Output:      valid.DefaultOutputStage,
+					StateList:   valid.DefaultStateListStage,
+					StateShow:   valid.DefaultStateShowStage,
 					StateRm:     valid.DefaultStateRmStage,
 				},
 				PolicySets: valid.PolicySets{
@@ -702,6 +711,9 @@ func TestGlobalCfg_MergeProjectCfg(t *testing.T) {
 		PolicyCheck: valid.DefaultPolicyCheckStage,
 		Plan:        valid.DefaultPlanStage,
 		Import:      valid.DefaultImportStage,
+		Output:      valid.DefaultOutputStage,
+		StateList:   valid.DefaultStateListStage,
+		StateShow:   valid.DefaultStateShowStage,
 		StateRm:     valid.DefaultStateRmStage,
 	}
 	cases := map[string]struct {
@@ -742,8 +754,11 @@ workflows:
 							},
 						},
 					},
-					Import:  valid.DefaultImportStage,
-					StateRm: valid.DefaultStateRmStage,
+					Import:    valid.DefaultImportStage,
+					Output:    valid.DefaultOutputStage,
+					StateList: valid.DefaultStateListStage,
+					StateShow: valid.DefaultStateShowStage,
+					StateRm:   valid.DefaultStateRmStage,
 				},
 				RepoRelDir:        ".",
 				Workspace:         "default",
@@ -1287,6 +1302,9 @@ func TestGlobalCfg_PolicyCheckOverride(t *testing.T) {
 		PolicyCheck: valid.DefaultPolicyCheckStage,
 		Plan:        valid.DefaultPlanStage,
 		Import:      valid.DefaultImportStage,
+		Output:      valid.DefaultOutputStage,
+		StateList:   valid.DefaultStateListStage,
+		StateShow:   valid.DefaultStateShowStage,
 		StateRm:     valid.DefaultStateRmStage,
 	}
 	cases := map[string]struct {
@@ -1529,3 +1547,11 @@ func String(v string) *string { return &v }
 // Bool is a helper routine that allocates a new bool value
 // to store v and returns a pointer to it.
 func Bool(v bool) *bool { return &v }
+
+func TestWorkflowHookMatchesCommand(t *testing.T) {
+	hook := valid.WorkflowHook{Commands: "plan apply;state_list, state_show"}
+	for _, name := range []string{"plan", "apply", "state_list", "state_show"} {
+		Assert(t, hook.MatchesCommand(name), "expected hook to match %q", name)
+	}
+	Assert(t, !hook.MatchesCommand("state"), "expected hook to match only exact command names")
+}

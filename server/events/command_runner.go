@@ -14,6 +14,7 @@ import (
 	"github.com/drmaxgit/go-azuredevops/azuredevops"
 	"github.com/google/go-github/v93/github"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
+	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/events/vcs"
@@ -88,6 +89,28 @@ func buildCommentCommandRunner(
 	return runner
 }
 
+func runCommentWorkflow(
+	ctx *command.Context,
+	cmd *CommentCommand,
+	build func(*command.Context, *CommentCommand) ([]command.ProjectContext, error),
+	run prjCmdRunnerFunc,
+	pullUpdater *PullUpdater,
+	silenceNoProjects bool,
+) {
+	cmds, err := build(ctx, cmd)
+	if MarkCommandSkippedIfIgnoredTargetedDir(ctx, cmd.CommandName(), err) {
+		return
+	}
+	result := command.Result{Error: err}
+	if err == nil {
+		if len(cmds) == 0 && silenceNoProjects {
+			return
+		}
+		result = runProjectCmds(cmds, run)
+	}
+	pullUpdater.updatePull(ctx, cmd, result)
+}
+
 func shouldSkipPreWorkflowHooks(ctx *command.Context, cmdRunner CommentCommandRunner, cmd *CommentCommand) bool {
 	skipper, ok := cmdRunner.(PreWorkflowHooksSkipper)
 	return ok && skipper.ShouldSkipPreWorkflowHooks(ctx, cmd)
@@ -100,6 +123,7 @@ func preWorkflowHooksConfigured(runner PreWorkflowHooksCommandRunner, ctx *comma
 
 // DefaultCommandRunner is the first step when processing a comment command.
 type DefaultCommandRunner struct {
+	Execution                *ExecutionCoordinator
 	VCSClient                vcs.Client `validate:"required"`
 	GithubPullGetter         GithubPullGetter
 	AzureDevopsPullGetter    AzureDevopsPullGetter
@@ -139,6 +163,7 @@ type DefaultCommandRunner struct {
 	TeamAllowlistChecker           command.TeamAllowlistChecker          `validate:"required"`
 	VarFileAllowlistChecker        *VarFileAllowlistChecker              `validate:"required"`
 	CommitStatusUpdater            CommitStatusUpdater                   `validate:"required"`
+	PullReqStatusFetcher           vcs.PullReqStatusFetcher              `validate:"required"`
 }
 
 // RunAutoplanCommand runs plan and policy_checks when a pull request is opened or updated.
@@ -208,6 +233,14 @@ func (c *DefaultCommandRunner) RunAutoplanCommand(baseRepo models.Repo, headRepo
 		}
 	}
 
+	if c.Execution != nil {
+		release, err := c.Execution.Acquire(ctx, command.Autoplan)
+		if err != nil {
+			c.reportAutoplanRejection(ctx, err)
+			return
+		}
+		defer release()
+	}
 	ctx.Log.Info("Running autoplan...")
 	cmd := &CommentCommand{
 		Name: command.Autoplan,
@@ -460,6 +493,30 @@ func (c *DefaultCommandRunner) validateCommentCommand(ctx *command.Context, base
 	return true
 }
 
+// reportAutoplanRejection handles an execution claim rejection the
+// way legacy autoplan handles a busy working-directory pull lock: the plan
+// status fails and the error is posted on the pull request. There is no retry.
+// executionRejectionComment reports a refused claim. A busy claim already
+// names the holder in the legacy lock wording.
+func executionRejectionComment(err error) string {
+	if errors.Is(err, db.ErrExecutionBusy) {
+		return err.Error()
+	}
+	return fmt.Sprintf("Atlantis could not start this command: %s", err)
+}
+
+func (c *DefaultCommandRunner) reportAutoplanRejection(ctx *command.Context, err error) {
+	if !errors.Is(err, db.ErrExecutionBusy) {
+		err = fmt.Errorf("starting autoplan: %w", err)
+	}
+	plan, ok := c.CommentCommandRunnerByCmd[command.Plan].(*PlanCommandRunner)
+	if !ok {
+		ctx.Log.Err("%s", err)
+		return
+	}
+	plan.handleNoProjectPlanStateError(ctx, AutoplanCommand{}, err)
+}
+
 // RunCommentCommand executes the command.
 // We take in a pointer for maybeHeadRepo because for some events there isn't
 // enough data to construct the Repo model and callers might want to wait until
@@ -523,6 +580,29 @@ func (c *DefaultCommandRunner) RunCommentCommand(baseRepo models.Repo, maybeHead
 		return
 	}
 
+	if c.Execution != nil && cmd.Name != command.Cancel {
+		acquire := func() (func(), error) { return c.Execution.Acquire(ctx, cmd.Name) }
+		if cmd.Name == command.Unlock {
+			acquire = func() (func(), error) { return c.Execution.AcquireUnlock(ctx, cmd.ConfirmStopped) }
+		}
+		release, err := acquire()
+		if err != nil {
+			ctx.Log.Err("acquiring durable execution: %v", err)
+			if commentErr := c.VCSClient.CreateComment(ctx.Log, baseRepo, pullNum, executionRejectionComment(err), cmd.Name.String()); commentErr != nil {
+				ctx.Log.Err("reporting execution rejection: %v", commentErr)
+			}
+			return
+		}
+		if cmd.ConfirmStopped {
+			ctx.Log.Info("operator %q attested stopped execution for unlock recovery", ctx.User.Username)
+		}
+		defer release()
+	}
+	// Cancel must not wait for the checkout it may be cancelling.
+	if c.Execution != nil && cmd.Name == command.Cancel {
+		cmdRunner.Run(ctx, cmd)
+		return
+	}
 	preWorkflowHooksMayUpdateRepo := preWorkflowHooksConfigured(c.PreWorkflowHooksCommandRunner, ctx)
 	preWorkflowHooksErr := c.PreWorkflowHooksCommandRunner.RunPreHooks(ctx, cmd)
 	if targetInitiallyIgnored {
@@ -561,6 +641,15 @@ func (c *DefaultCommandRunner) RunCommentCommand(baseRepo models.Repo, maybeHead
 		}
 
 		ctx.Log.Err("'fail-on-pre-workflow-hook-error' not set so running %s command.", cmd.Name.String())
+	}
+
+	if cmd.Name.IsInspection() {
+		status, err := c.PullReqStatusFetcher.FetchPullStatus(ctx.Log, ctx.Pull)
+		if err != nil {
+			ctx.Log.Warn("unable to get pull request status for %q, continuing with approval and mergeability assumed false (%s)", cmd.Name, err)
+		} else {
+			ctx.PullRequestStatus = status
+		}
 	}
 
 	cmdRunner.Run(ctx, cmd)

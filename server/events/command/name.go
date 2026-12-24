@@ -35,6 +35,12 @@ const (
 	State
 	// Cancel is a command to cancel running plan or apply operations
 	Cancel
+	// Output inspects root module outputs.
+	Output
+	// StateList lists managed resource addresses.
+	StateList
+	// StateShow inspects a managed resource.
+	StateShow
 	// Adding more? Don't forget to update String() below
 )
 
@@ -42,6 +48,9 @@ type ArgCount struct {
 	Min int
 	Max int
 }
+
+// DefaultAPICommands preserves access to the existing command API endpoints.
+var DefaultAPICommands = []Name{Plan, Apply}
 
 // AllCommentCommands are list of commands that can be run from a comment.
 var AllCommentCommands = []Name{
@@ -53,6 +62,9 @@ var AllCommentCommands = []Name{
 	ApprovePolicies,
 	Import,
 	State,
+	Output,
+	StateList,
+	StateShow,
 }
 
 // TitleString returns the string representation in title form.
@@ -82,6 +94,12 @@ func (c Name) String() string {
 		return "state"
 	case Cancel:
 		return "cancel"
+	case Output:
+		return "output"
+	case StateList:
+		return "state_list"
+	case StateShow:
+		return "state_show"
 	}
 	return ""
 }
@@ -92,7 +110,13 @@ func (c Name) DefaultUsage() string {
 	case Import:
 		return "import ADDRESS ID"
 	case State:
-		return "state [rm ADDRESS...]"
+		return "state [rm ADDRESS... | list [ADDRESS...] | show ADDRESS]"
+	case Output:
+		return "output [NAME]"
+	case StateList:
+		return "state list [ADDRESS...]"
+	case StateShow:
+		return "state show ADDRESS"
 	default:
 		return c.String()
 	}
@@ -102,7 +126,7 @@ func (c Name) DefaultUsage() string {
 func (c Name) SubCommands() []string {
 	switch c {
 	case State:
-		return []string{"rm"}
+		return []string{"rm", "list", "show"}
 	default:
 		return nil
 	}
@@ -111,9 +135,21 @@ func (c Name) SubCommands() []string {
 // CommandArgCount returns the number of required arguments for the command
 func (c Name) CommandArgCount(subCommand string) (*ArgCount, error) {
 	switch c {
+	case Output:
+		return &ArgCount{0, 1}, nil
+	case StateList:
+		return &ArgCount{0, -1}, nil
+	case StateShow:
+		return &ArgCount{1, 1}, nil
 	case Import:
 		return &ArgCount{2, 2}, nil // "atlantis import ADDRESS ID"
 	case State:
+		if subCommand == "list" {
+			return &ArgCount{0, -1}, nil
+		}
+		if subCommand == "show" {
+			return &ArgCount{1, 1}, nil
+		}
 		if subCommand == "rm" {
 			return &ArgCount{1, -1}, nil // "atlantis state rm ADDRESS..."
 		}
@@ -159,6 +195,16 @@ func ParseCommandName(name string) (Name, error) {
 		return State, nil
 	case "cancel":
 		return Cancel, nil
+	case "output":
+		return Output, nil
+	case "state_list":
+		return StateList, nil
+	case "state_show":
+		return StateShow, nil
 	}
 	return -1, fmt.Errorf("unknown command name: %s", name)
+}
+
+func (c Name) IsInspection() bool {
+	return c == Output || c == StateList || c == StateShow
 }

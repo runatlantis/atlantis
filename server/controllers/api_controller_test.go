@@ -23,9 +23,13 @@ import (
 	"github.com/gorilla/mux"
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/controllers"
+	"github.com/runatlantis/atlantis/server/core/config"
+	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/drift"
 	driftmocks "github.com/runatlantis/atlantis/server/core/drift/mocks"
 	. "github.com/runatlantis/atlantis/server/core/locking/mocks"
+	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	. "github.com/runatlantis/atlantis/server/events/mocks"
@@ -1622,6 +1626,8 @@ func TestAPIController_PlanSkipsPullReqStatusWhenNoPR(t *testing.T) {
 	ac, projectCommandBuilder, _ := setup(t)
 	fetcher := NewMockPullReqStatusFetcher()
 	ac.PullReqStatusFetcher = fetcher
+	statuses := &recordingPullStatusFetcher{}
+	ac.PullStatusFetcher = statuses
 
 	body, _ := json.Marshal(controllers.APIRequest{
 		Repository: "Repo",
@@ -1640,7 +1646,10 @@ func TestAPIController_PlanSkipsPullReqStatusWhenNoPR(t *testing.T) {
 		BuildPlanCommands(Any[*command.Context](), Any[*events.CommentCommand]()).
 		GetCapturedArguments()
 	Assert(t, planCtx.Pull.Num < 0, "expected no-PR API request to use an isolated synthetic pull number")
+	// Without durable storage the synthetic number keeps the legacy clock-derived range.
+	Assert(t, planCtx.Pull.Num > -(1<<40), "legacy synthetic pull number %d left the clock range", planCtx.Pull.Num)
 	Assert(t, planCtx.Pull.HardenedNonPRRefCheckout, "expected no-PR API request to use hardened checkout")
+	Equals(t, 0, len(statuses.calls))
 }
 
 func TestAPIController_PlanContinuesWhenPullReqStatusFetchFails(t *testing.T) {
@@ -1754,34 +1763,45 @@ func TestAPISetup_PRWithoutBaseBranchSeedsLivePRBase(t *testing.T) {
 }
 
 func TestAPISetup_PRWithoutBaseBranchSeedsLiveBaseBeforeClone(t *testing.T) {
-	ac, _, _ := setup(t)
-	repoDir, headCommit := initAPIControllerGitRepo(t)
-	workingDir := ac.WorkingDir.(*MockWorkingDir)
-	var clonePull models.PullRequest
-	When(workingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(events.DefaultWorkspace))).
-		Then(func(args []Param) ReturnValues {
-			clonePull = args[2].(models.PullRequest)
-			return ReturnValues{repoDir, nil}
+	for _, durable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("durable=%t", durable), func(t *testing.T) {
+			ac, _, _ := setup(t)
+			if durable {
+				store, err := sqlstore.OpenServer(t.TempDir())
+				Ok(t, err)
+				defer store.Close()
+				ac.Execution = &events.ExecutionCoordinator{Store: store}
+			}
+			repoDir, headCommit := initAPIControllerGitRepo(t)
+			workingDir := ac.WorkingDir.(*MockWorkingDir)
+			var clonePull models.PullRequest
+			When(workingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(events.DefaultWorkspace))).
+				Then(func(args []Param) ReturnValues {
+					clonePull = args[2].(models.PullRequest)
+					return ReturnValues{repoDir, nil}
+				})
+			ac.LivePullHeadFetcher = fakeControllerLivePullHeadFetcher{
+				pull: models.PullRequest{HeadCommit: headCommit, BaseBranch: "main", State: models.OpenPullState},
+			}
+
+			body, _ := json.Marshal(controllers.APIRequest{
+				Repository: "Repo",
+				Ref:        "feature",
+				Type:       "Gitlab",
+				PR:         42,
+				Projects:   []string{"default"},
+			})
+			req, _ := http.NewRequest("POST", "", bytes.NewBuffer(body))
+			req.Header.Set(atlantisTokenHeader, atlantisToken)
+			w := httptest.NewRecorder()
+			ac.Plan(w, req)
+
+			ResponseContains(t, w, http.StatusOK, "")
+			Equals(t, "main", clonePull.BaseBranch)
+			Equals(t, "feature", clonePull.HeadBranch)
+			Equals(t, "feature", clonePull.HeadCommit)
 		})
-	ac.LivePullHeadFetcher = fakeControllerLivePullHeadFetcher{
-		pull: models.PullRequest{HeadCommit: headCommit, BaseBranch: "main"},
 	}
-
-	body, _ := json.Marshal(controllers.APIRequest{
-		Repository: "Repo",
-		Ref:        "feature",
-		Type:       "Gitlab",
-		PR:         42,
-		Projects:   []string{"default"},
-	})
-	req, _ := http.NewRequest("POST", "", bytes.NewBuffer(body))
-	req.Header.Set(atlantisTokenHeader, atlantisToken)
-	w := httptest.NewRecorder()
-	ac.Plan(w, req)
-
-	ResponseContains(t, w, http.StatusOK, "")
-	Equals(t, "main", clonePull.BaseBranch)
-	Equals(t, "feature", clonePull.HeadBranch)
 }
 
 func TestAPISetup_MergeCheckoutCloneReceivesLivePRBase(t *testing.T) {
@@ -2539,6 +2559,8 @@ func setup(t *testing.T, options ...func(*apiControllerTestConfig)) (*controller
 
 	workingDirLocker := NewMockWorkingDirLocker()
 	When(workingDirLocker.TryLock(Any[string](), Any[int](), Eq(events.DefaultWorkspace), Eq(events.DefaultRepoRelDir), Eq(""), Any[command.Name](), Any[events.WorkingDirLockMetadata]())).
+		ThenReturn(func() {}, nil)
+	When(workingDirLocker.TryLockCheckout(Any[string](), Any[int](), Eq(events.DefaultWorkspace), Any[command.Name](), Any[events.WorkingDirLockMetadata]())).
 		ThenReturn(func() {}, nil)
 
 	projectCommandBuilder := NewMockProjectCommandBuilder()
@@ -5819,4 +5841,106 @@ func TestAPIController_RejectsWorkspaceUnsafeForPaths(t *testing.T) {
 			projectCommandRunner.VerifyWasCalled(Never()).Plan(Any[command.ProjectContext]())
 		})
 	}
+}
+
+func setupAPIProjectBuilder(t *testing.T, ac *controllers.APIController) {
+	t.Helper()
+	dir := t.TempDir()
+	Ok(t, os.WriteFile(filepath.Join(dir, "main.tf"), nil, 0600))
+	Ok(t, os.WriteFile(filepath.Join(dir, "atlantis.yaml"), []byte("version: 3\nprojects:\n- name: app\n  dir: .\n  terraform_version: v1.11.1\n"), 0600))
+	working := ac.WorkingDir.(*MockWorkingDir)
+	When(ac.WorkingDirLocker.(*MockWorkingDirLocker).TryLock(Any[string](), Any[int](), Any[string](), Any[string](), Any[string](), Any[command.Name](), Any[events.WorkingDirLockMetadata]())).ThenReturn(func() {}, nil)
+	When(working.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn(dir, nil)
+	When(working.GetWorkingDir(Any[models.Repo](), Any[models.PullRequest](), Any[string]())).ThenReturn(dir, nil)
+	ac.ProjectCommandBuilder = &events.DefaultProjectCommandBuilder{
+		ParserValidator:              &config.ParserValidator{},
+		ProjectFinder:                &events.DefaultProjectFinder{},
+		VCSClient:                    ac.VCSClient,
+		WorkingDir:                   working,
+		WorkingDirLocker:             ac.WorkingDirLocker,
+		GlobalCfg:                    valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{AllowAllRepoSettings: true}),
+		ProjectCommandContextBuilder: events.NewProjectCommandContextBuilder(false, &events.CommentParser{ExecutableName: "atlantis"}, ac.Scope),
+	}
+}
+
+type apiTeamAuthorizationRunner struct {
+	output string
+	calls  int
+}
+
+func (r *apiTeamAuthorizationRunner) Run(ctx models.TeamAllowlistCheckerContext, _ string, _ []string) (string, error) {
+	if !ctx.API || ctx.CommandName == "" || ctx.ProjectName != "app" {
+		return "", fmt.Errorf("missing API authorization context")
+	}
+	r.calls++
+	return r.output, nil
+}
+
+var _ runtime.ExternalTeamAllowlistRunner = (*apiTeamAuthorizationRunner)(nil)
+
+func TestAPICommandAllowlistCanDisablePlanAndApply(t *testing.T) {
+	for _, name := range []command.Name{command.Plan, command.Apply} {
+		t.Run(name.String(), func(t *testing.T) {
+			ac, _, runner := setup(t)
+			ac.AllowAPICommands = []command.Name{command.Output}
+			req := httptest.NewRequest(http.MethodPost, "/api/"+name.String(), bytes.NewBufferString(`{}`))
+			req.Header.Set(atlantisTokenHeader, atlantisToken)
+			w := httptest.NewRecorder()
+			if name == command.Plan {
+				ac.Plan(w, req)
+			} else {
+				ac.Apply(w, req)
+			}
+			Equals(t, http.StatusForbidden, w.Code)
+			runner.VerifyWasCalled(Never()).Plan(Any[command.ProjectContext]())
+			runner.VerifyWasCalled(Never()).Apply(Any[command.ProjectContext]())
+		})
+	}
+}
+
+func TestAPIController_RejectsUnauthorizedCommandsBeforeReadingRequest(t *testing.T) {
+	for _, handler := range []struct {
+		name command.Name
+		call func(*controllers.APIController, http.ResponseWriter, *http.Request)
+	}{
+		{command.Plan, (*controllers.APIController).Plan},
+		{command.Apply, (*controllers.APIController).Apply},
+		{command.Output, (*controllers.APIController).Output},
+		{command.StateList, (*controllers.APIController).StateList},
+		{command.StateShow, (*controllers.APIController).StateShow},
+	} {
+		for _, tc := range []struct {
+			name    string
+			secret  []byte
+			token   string
+			allowed []command.Name
+			status  int
+		}{
+			{"API disabled", nil, atlantisToken, []command.Name{handler.name}, http.StatusServiceUnavailable},
+			{"missing token", []byte(atlantisToken), "", []command.Name{handler.name}, http.StatusUnauthorized},
+			{"invalid token", []byte(atlantisToken), "wrong", []command.Name{}, http.StatusUnauthorized},
+			{"command disabled", []byte(atlantisToken), atlantisToken, []command.Name{}, http.StatusForbidden},
+		} {
+			t.Run(handler.name.String()+"/"+tc.name, func(t *testing.T) {
+				ac, _, _ := setup(t)
+				ac.APISecret = tc.secret
+				ac.AllowAPICommands = tc.allowed
+				body := &apiUnreadRequestBody{}
+				req := httptest.NewRequest(http.MethodPost, "/api/"+handler.name.String(), body)
+				req.Header.Set(atlantisTokenHeader, tc.token)
+				w := httptest.NewRecorder()
+				handler.call(ac, w, req)
+				Equals(t, tc.status, w.Code)
+				Equals(t, 0, body.reads)
+				ac.VCSClient.(*MockClient).VerifyWasCalled(Never()).GetCloneURL(Any[logging.SimpleLogging](), Any[models.VCSHostType](), Any[string]())
+			})
+		}
+	}
+}
+
+type apiUnreadRequestBody struct{ reads int }
+
+func (b *apiUnreadRequestBody) Read([]byte) (int, error) {
+	b.reads++
+	return 0, io.EOF
 }

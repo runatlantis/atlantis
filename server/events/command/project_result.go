@@ -18,6 +18,8 @@ type ProjectResult struct {
 
 // ProjectCommandOutput is the output of a plan/policy_check/apply for a specific project.
 type ProjectCommandOutput struct {
+	// JobID is emitted only for durable executions.
+	JobID              string `json:"job_id,omitempty"`
 	Error              error
 	Failure            string
 	PlanSuccess        *models.PlanSuccess
@@ -26,6 +28,9 @@ type ProjectCommandOutput struct {
 	ApplySuccessURL    string `json:"-"`
 	VersionSuccess     string
 	ImportSuccess      *models.ImportSuccess
+	OutputSuccess      *models.OutputSuccess
+	StateListSuccess   *models.StateListSuccess
+	StateShowSuccess   *models.StateShowSuccess
 	StateRmSuccess     *models.StateRmSuccess
 }
 
@@ -121,5 +126,5 @@ func (p ProjectResult) PlanHashAfterMerge(existing string) string {
 
 // IsSuccessful returns true if this project result had no errors.
 func (p ProjectResult) IsSuccessful() bool {
-	return p.PlanSuccess != nil || (p.PolicyCheckResults != nil && p.Error == nil && p.Failure == "") || p.ApplySuccess != ""
+	return ((p.OutputSuccess != nil || p.StateListSuccess != nil || p.StateShowSuccess != nil) && p.Error == nil && p.Failure == "") || p.PlanSuccess != nil || (p.PolicyCheckResults != nil && p.Error == nil && p.Failure == "") || p.ApplySuccess != ""
 }

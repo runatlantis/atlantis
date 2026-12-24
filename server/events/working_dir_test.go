@@ -713,12 +713,13 @@ func TestClone_CheckoutMergeShallow(t *testing.T) {
 // don't reclone.
 func TestClone_NoReclone(t *testing.T) {
 	repoDir := initRepo(t)
+	head := strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD"))
 	dataDir := t.TempDir()
 
 	runCmd(t, dataDir, "mkdir", "-p", "repos/0/")
 	runCmd(t, dataDir, "mv", repoDir, "repos/0/default")
-	// Create a file that we can use later to check if the repo was recloned.
-	runCmd(t, dataDir, "touch", "repos/0/default/proof")
+	planPath := filepath.Join(dataDir, "repos", "0", "default", "default.tfplan")
+	Ok(t, os.WriteFile(planPath, []byte("saved plan"), 0600))
 
 	logger := logging.NewNoopLogger(t)
 
@@ -728,15 +729,16 @@ func TestClone_NoReclone(t *testing.T) {
 		TestingOverrideHeadCloneURL: fmt.Sprintf("file://%s", repoDir),
 		GpgNoSigningEnabled:         true,
 	}
-	cloneDir, err := wd.Clone(logger, models.Repo{}, models.PullRequest{
+	_, err := wd.Clone(logger, models.Repo{}, models.PullRequest{
 		BaseRepo:   models.Repo{},
 		HeadBranch: "branch",
+		HeadCommit: head,
 	}, "default")
 	Ok(t, err)
 
-	// Check that our proof file is still there.
-	_, err = os.Stat(filepath.Join(cloneDir, "proof"))
+	plan, err := os.ReadFile(planPath)
 	Ok(t, err)
+	Equals(t, "saved plan", string(plan))
 }
 
 // Test that if the repo is already cloned but is at the wrong commit, we
