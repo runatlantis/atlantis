@@ -237,16 +237,23 @@ func TestParse_UnusedArguments(t *testing.T) {
 		comment := fmt.Sprintf("atlantis %s %s", c.Command.String(), c.Args)
 		t.Run(comment, func(t *testing.T) {
 			r := commentParser.Parse(comment, models.Github)
-			var usage string
+			assert.Nil(t, r.Command)
+			assert.False(t, r.Ignore)
+
+			// Errors must include the same flag usage as --help, without its trailing blank line.
+			help := commentParser.Parse(fmt.Sprintf("atlantis %s --help", c.Command.String()), models.Github)
+			usage := strings.TrimSuffix(strings.TrimPrefix(help.CommentResponse, "```\n"), "\n```")
+			assert.Contains(t, usage, fmt.Sprintf("Usage of %s:\n", c.Command.DefaultUsage()))
+			for _, flag := range []string{"--dir", "--project", "--verbose", "--workspace"} {
+				assert.Contains(t, usage, flag)
+			}
 			switch c.Command {
-			case command.Plan:
-				usage = PlanUsage
 			case command.Apply:
-				usage = ApplyUsage
+				assert.Contains(t, usage, "--auto-merge-disabled")
+				assert.Contains(t, usage, "--auto-merge-method")
 			case command.ApprovePolicies:
-				usage = ApprovePolicyUsage
-			case command.Import:
-				usage = ImportUsage
+				assert.Contains(t, usage, "--clear-policy-approval")
+				assert.Contains(t, usage, "--policy-set")
 			}
 			Equals(t, fmt.Sprintf("```\nError: unknown argument(s) – %s.\n%s```", c.Unused, usage), r.CommentResponse)
 		})
@@ -338,8 +345,8 @@ func TestParse_SubcommandUsage(t *testing.T) {
 		{"atlantis approve_policies --help", "approve_policies"},
 		{"atlantis import -h", "import ADDRESS ID"},
 		{"atlantis import --help", "import ADDRESS ID"},
-		{"atlantis state -h", "state [rm ADDRESS...]"},
-		{"atlantis state --help", "state [rm ADDRESS...]"},
+		{"atlantis state -h", "state [rm ADDRESS... | list [ADDRESS...] | show ADDRESS]"},
+		{"atlantis state --help", "state [rm ADDRESS... | list [ADDRESS...] | show ADDRESS]"},
 	}
 	for _, c := range tests {
 		r := commentParser.Parse(c.input, models.Github)
@@ -1213,6 +1220,12 @@ Commands:
   import ADDRESS ID
            Runs 'terraform import' for the passed address resource.
            To import a specific project, use the -d, -w and -p flags.
+  output [NAME]
+           Runs 'terraform output' for the selected project.
+  state list [ADDRESS...]
+           Lists resources in the selected project's Terraform state.
+  state show ADDRESS
+           Shows a resource in the selected project's Terraform state.
   state rm ADDRESS...
            Runs 'terraform state rm' for the passed address resource.
            To remove a specific project resource, use the -d, -w and -p flags.
@@ -1338,47 +1351,6 @@ func TestParse_VCSUsername(t *testing.T) {
 	}
 }
 
-var PlanUsage = `Usage of plan:
-  -d, --dir string         Which directory to run plan in relative to root of repo,
-                           ex. 'child/dir'.
-  -p, --project string     Which project to run plan for. Refers to the name of the
-                           project configured in a repo config file. Cannot be used
-                           at same time as workspace or dir flags.
-      --verbose            Append Atlantis log to comment.
-  -w, --workspace string   Switch to this Terraform workspace before planning.
-`
-
-var ApplyUsage = `Usage of apply:
-      --auto-merge-disabled        Disable automerge after apply.
-      --auto-merge-method string   Specifies the merge method for the VCS if
-                                   automerge is enabled. (Currently only implemented
-                                   for GitHub)
-  -d, --dir string                 Apply the plan for this directory, relative to
-                                   root of repo, ex. 'child/dir'.
-  -p, --project string             Apply the plan for this project. Refers to the
-                                   name of the project configured in a repo config
-                                   file. Cannot be used at same time as workspace or
-                                   dir flags.
-      --verbose                    Append Atlantis log to comment.
-  -w, --workspace string           Apply the plan for this Terraform workspace.
-`
-
-var ApprovePolicyUsage = `Usage of approve_policies:
-      --clear-policy-approval   Clear any existing policy approvals.
-  -d, --dir string              Approve policies for this directory, relative to
-                                root of repo, ex. 'child/dir'.
-      --policy-set string       Approve policies for this project. Refers to the
-                                name of the project configured in a repo config
-                                file. Cannot be used at same time as workspace or
-                                dir flags.
-  -p, --project string          Approve policies for this project. Refers to the
-                                name of the project configured in a repo config
-                                file. Cannot be used at same time as workspace or
-                                dir flags.
-      --verbose                 Append Atlantis log to comment.
-  -w, --workspace string        Approve policies for this Terraform workspace.
-`
-
 var UnlockUsage = "`Usage of unlock:`\n\n ```cmake\n" +
 	`atlantis unlock
 
@@ -1387,12 +1359,73 @@ var UnlockUsage = "`Usage of unlock:`\n\n ```cmake\n" +
   If you need to unlock a specific project please use the atlantis UI.` +
 	"\n```"
 
-var ImportUsage = `Usage of import ADDRESS ID:
-  -d, --dir string         Which directory to run import in relative to root of
-                           repo, ex. 'child/dir'.
-  -p, --project string     Which project to run import for. Refers to the name of
-                           the project configured in a repo config file. Cannot be
-                           used at same time as workspace or dir flags.
-      --verbose            Append Atlantis log to comment.
-  -w, --workspace string   Switch to this Terraform workspace before importing.
-`
+func TestUnlockRecoveryParsingAndHelpGate(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "durable"}[enabled], func(t *testing.T) {
+			parser := events.CommentParser{ExecutableName: "atlantis", AllowCommands: []command.Name{command.Unlock}, UnlockRecoveryEnabled: enabled}
+			plain := parser.Parse("atlantis unlock", models.Github)
+			Assert(t, plain.Command != nil, "plain unlock was rejected")
+			Assert(t, !plain.Command.ConfirmStopped, "plain unlock attested stopped work")
+			result := parser.Parse("atlantis unlock --confirm-stopped", models.Github)
+			if enabled {
+				Assert(t, result.Command != nil, "durable recovery flag was rejected")
+				Assert(t, result.Command.ConfirmStopped, "attestation was not parsed")
+			} else {
+				Assert(t, result.Command == nil, "legacy unlock accepted a recovery-only flag")
+				Equals(t, UnlockUsage, result.CommentResponse)
+			}
+			for _, comment := range []string{"atlantis unlock --help", "atlantis help", "atlantis unlock -d ."} {
+				help := parser.Parse(comment, models.Github)
+				Equals(t, enabled, strings.Contains(help.CommentResponse, "--confirm-stopped"))
+			}
+			usage := parser.Parse("atlantis unlock -d .", models.Github).CommentResponse
+			if enabled {
+				Assert(t, !strings.Contains(usage, "flags are not supported"), "durable unlock usage denies its own flag: %s", usage)
+			} else {
+				// Legacy unlock usage is unchanged from before durable storage.
+				Equals(t, UnlockUsage, usage)
+			}
+		})
+	}
+}
+
+func TestInspectionCommentAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		comment string
+		allowed []command.Name
+		want    command.Name
+		denied  bool
+	}{
+		{"atlantis output", nil, command.Output, true},
+		{"atlantis state list", nil, command.StateList, true},
+		{"atlantis state show aws_instance.web", nil, command.StateShow, true},
+		{"atlantis state list", []command.Name{command.State}, command.StateList, true},
+		{"atlantis state show aws_instance.web", []command.Name{command.State}, command.StateShow, true},
+		{"atlantis state rm aws_instance.web", []command.Name{command.StateList, command.StateShow}, command.State, true},
+		{"atlantis state show aws_instance.web", []command.Name{command.StateList}, command.StateShow, true},
+		{"atlantis state_list", []command.Name{command.StateList}, command.StateList, false},
+		{"atlantis state_show aws_instance.web", []command.Name{command.StateShow}, command.StateShow, false},
+		{"atlantis state list -p app module.app aws_instance.web", []command.Name{command.StateList}, command.StateList, false},
+		{"atlantis state list -p app -- -id=i-123", []command.Name{command.StateList}, command.StateList, true},
+		{`atlantis state -w production show 'aws_instance.web["blue"]'`, []command.Name{command.StateShow}, command.StateShow, false},
+		{"atlantis output endpoint -d .", []command.Name{command.Output}, command.Output, false},
+		{"atlantis output endpoint -d . -- -raw", []command.Name{command.Output}, command.Output, true},
+		{"atlantis output -- -json", []command.Name{command.Output}, command.Output, true},
+		{"atlantis state_show -p app aws_instance.web -- -no-color", []command.Name{command.StateShow}, command.StateShow, true},
+		{"atlantis output -- -state=/tmp/other", []command.Name{command.Output}, command.Output, true},
+		{"atlantis state show a -- b", []command.Name{command.StateShow}, command.StateShow, true},
+		{"atlantis output -- a b", []command.Name{command.Output}, command.Output, true},
+	} {
+		t.Run(tc.comment, func(t *testing.T) {
+			parser := events.NewCommentParser("", "", "", "", "", "atlantis", tc.allowed, nil)
+			got := parser.Parse(tc.comment, models.Github)
+			if tc.denied {
+				Assert(t, got.Command == nil && got.CommentResponse != "", "expected rejection, got %#v", got)
+				return
+			}
+			Assert(t, got.Command != nil, "parse error: %s", got.CommentResponse)
+			Equals(t, tc.want, got.Command.Name)
+			Equals(t, "", got.Command.SubName)
+		})
+	}
+}

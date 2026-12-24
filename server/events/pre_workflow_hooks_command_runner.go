@@ -5,7 +5,6 @@ package events
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
@@ -54,7 +53,14 @@ func (w *DefaultPreWorkflowHooksCommandRunner) RunPreHooks(ctx *command.Context,
 
 	ctx.Log.Info("Pre-workflow hooks configured, running...")
 
-	unlockFn, err := w.WorkingDirLocker.TryLock(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, DefaultWorkspace, DefaultRepoRelDir, "", cmd.Name, WorkingDirLockMetadataForPull(ctx.Pull))
+	metadata := WorkingDirLockMetadataForPull(ctx.Pull)
+	var unlockFn func()
+	var err error
+	if cmd.Name.IsInspection() {
+		unlockFn, err = w.WorkingDirLocker.TryLockCheckout(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, DefaultWorkspace, cmd.Name, metadata)
+	} else {
+		unlockFn, err = w.WorkingDirLocker.TryLock(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, DefaultWorkspace, DefaultRepoRelDir, "", cmd.Name, metadata)
+	}
 	if err != nil {
 		return err
 	}
@@ -101,7 +107,6 @@ func (w *DefaultPreWorkflowHooksCommandRunner) HasPreWorkflowHooks(ctx *command.
 	return len(w.preWorkflowHooks(ctx)) > 0
 }
 
-
 func (w *DefaultPreWorkflowHooksCommandRunner) preWorkflowHooks(ctx *command.Context) []*valid.WorkflowHook {
 	preWorkflowHooks := make([]*valid.WorkflowHook, 0)
 	for _, repo := range w.GlobalCfg.Repos {
@@ -120,19 +125,11 @@ func (w *DefaultPreWorkflowHooksCommandRunner) preWorkflowHooksForCommand(ctx *c
 	filtered := make([]*valid.WorkflowHook, 0, len(all))
 	commandName := cmd.Name.String()
 	for _, hook := range all {
-		if hookAppliesToCommand(hook, commandName) {
+		if hook != nil && hook.MatchesCommand(commandName) {
 			filtered = append(filtered, hook)
 		}
 	}
 	return filtered
-}
-
-func hookAppliesToCommand(hook *valid.WorkflowHook, commandName string) bool {
-	if hook == nil {
-		return false
-	}
-	// Empty Commands means the hook runs for every command.
-	return hook.Commands == "" || strings.Contains(hook.Commands, commandName)
 }
 
 func (w *DefaultPreWorkflowHooksCommandRunner) runHooks(
@@ -151,7 +148,7 @@ func (w *DefaultPreWorkflowHooksCommandRunner) runHooks(
 
 		ctx.Log.Debug("Processing pre workflow hook '%s', Command '%s', Target commands [%s]",
 			ctx.HookDescription, ctx.CommandName, hook.Commands)
-		if !hookAppliesToCommand(hook, ctx.CommandName) {
+		if !hook.MatchesCommand(ctx.CommandName) {
 			ctx.Log.Debug("Skipping pre workflow hook '%s' as command '%s' is not in Commands [%s]",
 				ctx.HookDescription, ctx.CommandName, hook.Commands)
 			continue

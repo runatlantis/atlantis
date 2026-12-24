@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v88/github"
+	"github.com/google/go-github/v93/github"
 	"github.com/hashicorp/go-version"
 	. "github.com/petergtz/pegomock/v4"
 
@@ -26,6 +26,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/boltdb"
 	"github.com/runatlantis/atlantis/server/core/config"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
+	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/runtime"
 	runtimemocks "github.com/runatlantis/atlantis/server/core/runtime/mocks"
@@ -1341,12 +1342,23 @@ type setupOption struct {
 	disableAutoplan         bool
 	disablePreWorkflowHooks bool
 	userConfig              server.UserConfig
+	// durable, when set, wires the durable-storage experiment instead of BoltDB.
+	durable *durableE2E
 }
 
 func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers.VCSEventsController, *vcsmocks.MockClient, *mocks.MockGithubPullGetter, *events.FileWorkspace) {
 	allowForkPRs := false
 	discardApprovalOnPlan := true
 	dataDir, binDir, cacheDir := mkSubDirs(t)
+	if opt.durable != nil {
+		// Reusing a data directory restarts the server against the same storage.
+		if opt.durable.DataDir == "" {
+			opt.durable.DataDir = dataDir
+		} else {
+			dataDir = opt.durable.DataDir
+			binDir, cacheDir = filepath.Join(dataDir, "bin"), filepath.Join(dataDir, "plugin-cache")
+		}
+	}
 	// Mocks.
 	e2eVCSClient := vcsmocks.NewMockClient()
 	e2eStatusUpdater := &events.DefaultCommitStatusUpdater{Client: e2eVCSClient}
@@ -1374,10 +1386,11 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		disableApply = false
 	}
 	commentParser := &events.CommentParser{
-		GithubUser:     "github-user",
-		GitlabUser:     "gitlab-user",
-		ExecutableName: "atlantis",
-		AllowCommands:  allowCommands,
+		UnlockRecoveryEnabled: opt.durable != nil,
+		GithubUser:            "github-user",
+		GitlabUser:            "gitlab-user",
+		ExecutableName:        "atlantis",
+		AllowCommands:         allowCommands,
 	}
 
 	mockDownloader := terraform_mocks.NewMockDownloader()
@@ -1385,12 +1398,22 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 
 	terraformClient, err := tfclient.NewClient(logger, distribution, binDir, cacheDir, "", "", "", "default-tf-version", "https://releases.hashicorp.com", true, false, projectCmdOutputHandler)
 	Ok(t, err)
-	b, err := boltdb.New(dataDir)
-	Ok(t, err)
-	database := b
-	lockingClient := locking.NewClient(b)
+	var database db.Database
+	var planStore runtime.PlanStore = &runtime.LocalPlanStore{}
+	if opt.durable != nil {
+		opt.durable.open(t)
+		database = opt.durable.Store
+	} else {
+		b, err := boltdb.New(dataDir)
+		Ok(t, err)
+		database = b
+	}
+	var lockingClient locking.Locker = locking.NewClient(database)
 	noOpLocker := locking.NewNoOpLocker()
-	applyLocker = locking.NewApplyClient(b, disableApply, disableGlobalApplyLock)
+	if userConfig.DisableRepoLocking {
+		lockingClient = noOpLocker
+	}
+	applyLocker = locking.NewApplyClient(database, disableApply, disableGlobalApplyLock)
 	projectLocker := &events.DefaultProjectLocker{
 		Locker:         lockingClient,
 		NoOpLocker:     noOpLocker,
@@ -1400,6 +1423,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 	workingDir := &events.FileWorkspace{
 		DataDir:                     dataDir,
 		TestingOverrideHeadCloneURL: "override-me",
+		InstanceScoped:              opt.durable != nil,
 	}
 	var preWorkflowHooks []*valid.WorkflowHook
 	if !opt.disablePreWorkflowHooks {
@@ -1495,7 +1519,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		"auto",
 		statsScope,
 		terraformClient,
-		&runtime.LocalPlanStore{},
+		planStore,
 	)
 
 	showStepRunner, err := runtime.NewShowStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion)
@@ -1516,7 +1540,10 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 
 	Ok(t, err)
 
-	cancellationTracker := events.NewCancellationTracker()
+	var cancellationTracker events.CancellationTracker = events.NewCancellationTracker()
+	if opt.durable != nil {
+		cancellationTracker = &events.DurableCancellationTracker{Store: opt.durable.Store}
+	}
 
 	projectCommandRunner := &events.DefaultProjectCommandRunner{
 		VcsClient:        e2eVCSClient,
@@ -1533,16 +1560,16 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 			defaultTFVersion,
 			statusUpdater,
 			asyncTfExec,
-			&runtime.LocalPlanStore{},
+			planStore,
 		),
 		ShowStepRunner:        showStepRunner,
 		PolicyCheckStepRunner: policyCheckRunner,
 		ApplyStepRunner: &runtime.ApplyStepRunner{
 			TerraformExecutor: terraformClient,
-			PlanStore:         &runtime.LocalPlanStore{},
+			PlanStore:         planStore,
 		},
-		ImportStepRunner:  runtime.NewImportStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, &runtime.LocalPlanStore{}),
-		StateRmStepRunner: runtime.NewStateRmStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, &runtime.LocalPlanStore{}),
+		ImportStepRunner:  runtime.NewImportStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, planStore),
+		StateRmStepRunner: runtime.NewStateRmStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, planStore),
 		RunStepRunner: &runtime.RunStepRunner{
 			TerraformExecutor:       terraformClient,
 			DefaultTFDistribution:   defaultTFDistribution,
@@ -1559,7 +1586,12 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		ApplyPlanValidator: &events.DefaultApplyPlanValidator{
 			PullStatusFetcher: database,
 		},
-		PlanStore: &runtime.LocalPlanStore{},
+		PlanStore: planStore,
+	}
+	projectCommandRunner.EnvStepRunner = &runtime.EnvStepRunner{RunStepRunner: projectCommandRunner.RunStepRunner.(*runtime.RunStepRunner)}
+	if opt.durable != nil {
+		projectCommandRunner.Jobs = opt.durable.Jobs
+		projectCommandRunner.Execution = opt.durable.Execution
 	}
 
 	dbUpdater := &events.DBUpdater{
@@ -1581,6 +1613,10 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 			false,                            // hideUnchangedPlanComments
 			opt.userConfig.QuietPolicyChecks, // quietPolicyChecks
 		),
+	}
+
+	if opt.durable != nil {
+		pullUpdater.ClaimCheck = opt.durable.Store.CheckClaim
 	}
 
 	autoMerger := &events.AutoMerger{
@@ -1656,8 +1692,12 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		e2eVCSClient,
 	)
 
+	var deleteLockCommand events.DeleteLockCommand = mocks.NewMockDeleteLockCommand()
+	if opt.durable != nil {
+		deleteLockCommand = &events.DefaultDeleteLockCommand{Execution: opt.durable.Execution, DeleteSavedPlans: workingDir.DeletePlans, Locker: lockingClient, WorkingDir: workingDir, WorkingDirLocker: locker, Database: database, PlanStore: planStore}
+	}
 	unlockCommandRunner := events.NewUnlockCommandRunner(
-		mocks.NewMockDeleteLockCommand(),
+		deleteLockCommand,
 		e2eVCSClient,
 		silenceNoProjects,
 		disableUnlockLabel,
@@ -1693,6 +1733,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		command.Apply:           applyCommandRunner,
 		command.ApprovePolicies: approvePoliciesCommandRunner,
 		command.Unlock:          unlockCommandRunner,
+		command.Cancel:          events.NewCancelCommandRunner(e2eVCSClient, projectCommandRunner, pullUpdater, locker, silenceNoProjects),
 		command.Version:         versionCommandRunner,
 		command.Import:          importCommandRunner,
 		command.State:           stateCommandRunner,
@@ -1716,21 +1757,31 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		DisableAutoplan:                opt.disableAutoplan,
 		CommitStatusUpdater:            commitStatusUpdater,
 	}
+	if opt.durable != nil {
+		opt.durable.Execution.Drainer = drainer
+		commandRunner.Execution = opt.durable.Execution
+	}
 
 	repoAllowlistChecker, err := events.NewRepoAllowlistChecker("*")
 	Ok(t, err)
 
+	pullCleaner := &events.PullClosedExecutor{
+		Locker:                   lockingClient,
+		VCSClient:                e2eVCSClient,
+		WorkingDir:               workingDir,
+		Database:                 database,
+		PullClosedTemplate:       &events.PullClosedEventTemplate{},
+		LogStreamResourceCleaner: projectCmdOutputHandler,
+	}
+	if opt.durable != nil {
+		pullCleaner.PlanStore = planStore
+		pullCleaner.Execution = opt.durable.Execution
+		opt.durable.Execution.CloseCleanup = pullCleaner.CleanUpClaimed
+	}
 	ctrl := events_controllers.VCSEventsController{
-		TestingMode:   true,
-		CommandRunner: commandRunner,
-		PullCleaner: &events.PullClosedExecutor{
-			Locker:                   lockingClient,
-			VCSClient:                e2eVCSClient,
-			WorkingDir:               workingDir,
-			Database:                 database,
-			PullClosedTemplate:       &events.PullClosedEventTemplate{},
-			LogStreamResourceCleaner: projectCmdOutputHandler,
-		},
+		TestingMode:                  true,
+		CommandRunner:                commandRunner,
+		PullCleaner:                  pullCleaner,
 		Logger:                       logger,
 		Scope:                        statsScope,
 		Parser:                       eventParser,
@@ -1799,26 +1850,26 @@ func GitHubPullRequestParsed(headSHA string) *github.PullRequest {
 		headSHA = "13940d121be73f656e2132c6d7b4c8e87878ac8d"
 	}
 	return &github.PullRequest{
-		Number:  github.Ptr(2),
-		State:   github.Ptr("open"),
-		HTMLURL: github.Ptr("htmlurl"),
+		Number:  new(2),
+		State:   new("open"),
+		HTMLURL: new("htmlurl"),
 		Head: &github.PullRequestBranch{
 			Repo: &github.Repository{
-				FullName: github.Ptr("runatlantis/atlantis-tests"),
-				CloneURL: github.Ptr("https://github.com/runatlantis/atlantis-tests.git"),
+				FullName: new("runatlantis/atlantis-tests"),
+				CloneURL: new("https://github.com/runatlantis/atlantis-tests.git"),
 			},
-			SHA: github.Ptr(headSHA),
-			Ref: github.Ptr("branch"),
+			SHA: new(headSHA),
+			Ref: new("branch"),
 		},
 		Base: &github.PullRequestBranch{
 			Repo: &github.Repository{
-				FullName: github.Ptr("runatlantis/atlantis-tests"),
-				CloneURL: github.Ptr("https://github.com/runatlantis/atlantis-tests.git"),
+				FullName: new("runatlantis/atlantis-tests"),
+				CloneURL: new("https://github.com/runatlantis/atlantis-tests.git"),
 			},
-			Ref: github.Ptr("main"),
+			Ref: new("main"),
 		},
 		User: &github.User{
-			Login: github.Ptr("atlantisbot"),
+			Login: new("atlantisbot"),
 		},
 	}
 }

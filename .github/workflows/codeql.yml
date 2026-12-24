@@ -16,6 +16,7 @@ on:
     branches:
       - 'main'
       - 'release-**'
+  merge_group:
   pull_request:
     # The branches below must be a subset of the branches above
     types:
@@ -41,10 +42,10 @@ jobs:
     outputs:
       should-run-analyze: ${{ github.event_name != 'pull_request' || steps.changes.outputs.src == 'true' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -70,7 +71,7 @@ jobs:
     needs: [changes]
     name: Analyze
     if: github.event.pull_request.draft == false && needs.changes.outputs.should-run-analyze == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: read
@@ -87,7 +88,7 @@ jobs:
 
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
       with:
         egress-policy: audit
 
@@ -133,10 +134,10 @@ jobs:
     strategy:
       matrix:
         language: [ 'go', 'javascript' ]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

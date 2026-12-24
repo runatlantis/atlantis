@@ -10,7 +10,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/Masterminds/sprig/v3"
 	"github.com/runatlantis/atlantis/server/jobs"
 )
 
@@ -20,7 +19,7 @@ import (
 var templatesFS embed.FS
 
 // Read all the templates from the embedded filesystem
-var templates, _ = template.New("").Funcs(sprig.TxtFuncMap()).ParseFS(templatesFS, "templates/*.tmpl")
+var templates = template.Must(template.New("").ParseFS(templatesFS, "templates/*.tmpl"))
 
 var templateFileNames = map[string]string{
 	"index":              "index.html.tmpl",
