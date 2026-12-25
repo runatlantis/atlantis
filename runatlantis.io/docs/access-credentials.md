@@ -129,6 +129,49 @@ Since v0.30.0, a new permission for `Actions` has been added, which is required 
 * Create a token with **api** scope
 * Record the access token
 
+#### Fine-grained personal access tokens
+
+Instead of a token with the broad **api** scope, you can use a
+[GitLab fine-grained personal access token](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens/).
+Fine-grained tokens are generally available from GitLab 19.2 (beta in 18.10).
+
+Atlantis only uses the REST API, so grant the permissions below.
+The token creation form groups permissions into **Group and project**, **User** and **Global** sections.
+Under **Group and project**, select the group or projects Atlantis serves.
+
+| Resource      | Permissions          | Section           | Used for                                                          |
+| ------------- | -------------------- | ----------------- | ----------------------------------------------------------------- |
+| Work Item     | Create, Read, Update | Group and project | Posting, updating, listing and reacting to merge request comments |
+| Merge Request | Read, Merge          | Group and project | Reading merge requests, approvals and diffs; automerge            |
+| Commit        | Read                 | Group and project | Reading the head pipeline and commit statuses                     |
+| Commit Status | Create               | Group and project | Setting the Atlantis commit statuses                              |
+| Repository    | Read                 | Group and project | Fetching `atlantis.yaml`                                          |
+| Project       | Read                 | Group and project | Looking up the project and its clone URL                          |
+| Code          | Download             | Group and project | Cloning over HTTPS                                                |
+| User          | Read                 | User              | Identifying the Atlantis user and hiding its own comments         |
+| Metadata      | Read                 | Global            | Detecting the GitLab version (required at startup)                |
+
+Add these permissions for optional features:
+
+| Feature                                                                                                      | Resource      | Permissions | Section           |
+| ------------------------------------------------------------------------------------------------------------ | ------------- | ----------- | ----------------- |
+| [`--gitlab-group-allowlist`](server-configuration.md#gitlab-group-allowlist) or policy sets with team owners | User          | Read        | Global            |
+| [`--gitlab-group-allowlist`](server-configuration.md#gitlab-group-allowlist) or policy sets with team owners | Member        | Read        | Group and project |
+| [`--discard-approval-on-plan`](server-configuration.md#discard-approval-on-plan)                             | Merge Request | Approve     | Group and project |
+| Terraform modules from the GitLab registry (token also passed to Terraform)                                  | Package       | Read        | Group and project |
+
+::: warning NOTE
+
+* The token owner must also have the access needed for each operation. Merging requires at least the Developer role, or Maintainer if the target branch is protected.
+* **Code: Download** is also required on any project that hosts private Terraform modules Atlantis clones.
+* Atlantis does not give its token to Terraform. If you also pass it yourself, for example as `TF_TOKEN_gitlab_com`, so Terraform can use the GitLab Terraform module registry, the token needs **Package: Read**.
+  GitLab treats this as a group permission, so select the group that owns the modules.
+  Without it, `terraform init` fails with `error looking up module versions: 403 Forbidden`.
+* On public projects, GitLab can treat a read without the right permission as an anonymous request and return only public data, with no error.
+  Make sure every permission above is granted, because a missing read permission may not produce a `403`.
+* A missing permission on a write returns `403 Forbidden` with `insufficient_granular_scope`, which names the permission to add.
+:::
+
 ### Gitea
 
 * Go to "Profile and Settings" > "Settings" in Gitea (top-right)
