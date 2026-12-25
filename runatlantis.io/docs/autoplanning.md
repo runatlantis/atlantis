@@ -36,6 +36,12 @@ Given the directory structure:
 * If `project1/modules/module1/main.tf` were modified, we would look one level above `project1/modules`
 into `project1/`, see that there was a `main.tf` file and so run plan in `project1/`
 
+## Terragrunt
+
+With [`--enable-terragrunt`](server-configuration.md#enable-terragrunt), a change to a file that a
+Terragrunt unit reads, such as an included `root.hcl` or a module in its `terraform.source`, also plans
+that unit. See [Terragrunt](terragrunt.md#autoplanning).
+
 ## Bitbucket-Specific Notes
 
 Bitbucket does not have a webhook that triggers only upon a new PR or commit. To fix this we cache the last commit to see if it has changed. If the cache is emptied, Atlantis will think your commit is new and you may see extra plans.
