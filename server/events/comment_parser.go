@@ -15,7 +15,6 @@ import (
 	"text/template"
 
 	"github.com/bmatcuk/doublestar/v4"
-	"github.com/google/shlex"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -224,7 +223,7 @@ func (e *CommentParser) Parse(rawComment string, vcsHost models.VCSHostType) Com
 
 	// Now that we know Atlantis is being invoked, re-parse using a shell-style
 	// parser.
-	args, err := shlex.Split(comment)
+	args, err := utils.ShellSplit(comment)
 	if err != nil {
 		return CommentParseResult{CommentResponse: fmt.Sprintf("```\nError parsing command: %s\n```", err)}
 	}
