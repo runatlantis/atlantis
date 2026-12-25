@@ -29,7 +29,6 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/hashicorp/go-version"
-	"github.com/mitchellh/go-homedir"
 	tally "github.com/uber-go/tally/v4"
 	prometheus "github.com/uber-go/tally/v4/prometheus"
 	"github.com/urfave/negroni/v3"
@@ -363,7 +362,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 
 	logger.Info("Supported VCS Hosts: %s", strings.Join(supportedVCSHostsStr, ", "))
 
-	home, err := homedir.Dir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("getting home dir to write ~/.git-credentials file: %w", err)
 	}
