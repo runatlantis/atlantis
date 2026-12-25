@@ -191,7 +191,7 @@ func (p *PlanCommandRunner) runAutoplan(ctx *command.Context) {
 		result.PlansDeleted = true
 	}
 
-	// Earlier groups are already durable; submit only results not yet written.
+	// Submit only results that have not already been checkpointed.
 	pullStatus, err := p.dbUpdater.updateDB(ctx, ctx.Pull, result.ProjectResults[published:])
 	if err != nil {
 		p.planPersistenceFailed(ctx, AutoplanCommand{}, projectCmds, result, err, published)
@@ -612,29 +612,54 @@ func (p *PlanCommandRunner) isParallelEnabled(projectCmds []command.ProjectConte
 	return len(projectCmds) > 0 && projectCmds[0].ParallelPlanEnabled
 }
 
-// runPlanProjects persists completed groups before publishing their successes.
+// runPlanProjects persists completed projects before publishing their successes.
 // Automerge retains the existing command-wide boundary because a later failure
-// deletes earlier plans. The last group uses the command's final DB write.
+// deletes earlier plans. The last project uses the command's final DB write.
 func (p *PlanCommandRunner) runPlanProjects(ctx *command.Context, projectCmds []command.ProjectContext) (command.Result, int) {
 	parallel := p.isParallelEnabled(projectCmds)
-	if p.autoMerger.automergeEnabled(projectCmds) {
+	if len(projectCmds) < 2 || p.autoMerger.automergeEnabled(projectCmds) || p.requiresBatchPolicyCarryover(ctx) {
 		return runProjectCmdsWithCancellationTracker(ctx, projectCmds, p.cancellationTracker, p.parallelPoolSize, parallel, p.prjCmdRunner.Plan), 0
 	}
 
 	published := 0
 	result := runProjectCmdsWithCancellationTracker(ctx, projectCmds, p.cancellationTracker, p.parallelPoolSize, parallel, p.prjCmdRunner.Plan,
-		func(group []command.ProjectContext, completed command.Result) error {
-			if _, err := p.dbUpdater.updateDB(ctx, ctx.Pull, completed.ProjectResults); err != nil {
+		func(project command.ProjectContext, completed command.ProjectResult) error {
+			if published == len(projectCmds)-1 {
+				return nil
+			}
+			results := []command.ProjectResult{completed}
+			if _, err := p.dbUpdater.updateDB(ctx, ctx.Pull, results); err != nil {
 				return err
 			}
-			p.publishPlanStatuses(group, completed, models.SuccessCommitStatus)
-			published += len(completed.ProjectResults)
+			p.publishPlanStatuses([]command.ProjectContext{project}, command.Result{ProjectResults: results}, models.SuccessCommitStatus)
+			published++
 			return nil
 		})
 	return result, published
 }
 
-// Successful project checks are deferred until the command's results are durable.
+// The first write for a new revision replaces the prior project status set.
+// Write the whole batch together when it must carry over existing policy status.
+func (p *PlanCommandRunner) requiresBatchPolicyCarryover(ctx *command.Context) bool {
+	// Read under the command's execution claim. The status in the command
+	// context may have been read before another execution released its claim.
+	status, err := p.dbUpdater.Database.GetPullStatus(ctx.Pull)
+	if err != nil {
+		ctx.Log.Warn("reading prior policy status, falling back to a single plan results write: %v", err)
+		return true
+	}
+	if status == nil {
+		return false
+	}
+	prior := status.Pull
+	newRevision := prior.HeadCommit != ctx.Pull.HeadCommit ||
+		(ctx.Pull.BaseBranch != "" && prior.BaseBranch != ctx.Pull.BaseBranch)
+	return newRevision && slices.ContainsFunc(status.Projects, func(project models.ProjectStatus) bool {
+		return len(project.PolicyStatus) > 0
+	})
+}
+
+// Successful project checks are deferred until their results are durable.
 func (p *PlanCommandRunner) publishPlanStatuses(projectCmds []command.ProjectContext, result command.Result, status models.CommitStatus) {
 	if publisher, ok := p.prjCmdRunner.(DeferredPlanStatusPublisher); ok {
 		publisher.PublishDeferredPlanStatuses(projectCmds, result, status)
