@@ -4,11 +4,13 @@
 package sqlstore
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	. "github.com/runatlantis/atlantis/testing"
+	"gorm.io/gorm"
 )
 
 func TestRevisionAndTargetChangesReplaceProjects(t *testing.T) {
@@ -26,6 +28,106 @@ func TestRevisionAndTargetChangesReplaceProjects(t *testing.T) {
 	}
 	got := mergeStatus(prior, p, results)
 	Equals(t, 2, len(got.Projects))
+}
+
+// Same-revision checkpoints must update only affected project rows. Rewriting
+// the whole set makes wide plans quadratic in SQL writes.
+func TestSameRevisionStatusUpdatesDoNotDeletePriorProjects(t *testing.T) {
+	s := conformanceStore(t)
+	p := claimPull()
+	p.Execution = &models.Execution{ID: "delta-status"}
+	Ok(t, s.AcquireClaim(p, p.ExecutionID(), "plan"))
+	first := command.ProjectResult{RepoRelDir: "first", Workspace: "default", PlanSuccess: &models.PlanSuccess{}}
+	second := command.ProjectResult{RepoRelDir: "second", Workspace: "default", PlanSuccess: &models.PlanSuccess{}}
+	_, err := s.UpdatePullWithResults(p, []command.ProjectResult{first})
+	Ok(t, err)
+	Ok(t, s.db.Exec("CREATE TRIGGER reject_status_rewrite BEFORE DELETE ON project_statuses BEGIN SELECT RAISE(ABORT, 'full status rewrite'); END").Error)
+	Ok(t, s.db.Exec("CREATE TRIGGER reject_unchanged_project_update BEFORE UPDATE ON project_statuses WHEN OLD.position = 0 BEGIN SELECT RAISE(ABORT, 'untouched project updated'); END").Error)
+	_, err = s.UpdatePullWithResults(p, []command.ProjectResult{second})
+	Ok(t, err)
+	Ok(t, s.db.Exec("DROP TRIGGER reject_unchanged_project_update").Error)
+	_, err = s.UpdatePullWithResults(p, []command.ProjectResult{first})
+	Ok(t, err)
+	got, err := s.GetPullStatus(p)
+	Ok(t, err)
+	Equals(t, 2, len(got.Projects))
+	Equals(t, "first", got.Projects[0].RepoRelDir)
+	Equals(t, "second", got.Projects[1].RepoRelDir)
+}
+
+func TestSameRevisionStatusUpdatesAreAtomic(t *testing.T) {
+	s := conformanceStore(t)
+	p := claimPull()
+	p.Execution = &models.Execution{ID: "atomic-status"}
+	Ok(t, s.AcquireClaim(p, p.ExecutionID(), "plan"))
+	first := command.ProjectResult{RepoRelDir: "first", Workspace: "default", PlanSuccess: &models.PlanSuccess{}}
+	second := command.ProjectResult{RepoRelDir: "second", Workspace: "default", PlanSuccess: &models.PlanSuccess{}}
+	_, err := s.UpdatePullWithResults(p, []command.ProjectResult{first})
+	Ok(t, err)
+	Ok(t, s.db.Exec("CREATE TRIGGER reject_second_status BEFORE INSERT ON project_statuses WHEN NEW.position = 1 BEGIN SELECT RAISE(ABORT, 'disk write failed'); END").Error)
+	_, err = s.UpdatePullWithResults(p, []command.ProjectResult{second})
+	Assert(t, err != nil, "failed checkpoint must not be reported durable")
+	stored, err := s.GetPullStatus(p)
+	Ok(t, err)
+	Equals(t, 1, len(stored.Projects))
+	Equals(t, "first", stored.Projects[0].RepoRelDir)
+	Ok(t, s.db.Exec("DROP TRIGGER reject_second_status").Error)
+	_, err = s.UpdatePullWithResults(p, []command.ProjectResult{second})
+	Ok(t, err)
+	stored, err = s.GetPullStatus(p)
+	Ok(t, err)
+	Equals(t, 2, len(stored.Projects))
+	Equals(t, "first", stored.Projects[0].RepoRelDir)
+	Equals(t, "second", stored.Projects[1].RepoRelDir)
+}
+
+func TestWideStatusReadUsesBoundedQueries(t *testing.T) {
+	s := conformanceStore(t)
+	p := claimPull()
+	p.Execution = &models.Execution{ID: "wide-status"}
+	Ok(t, s.AcquireClaim(p, p.ExecutionID(), "plan"))
+	var results []command.ProjectResult
+	for i := range 40 {
+		results = append(results, command.ProjectResult{RepoRelDir: fmt.Sprintf("project-%d", i), Workspace: "default", PlanSuccess: &models.PlanSuccess{}})
+	}
+	_, err := s.UpdatePullWithResults(p, results)
+	Ok(t, err)
+	queries := 0
+	Ok(t, s.db.Callback().Query().Before("gorm:query").Register("count_status_reads", func(*gorm.DB) { queries++ }))
+	got, err := s.GetPullStatus(p)
+	Ok(t, err)
+	Equals(t, 40, len(got.Projects))
+	Assert(t, queries <= 10, "status read used %d SQL queries for 40 projects", queries)
+}
+
+func BenchmarkSequentialPlanCheckpoints1571(b *testing.B) {
+	for range b.N {
+		s, err := OpenServer(b.TempDir())
+		if err != nil {
+			b.Fatal(err)
+		}
+		p := claimPull()
+		p.Execution = &models.Execution{ID: "wide-plan-benchmark"}
+		if err := s.AcquireClaim(p, p.ExecutionID(), "plan"); err != nil {
+			b.Fatal(err)
+		}
+		if err := s.db.Exec("CREATE TRIGGER reject_status_rewrite BEFORE DELETE ON project_statuses BEGIN SELECT RAISE(ABORT, 'full status rewrite'); END").Error; err != nil {
+			b.Fatal(err)
+		}
+		for i := range 1571 {
+			result := command.ProjectResult{RepoRelDir: fmt.Sprintf("project-%d", i), Workspace: "default", PlanSuccess: &models.PlanSuccess{}}
+			if _, err := s.UpdatePullWithResults(p, []command.ProjectResult{result}); err != nil {
+				b.Fatal(err)
+			}
+		}
+		var count int64
+		if err := s.db.Model(&projectStatus{}).Count(&count).Error; err != nil || count != 1571 {
+			b.Fatalf("stored %d project statuses: %v", count, err)
+		}
+		if err := s.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
 }
 
 func TestStatusRelationshipsAndCascade(t *testing.T) {

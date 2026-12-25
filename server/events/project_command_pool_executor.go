@@ -228,6 +228,7 @@ func runProjectCmdsWithCancellationTracker(
 	parallelPoolSize int,
 	isParallel bool,
 	runnerFunc prjCmdRunnerFunc,
+	onGroupComplete ...func([]command.ProjectContext, command.Result) error,
 ) command.Result {
 	if isParallel {
 		ctx.Log.Info("Running commands in parallel")
@@ -255,6 +256,8 @@ func runProjectCmdsWithCancellationTracker(
 		results = append(results, groupResult.ProjectResults...)
 
 		if groupResult.HasErrors() && group[0].AbortOnExecutionOrderFail && isParallel {
+			// The caller's final write persists all completed results after this
+			// abort, including successes within the failed group.
 			ctx.Log.Info("abort on execution order when failed")
 			break
 		}
@@ -269,6 +272,13 @@ func runProjectCmdsWithCancellationTracker(
 						break
 					}
 				}
+			}
+		}
+		// The final group is persisted by the caller together with the command
+		// result. Earlier groups can be published before the next group starts.
+		if len(onGroupComplete) > 0 && i < len(groups)-1 {
+			if err := onGroupComplete[0](group, groupResult); err != nil {
+				return command.Result{ProjectResults: results, Error: err}
 			}
 		}
 	}

@@ -41,16 +41,20 @@ func readStatus(tx *gorm.DB, p models.PullRequest) (*models.PullStatus, error) {
 	}
 	stored.HeadCommit, stored.BaseBranch = row.Revision, row.BaseBranch
 	result := &models.PullStatus{Pull: stored}
-	var rows []projectStatus
-	if err := tx.Where("pull_id = ?", row.PullID).Order("position").Find(&rows).Error; err != nil {
+	var rows []struct {
+		Directory, Name, Workspace string
+		Status                     models.ProjectPlanStatus
+		Policies                   []models.PolicySetStatus `gorm:"serializer:json"`
+		PlanHash                   string
+	}
+	if err := tx.Table("project_statuses AS ps").
+		Select("projects.directory, projects.name, projects.workspace, ps.status, ps.policies, ps.plan_hash").
+		Joins("JOIN projects ON projects.id = ps.project_id AND projects.repository_id = ps.repository_id").
+		Where("ps.pull_id = ?", row.PullID).Order("ps.position").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, status := range rows {
-		var project project
-		if err := tx.Where("id = ?", status.ProjectID).Take(&project).Error; err != nil {
-			return nil, err
-		}
-		result.Projects = append(result.Projects, models.ProjectStatus{RepoRelDir: project.Directory, ProjectName: project.Name, Workspace: project.Workspace, Status: status.Status, PolicyStatus: status.Policies, PlanHash: status.PlanHash})
+		result.Projects = append(result.Projects, models.ProjectStatus{RepoRelDir: status.Directory, ProjectName: status.Name, Workspace: status.Workspace, Status: status.Status, PolicyStatus: status.Policies, PlanHash: status.PlanHash})
 	}
 	return result, nil
 }
@@ -112,16 +116,30 @@ func (s *Store) UpdatePullWithResults(p models.PullRequest, results []command.Pr
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "pull_id"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "base_branch"})}).Create(&status).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("pull_id = ?", row.ID).Delete(&projectStatus{}).Error; err != nil {
-			return err
+		reset := prior == nil || prior.Pull.HeadCommit != p.HeadCommit || (p.BaseBranch != "" && prior.Pull.BaseBranch != p.BaseBranch)
+		if reset {
+			if err := tx.Where("pull_id = ?", row.ID).Delete(&projectStatus{}).Error; err != nil {
+				return err
+			}
+		}
+		// A same-revision merge changes only the projects in results. Keep
+		// existing rows (and their positions) instead of deleting and
+		// recreating the entire pull's status at every checkpoint.
+		type projectKey struct{ directory, name, workspace string }
+		changed := make(map[projectKey]bool, len(results))
+		for _, result := range results {
+			changed[projectKey{result.RepoRelDir, result.ProjectName, result.Workspace}] = true
 		}
 		for position, result := range next.Projects {
+			if !reset && !changed[projectKey{result.RepoRelDir, result.ProjectName, result.Workspace}] {
+				continue
+			}
 			project, err := saveProject(tx, row.RepositoryID, result.RepoRelDir, result.ProjectName, result.Workspace)
 			if err != nil {
 				return err
 			}
 			entry := projectStatus{PullID: row.ID, ProjectID: project.ID, RepositoryID: row.RepositoryID, Position: position, Status: result.Status, Policies: result.PolicyStatus, PlanHash: result.PlanHash}
-			if err := tx.Create(&entry).Error; err != nil {
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "pull_id"}, {Name: "project_id"}}, DoUpdates: clause.AssignmentColumns([]string{"status", "policies", "plan_hash"})}).Create(&entry).Error; err != nil {
 				return err
 			}
 		}
