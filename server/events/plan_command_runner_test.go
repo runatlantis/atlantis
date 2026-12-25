@@ -5,8 +5,10 @@ package events_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/events/mocks"
@@ -1159,9 +1161,11 @@ type observingPlanDatabase struct {
 	beforeWrite func()
 	writeErr    error
 	persisted   bool
+	writes      [][]command.ProjectResult
 }
 
 func (d *observingPlanDatabase) UpdatePullWithResults(pull models.PullRequest, results []command.ProjectResult) (models.PullStatus, error) {
+	d.writes = append(d.writes, append([]command.ProjectResult(nil), results...))
 	d.beforeWrite()
 	if d.writeErr != nil {
 		return models.PullStatus{}, d.writeErr
@@ -1169,6 +1173,395 @@ func (d *observingPlanDatabase) UpdatePullWithResults(pull models.PullRequest, r
 	status, err := d.Database.UpdatePullWithResults(pull, results)
 	d.persisted = err == nil
 	return status, err
+}
+
+// A completed sequential plan should be durably visible before the next plan starts.
+func TestPlanCommandRunner_SequentialProjectProgress(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		name := "manual"
+		if auto {
+			name = "autoplan"
+		}
+		t.Run(name, func(t *testing.T) {
+			RegisterMockTestingT(t)
+			storage, err := boltdb.New(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { storage.Close() })
+			database := &observingPlanDatabase{Database: storage, beforeWrite: func() {}}
+			setter := mocks.NewMockJobURLSetter()
+			messages := mocks.NewMockJobMessageSender()
+			setup(t, func(tc *TestConfig) {
+				tc.database = database
+				tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+					return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+				}
+			})
+			ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis")}
+			if auto {
+				ctx.Trigger = command.AutoTrigger
+			} else {
+				ctx.Trigger = command.CommentTrigger
+			}
+			cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+			first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log}
+			second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log}
+			projects := []command.ProjectContext{first, second}
+			When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn(projects, nil)
+			When(projectCommandBuilder.BuildAutoplanCommands(ctx)).ThenReturn(projects, nil)
+			When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+			When(projectCommandRunner.Plan(Eq(second))).Then(func([]Param) ReturnValues {
+				stored, err := database.GetPullStatus(ctx.Pull)
+				Ok(t, err)
+				require.NotNil(t, stored)
+				require.Len(t, stored.Projects, 1, "first project must be persisted before the second starts")
+				Equals(t, "projectA", stored.Projects[0].RepoRelDir)
+				setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+				commitUpdater.VerifyWasCalled(Never()).UpdateCombinedCount(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.SuccessCommitStatus), Eq(command.Plan), Any[models.ProjectCounts]())
+				return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+			})
+			planCommandRunner.Run(ctx, cmd)
+			setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(second), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+			require.Len(t, database.writes, 2)
+			require.Len(t, database.writes[0], 1)
+			require.Len(t, database.writes[1], 1, "final write must not re-submit completed projects")
+			Equals(t, "projectB", database.writes[1][0].RepoRelDir)
+		})
+	}
+}
+
+func TestPlanCommandRunner_IncrementalPersistenceFailure(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("write_%d", failAt), func(t *testing.T) {
+			RegisterMockTestingT(t)
+			storage, err := boltdb.New(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { storage.Close() })
+			database := &observingPlanDatabase{Database: storage}
+			writes := 0
+			database.beforeWrite = func() {
+				writes++
+				if writes == failAt {
+					database.writeErr = errors.New("disk full")
+				}
+			}
+			setter := mocks.NewMockJobURLSetter()
+			messages := mocks.NewMockJobMessageSender()
+			setup(t, func(tc *TestConfig) {
+				tc.database = database
+				tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+					return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+				}
+			})
+			ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+			cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+			first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log}
+			second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log}
+			When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second}, nil)
+			When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+			planCommandRunner.Run(ctx, cmd)
+			Equals(t, failAt, writes)
+			Assert(t, ctx.CommandHasErrors, "persistence failure must fail the command")
+			setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(map[int]models.CommitStatus{1: models.FailedCommitStatus, 2: models.SuccessCommitStatus}[failAt]), Any[*command.ProjectCommandOutput]())
+			setter.VerifyWasCalled(Never()).SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(map[int]models.CommitStatus{1: models.SuccessCommitStatus, 2: models.FailedCommitStatus}[failAt]), Any[*command.ProjectCommandOutput]())
+			if failAt == 1 {
+				projectCommandRunner.VerifyWasCalled(Never()).Plan(Eq(second))
+				setter.VerifyWasCalled(Never()).SetJobURLWithStatus(Eq(second), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+			} else {
+				projectCommandRunner.VerifyWasCalledOnce().Plan(Eq(second))
+				setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(second), Eq(command.Plan), Eq(models.FailedCommitStatus), Any[*command.ProjectCommandOutput]())
+			}
+			for _, name := range []command.Name{command.Plan, command.Apply} {
+				commitUpdater.VerifyWasCalledOnce().UpdateCombined(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.FailedCommitStatus), Eq(name))
+			}
+		})
+	}
+}
+
+func TestPlanCommandRunner_ParallelGroupProgress(t *testing.T) {
+	RegisterMockTestingT(t)
+	storage, err := boltdb.New(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { storage.Close() })
+	writes := 0
+	database := &observingPlanDatabase{Database: storage, beforeWrite: func() { writes++ }}
+	setter := mocks.NewMockJobURLSetter()
+	messages := mocks.NewMockJobMessageSender()
+	setup(t, func(tc *TestConfig) {
+		tc.database = database
+		tc.parallelPoolSize = 2
+		tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+			return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+		}
+	})
+	ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+	cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+	first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true}
+	second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true}
+	third := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectC", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true, ExecutionOrderGroup: 1}
+	When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second, third}, nil)
+	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+	When(projectCommandRunner.Plan(Eq(third))).Then(func([]Param) ReturnValues {
+		Equals(t, 2, writes)
+		stored, err := database.GetPullStatus(ctx.Pull)
+		Ok(t, err)
+		require.NotNil(t, stored)
+		require.Len(t, stored.Projects, 2)
+		got := map[string]bool{}
+		for _, project := range stored.Projects {
+			got[project.RepoRelDir] = true
+		}
+		Assert(t, got["projectA"] && got["projectB"], "first parallel group must be durable before next group")
+		for _, project := range []command.ProjectContext{first, second} {
+			setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(project), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+		}
+		commitUpdater.VerifyWasCalled(Never()).UpdateCombinedCount(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.SuccessCommitStatus), Eq(command.Plan), Any[models.ProjectCounts]())
+		return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+	})
+	planCommandRunner.Run(ctx, cmd)
+	Equals(t, 3, writes)
+	setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(third), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+}
+
+func TestPlanCommandRunner_ParallelProjectProgress(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("writeFailure=%t", fail), func(t *testing.T) {
+			RegisterMockTestingT(t)
+			storage, err := boltdb.New(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { storage.Close() })
+			database := &observingPlanDatabase{Database: storage, beforeWrite: func() {}}
+			if fail {
+				database.writeErr = errors.New("disk full")
+			}
+			setter := mocks.NewMockJobURLSetter()
+			messages := mocks.NewMockJobMessageSender()
+			setup(t, func(tc *TestConfig) {
+				tc.database = database
+				tc.parallelPoolSize = 2
+				tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+					return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+				}
+			})
+			ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+			cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+			first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true}
+			second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true}
+			When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second}, nil)
+
+			secondStarted := make(chan struct{})
+			releaseSecond := make(chan struct{})
+			firstPublished := make(chan struct{})
+			When(projectCommandRunner.Plan(Eq(first))).Then(func([]Param) ReturnValues {
+				<-secondStarted
+				return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+			})
+			When(projectCommandRunner.Plan(Eq(second))).Then(func([]Param) ReturnValues {
+				close(secondStarted)
+				<-releaseSecond
+				return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+			})
+			When(setter.SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())).Then(func([]Param) ReturnValues {
+				close(firstPublished)
+				return ReturnValues{nil}
+			})
+			writeStarted := make(chan struct{})
+			if fail {
+				database.beforeWrite = func() { close(writeStarted) }
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				planCommandRunner.Run(ctx, cmd)
+			}()
+			defer func() {
+				close(releaseSecond)
+				<-done
+				if fail {
+					setter.VerifyWasCalled(Never()).SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+					setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.FailedCommitStatus), Any[*command.ProjectCommandOutput]())
+					Assert(t, ctx.CommandHasErrors, "persistence failure must fail the command")
+				}
+			}()
+			checkpoint := firstPublished
+			if fail {
+				checkpoint = writeStarted
+			}
+			select {
+			case <-checkpoint:
+			case <-time.After(5 * time.Second):
+				t.Fatal("project A did not reach its checkpoint while project B was running")
+			}
+			stored, err := database.GetPullStatus(ctx.Pull)
+			Ok(t, err)
+			if fail {
+				require.Nil(t, stored)
+			} else {
+				require.NotNil(t, stored)
+				require.Len(t, stored.Projects, 1)
+				Equals(t, "projectA", stored.Projects[0].RepoRelDir)
+			}
+			commitUpdater.VerifyWasCalled(Never()).UpdateCombinedCount(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.SuccessCommitStatus), Eq(command.Plan), Any[models.ProjectCounts]())
+		})
+	}
+}
+
+func TestPlanCommandRunner_AutomergeKeepsCommandWidePersistence(t *testing.T) {
+	RegisterMockTestingT(t)
+	storage, err := boltdb.New(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { storage.Close() })
+	writes := 0
+	database := &observingPlanDatabase{Database: storage, beforeWrite: func() { writes++ }}
+	setter := mocks.NewMockJobURLSetter()
+	messages := mocks.NewMockJobMessageSender()
+	setup(t, func(tc *TestConfig) {
+		tc.database = database
+		tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+			return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+		}
+	})
+	ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+	cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+	first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log, AutomergeEnabled: true}
+	second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log, AutomergeEnabled: true}
+	When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second}, nil)
+	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+	When(projectCommandRunner.Plan(Eq(second))).Then(func([]Param) ReturnValues {
+		Equals(t, 0, writes)
+		setter.VerifyWasCalled(Never()).SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+		return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+	})
+	planCommandRunner.Run(ctx, cmd)
+	Equals(t, 1, writes)
+	setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+}
+
+func TestPlanCommandRunner_NewRevisionPreservesLaterProjectApprovals(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("writeFailure=%t", fail), func(t *testing.T) {
+			RegisterMockTestingT(t)
+			storage, err := boltdb.New(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { storage.Close() })
+			oldPull := testdata.Pull
+			oldPull.HeadCommit = "old-head"
+			pull := oldPull
+			pull.HeadCommit = "new-head"
+			approvals := []models.PolicySetApproval{{Approver: "reviewer", Hashes: []string{"policy-hash"}}}
+			_, err = storage.UpdatePullWithResults(oldPull, []command.ProjectResult{{
+				Command: command.PolicyCheck, RepoRelDir: "projectB", Workspace: "default",
+				ProjectCommandOutput: command.ProjectCommandOutput{PolicyCheckResults: &models.PolicyCheckResults{
+					PolicySetResults: []models.PolicySetResult{{PolicySetName: "policy", Approvals: approvals}},
+				}},
+			}})
+			Ok(t, err)
+
+			database := &observingPlanDatabase{Database: storage, beforeWrite: func() {}}
+			if fail {
+				database.writeErr = errors.New("disk full")
+			}
+			setup(t, func(tc *TestConfig) { tc.database = database })
+			ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+			cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+			first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log}
+			second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log}
+			When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second}, nil)
+			When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+			When(projectCommandRunner.Plan(Eq(second))).Then(func([]Param) ReturnValues {
+				require.Empty(t, database.writes)
+				return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+			})
+			planCommandRunner.Run(ctx, cmd)
+			require.Len(t, database.writes, 1)
+			require.Len(t, database.writes[0], 2)
+
+			stored, err := storage.GetPullStatus(pull)
+			Ok(t, err)
+			require.NotNil(t, stored)
+			wantHead := pull.HeadCommit
+			if fail {
+				wantHead = oldPull.HeadCommit
+			}
+			Equals(t, wantHead, stored.Pull.HeadCommit)
+			for _, project := range stored.Projects {
+				if project.RepoRelDir == "projectB" {
+					require.Len(t, project.PolicyStatus, 1)
+					Equals(t, approvals, project.PolicyStatus[0].Approvals)
+					return
+				}
+			}
+			t.Fatal("project B's policy approval disappeared")
+		})
+	}
+}
+
+// An abort ends the command after the current group, retaining its results.
+func TestPlanCommandRunner_AbortedParallelGroupPersistsPartialResults(t *testing.T) {
+	RegisterMockTestingT(t)
+	storage, err := boltdb.New(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { storage.Close() })
+	writes := 0
+	database := &observingPlanDatabase{Database: storage, beforeWrite: func() { writes++ }}
+	setter := mocks.NewMockJobURLSetter()
+	messages := mocks.NewMockJobMessageSender()
+	setup(t, func(tc *TestConfig) {
+		tc.database = database
+		tc.parallelPoolSize = 2
+		tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+			return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+		}
+	})
+	ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+	cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+	first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true, AbortOnExecutionOrderFail: true}
+	second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true, AbortOnExecutionOrderFail: true}
+	third := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectC", Workspace: "default", Log: ctx.Log, ParallelPlanEnabled: true, AbortOnExecutionOrderFail: true, ExecutionOrderGroup: 1}
+	When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second, third}, nil)
+	When(projectCommandRunner.Plan(Eq(first))).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+	When(projectCommandRunner.Plan(Eq(second))).ThenReturn(command.ProjectCommandOutput{Error: errors.New("bad plan")})
+	planCommandRunner.Run(ctx, cmd)
+	Equals(t, 3, writes)
+	Assert(t, ctx.CommandHasErrors, "the partial command must fail")
+	projectCommandRunner.VerifyWasCalled(Never()).Plan(Eq(third))
+	setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+	stored, err := database.GetPullStatus(ctx.Pull)
+	Ok(t, err)
+	require.NotNil(t, stored)
+	require.Len(t, stored.Projects, 2, "both completed project results must be persisted")
+}
+
+func TestPlanCommandRunner_LaterPlanFailureKeepsEarlierSuccess(t *testing.T) {
+	RegisterMockTestingT(t)
+	storage, err := boltdb.New(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { storage.Close() })
+	database := &observingPlanDatabase{Database: storage, beforeWrite: func() {}}
+	setter := mocks.NewMockJobURLSetter()
+	messages := mocks.NewMockJobMessageSender()
+	setup(t, func(tc *TestConfig) {
+		tc.database = database
+		tc.planRunnerWrapper = func(r events.ProjectCommandRunner) events.ProjectPlanCommandRunner {
+			return events.NewInstrumentedProjectCommandRunner(metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), &events.ProjectOutputWrapper{ProjectCommandRunner: r, JobURLSetter: setter, JobMessageSender: messages})
+		}
+	})
+	ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: testdata.Pull, HeadRepo: testdata.GithubRepo, Scope: metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"), Trigger: command.CommentTrigger}
+	cmd := &events.CommentCommand{Name: command.Plan, RepoRelDir: "projectA"}
+	first := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectA", Workspace: "default", Log: ctx.Log}
+	second := command.ProjectContext{CommandName: command.Plan, RepoRelDir: "projectB", Workspace: "default", Log: ctx.Log}
+	When(projectCommandBuilder.BuildPlanCommands(ctx, cmd)).ThenReturn([]command.ProjectContext{first, second}, nil)
+	When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
+	When(projectCommandRunner.Plan(Eq(second))).ThenReturn(command.ProjectCommandOutput{Error: errors.New("bad plan")})
+	planCommandRunner.Run(ctx, cmd)
+	Assert(t, ctx.CommandHasErrors, "later failure must fail command")
+	setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.SuccessCommitStatus), Any[*command.ProjectCommandOutput]())
+	setter.VerifyWasCalled(Never()).SetJobURLWithStatus(Eq(first), Eq(command.Plan), Eq(models.FailedCommitStatus), Any[*command.ProjectCommandOutput]())
+	setter.VerifyWasCalledOnce().SetJobURLWithStatus(Eq(second), Eq(command.Plan), Eq(models.FailedCommitStatus), Any[*command.ProjectCommandOutput]())
+	stored, err := database.GetPullStatus(ctx.Pull)
+	Ok(t, err)
+	require.NotNil(t, stored)
+	require.Len(t, stored.Projects, 2)
+	commitUpdater.VerifyWasCalledOnce().UpdateCombinedCount(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.FailedCommitStatus), Eq(command.Plan), Any[models.ProjectCounts]())
 }
 
 func TestPlanCommandRunner_PersistenceBeforePublication(t *testing.T) {

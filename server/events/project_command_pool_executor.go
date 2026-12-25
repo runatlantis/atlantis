@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -15,6 +16,7 @@ import (
 )
 
 type prjCmdRunnerFunc func(ctx command.ProjectContext) command.ProjectCommandOutput
+type projectCompletionFunc func(command.ProjectContext, command.ProjectResult) error
 
 func RunOneProjectCmd(
 	runnerFunc prjCmdRunnerFunc,
@@ -39,9 +41,12 @@ func runProjectCmdsParallel(
 	poolSize int,
 	cancellationTracker CancellationTracker,
 	pull models.PullRequest,
+	onProjectComplete ...projectCompletionFunc,
 ) command.Result {
 	var results []command.ProjectResult
 	mux := &sync.Mutex{}
+	var completionErr error
+	var completionFailed atomic.Bool
 
 	if poolSize <= 0 {
 		poolSize = len(cmds)
@@ -51,12 +56,19 @@ func runProjectCmdsParallel(
 	cancelledAt := -1
 
 	for i, pCmd := range cmds {
+		if completionFailed.Load() {
+			break
+		}
 		if cancellationTracker != nil && cancellationTracker.IsCancelled(pull) {
 			cancelledAt = i
 			break
 		}
 
 		pool <- struct{}{}
+		if completionFailed.Load() {
+			<-pool
+			break
+		}
 		wg.Add(1)
 
 		if cancellationTracker != nil && cancellationTracker.IsCancelled(pull) {
@@ -76,6 +88,14 @@ func runProjectCmdsParallel(
 			res := RunOneProjectCmd(runnerFunc, cmd)
 			mux.Lock()
 			results = append(results, res)
+			// Serialize checkpoints in result order. Other workers can
+			// continue running their plans while this result is published.
+			if len(onProjectComplete) > 0 && completionErr == nil {
+				completionErr = onProjectComplete[0](cmd, res)
+				if completionErr != nil {
+					completionFailed.Store(true)
+				}
+			}
 			mux.Unlock()
 		}
 
@@ -98,7 +118,7 @@ func runProjectCmdsParallel(
 		}
 	}
 
-	return command.Result{ProjectResults: results}
+	return command.Result{ProjectResults: results, Error: completionErr}
 }
 
 // RunProjectCmdsParallelInOrder runs up to poolSize cmds at once. A cmd starts
@@ -171,12 +191,18 @@ func errorProjectResult(cmd command.ProjectContext, err error) command.ProjectRe
 func runProjectCmds(
 	cmds []command.ProjectContext,
 	runnerFunc prjCmdRunnerFunc,
+	onProjectComplete ...projectCompletionFunc,
 ) command.Result {
 	var results []command.ProjectResult
 	for _, pCmd := range cmds {
 		res := RunOneProjectCmd(runnerFunc, pCmd)
 
 		results = append(results, res)
+		if len(onProjectComplete) > 0 {
+			if err := onProjectComplete[0](pCmd, res); err != nil {
+				return command.Result{ProjectResults: results, Error: err}
+			}
+		}
 	}
 	return command.Result{ProjectResults: results}
 }
@@ -228,6 +254,7 @@ func runProjectCmdsWithCancellationTracker(
 	parallelPoolSize int,
 	isParallel bool,
 	runnerFunc prjCmdRunnerFunc,
+	onProjectComplete ...projectCompletionFunc,
 ) command.Result {
 	if isParallel {
 		ctx.Log.Info("Running commands in parallel")
@@ -248,11 +275,14 @@ func runProjectCmdsWithCancellationTracker(
 
 		var groupResult command.Result
 		if isParallel && len(group) > 1 {
-			groupResult = runProjectCmdsParallel(group, runnerFunc, parallelPoolSize, cancellationTracker, ctx.Pull)
+			groupResult = runProjectCmdsParallel(group, runnerFunc, parallelPoolSize, cancellationTracker, ctx.Pull, onProjectComplete...)
 		} else {
-			groupResult = runProjectCmds(group, runnerFunc)
+			groupResult = runProjectCmds(group, runnerFunc, onProjectComplete...)
 		}
 		results = append(results, groupResult.ProjectResults...)
+		if groupResult.Error != nil {
+			return command.Result{ProjectResults: results, Error: groupResult.Error}
+		}
 
 		if groupResult.HasErrors() && group[0].AbortOnExecutionOrderFail && isParallel {
 			ctx.Log.Info("abort on execution order when failed")
