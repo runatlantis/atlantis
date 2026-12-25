@@ -203,9 +203,45 @@ For Jobs with allow_failure setting set to true, will be ignored. If the pipelin
 
 For per-project `atlantis apply` commands, Atlantis scopes GitLab's `mergeable` requirement to the project being applied when GitLab reports blocking commit statuses. Atlantis ignores blocking Atlantis plan statuses from other projects in the same merge request, but the project's own plan status and any non-Atlantis blocker still prevent the apply.
 
-#### Bitbucket.org (Bitbucket Cloud) and Bitbucket Server (Stash)
+#### Bitbucket Cloud (bitbucket.org)
 
-For Bitbucket, we just check if there is a conflict that is preventing a
+For Bitbucket Cloud, a pull request is mergeable if none of the checks returned by
+its [mergeability checks API](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/#api-repositories-workspace-repo-slug-pullrequests-pull-request-id-mergeability-checks-get)
+are blocking the merge. This covers conflicts, the merge checks configured in the repository
+(e.g. approvals, builds and unresolved tasks), custom merge checks and the merge queue.
+Failed checks that Bitbucket Cloud doesn't enforce are ignored. Atlantis itself doesn't need to be
+allowed to merge.
+
+::: warning Behavior change
+Previously, only conflicts were checked. Now, any check that is blocking the merge prevents the apply too,
+including the pull request being a draft.
+:::
+
+::: warning
+
+* Bitbucket Cloud counts the Atlantis commit statuses as builds. Atlantis ignores the failed
+  builds check if all the builds that are not successful are from `atlantis apply`, and the in
+  progress builds check if all the in progress builds are, so Bitbucket Cloud may still prevent
+  the merge until the apply succeeds.
+* Atlantis doesn't ignore the minimum successful builds check. If the repository requires so many
+  successful builds that the one from `atlantis apply` is needed to reach the minimum, the pull
+  request can't be mergeable before it's applied. Lower the minimum, so that it can be reached
+  without it.
+* If you run multiple Atlantis servers against the repository, use
+  [`--ignore-vcs-status-names`](server-configuration.md#ignore-vcs-status-names) so that they
+  don't prevent each other from applying.
+* Failed plans, policy checks and workflow hooks count as failed builds, even with
+  [`--fail-on-pre-workflow-hook-error`](server-configuration.md#fail-on-pre-workflow-hook-error)
+  off, and prevent the apply until they succeed again. For the same reason, avoid `mergeable` in
+  `plan_requirements` if the repository enforces the builds merge checks.
+* A pull request that is a draft or is already in the merge queue is not mergeable.
+* If Bitbucket Cloud can't determine whether there are conflicts, the pull request is not mergeable.
+
+:::
+
+#### Bitbucket Server
+
+For Bitbucket Server, we just check if there is a conflict that is preventing a
 merge. We don't check anything else because Bitbucket's API doesn't support it.
 
 If you need a specific check, please
