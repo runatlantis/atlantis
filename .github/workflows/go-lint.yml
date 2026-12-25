@@ -1,6 +1,10 @@
 name: linter
 
 on:
+  # Runs on main so the README lint badge reflects the main branch.
+  push:
+    branches:
+      - "main"
   merge_group:
   pull_request:
     types:
@@ -26,7 +30,7 @@ jobs:
   changes:
     outputs:
       should-run-linting: ${{ steps.changes.outputs.go == 'true' }}
-    if: github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
@@ -53,7 +57,7 @@ jobs:
       pull-requests: read
       # Allow write access to checks so the action can annotate code in the PR.
       checks: write
-    if: github.event.pull_request.draft == false && needs.changes.outputs.should-run-linting == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.changes.outputs.should-run-linting == 'true'
     name: Linting
     runs-on: ubuntu-26.04
     steps:
