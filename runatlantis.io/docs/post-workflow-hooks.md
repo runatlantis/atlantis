@@ -11,6 +11,19 @@ back to the PR as a comment.
 Post workflow hooks can only be specified in the Server-Side Repo Config under
 the `repos` key.
 
+If several `repos` entries match a pull request by `id` and, if set, `branch`,
+only the `post_workflow_hooks` of the last matching entry that sets the key run.
+Set it to an empty list to turn off post workflow hooks for a repository:
+
+```yaml
+repos:
+    - id: /.*/
+      post_workflow_hooks:
+        - run: ./post-hook.sh
+    - id: github.com/owner/repo-without-hooks
+      post_workflow_hooks: []
+```
+
 ## Atlantis Command Targeting
 
 By default, the workflow hook will run when any command is processed by Atlantis.
