@@ -4,6 +4,7 @@
 package gitlab
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1385,11 +1386,20 @@ func TestClient_PullIsMergeable_MultipleStatuses(t *testing.T) {
 	mergeableMRData := mustReadFile(t, "testdata/pipeline-success.json")
 	approvalsBlockedMRData := mustReadFile(t, "testdata/pipeline-remaining-approvals.json")
 
+	// An MR that GitLab refuses to merge because its head pipeline failed.
+	failedPipelineMRData := bytes.ReplaceAll(mustReadFile(t, "testdata/detailed-merge-status-ci-must-pass.json"),
+		[]byte(`"status": "success"`), []byte(`"status": "failed"`))
+	const headPipelineID = 488598
+	const otherPipelineID = 488599
+
 	type testStatus struct {
 		Name     string
 		Status   string // GitLab API status string: "success", "failed", "running", "pending"
 		Ref      string // GitLab API ref. Empty defaults to the MR's source_branch (mrSourceBranch) for backward compat.
 		EmptyRef bool   // When true, the status is serialised with an empty ref instead of defaulting.
+
+		// GitLab API pipeline_id. Zero stands for GitLab before 16.3, which doesn't return it.
+		PipelineID int
 	}
 
 	// pipeline-success.json: iid=13, source_branch="patch-1-merger".
@@ -1403,6 +1413,9 @@ func TestClient_PullIsMergeable_MultipleStatuses(t *testing.T) {
 		mrData        []byte
 		statuses      []testStatus
 		expState      models.MergeableStatus
+
+		// When true, the project doesn't have "Pipelines must succeed" on.
+		pipelinesOptional bool
 	}{
 		{
 			description:   "skippable Atlantis status types are skipped",
@@ -1729,6 +1742,100 @@ func TestClient_PullIsMergeable_MultipleStatuses(t *testing.T) {
 				IsMergeable: true,
 			},
 		},
+		{
+			// A CI configuration error: the pipeline has no jobs and GitLab refuses to add statuses to it.
+			description:   "failed head pipeline without any status blocks",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			expState: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Head pipeline 488598 has status failed",
+			},
+		},
+		{
+			description:   "failed head pipeline is not explained by Atlantis statuses on another pipeline",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			statuses: []testStatus{
+				{Name: fmt.Sprintf("%s/plan: other-project", vcsStatusName), Status: "failed", PipelineID: otherPipelineID},
+				{Name: fmt.Sprintf("%s/apply", vcsStatusName), Status: "failed", PipelineID: otherPipelineID},
+			},
+			// No BlockingStatuses, so that the per-project plan exemption can't lift the block.
+			expState: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Head pipeline 488598 has status failed",
+			},
+		},
+		{
+			description:   "failed head pipeline is not explained by successful statuses",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			statuses: []testStatus{
+				{Name: "ci/build", Status: "success", PipelineID: headPipelineID},
+				{Name: fmt.Sprintf("%s/plan", vcsStatusName), Status: "success", PipelineID: headPipelineID},
+			},
+			expState: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Head pipeline 488598 has status failed",
+			},
+		},
+		{
+			description:   "failed head pipeline explained by the failed Atlantis apply can be re-applied",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			statuses: []testStatus{
+				{Name: "ci/build", Status: "success", PipelineID: headPipelineID},
+				{Name: fmt.Sprintf("%s/plan", vcsStatusName), Status: "success", PipelineID: headPipelineID},
+				{Name: fmt.Sprintf("%s/apply", vcsStatusName), Status: "failed", PipelineID: headPipelineID},
+			},
+			expState: models.MergeableStatus{
+				IsMergeable: true,
+			},
+		},
+		{
+			description:   "failed head pipeline with a pending Atlantis apply can be re-applied",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			statuses: []testStatus{
+				{Name: fmt.Sprintf("%s/apply", vcsStatusName), Status: "pending", PipelineID: headPipelineID},
+			},
+			expState: models.MergeableStatus{
+				IsMergeable: true,
+			},
+		},
+		{
+			description:   "failed head pipeline and failed Atlantis apply without a pipeline ID can be re-applied",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			statuses: []testStatus{
+				{Name: fmt.Sprintf("%s/apply", vcsStatusName), Status: "failed"},
+			},
+			expState: models.MergeableStatus{
+				IsMergeable: true,
+			},
+		},
+		{
+			description:   "failed head pipeline explained by another project's plan keeps its blocking statuses",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			statuses: []testStatus{
+				{Name: fmt.Sprintf("%s/plan: other-project", vcsStatusName), Status: "failed", PipelineID: headPipelineID},
+			},
+			expState: models.MergeableStatus{
+				IsMergeable:      false,
+				Reason:           fmt.Sprintf("Pipeline %s/plan: other-project has status failed", vcsStatusName),
+				BlockingStatuses: []string{fmt.Sprintf("%s/plan: other-project", vcsStatusName)},
+			},
+		},
+		{
+			description:   "failed head pipeline is ignored when pipelines don't have to succeed",
+			vcsStatusName: vcsStatusName,
+			mrData:        failedPipelineMRData,
+			expState: models.MergeableStatus{
+				IsMergeable: true,
+			},
+			pipelinesOptional: true,
+		},
 	}
 
 	gitlabVersions := []string{"15.8.3-ee", "15.6.0-ee", "15.3.2-ce"}
@@ -1748,10 +1855,16 @@ func TestClient_PullIsMergeable_MultipleStatuses(t *testing.T) {
 						ref = mrSourceBranch
 					}
 					statusEntries = append(statusEntries, fmt.Sprintf(
-						`{"id":%d,"sha":"67cb91d3f6198189f433c045154a885784ba6977","ref":"%s","status":"%s","name":"%s","target_url":null,"description":"test","created_at":"2018-12-12T18:31:57.957Z","started_at":null,"finished_at":"2018-12-12T18:31:58.480Z","allow_failure":false,"coverage":null,"author":{"id":1755902,"username":"lkysow","name":"LukeKysow","state":"active","avatar_url":"https://secure.gravatar.com/avatar/25fd57e71590fe28736624ff24d41c5f?s=80&d=identicon","web_url":"https://gitlab.com/lkysow"}}`,
-						133702594+i, ref, s.Status, s.Name))
+						`{"id":%d,"sha":"67cb91d3f6198189f433c045154a885784ba6977","ref":"%s","status":"%s","name":"%s","target_url":null,"description":"test","created_at":"2018-12-12T18:31:57.957Z","started_at":null,"finished_at":"2018-12-12T18:31:58.480Z","allow_failure":false,"coverage":null,"pipeline_id":%d,"author":{"id":1755902,"username":"lkysow","name":"LukeKysow","state":"active","avatar_url":"https://secure.gravatar.com/avatar/25fd57e71590fe28736624ff24d41c5f?s=80&d=identicon","web_url":"https://gitlab.com/lkysow"}}`,
+						133702594+i, ref, s.Status, s.Name, s.PipelineID))
 				}
 				statusesJSON := "[" + strings.Join(statusEntries, ",") + "]"
+
+				projectData := projectSuccess
+				if c.pipelinesOptional {
+					projectData = bytes.Replace(projectSuccess,
+						[]byte(`"only_allow_merge_if_pipeline_succeeds": true`), []byte(`"only_allow_merge_if_pipeline_succeeds": false`), 1)
+				}
 
 				testServer := httptest.NewServer(
 					http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1765,7 +1878,7 @@ func TestClient_PullIsMergeable_MultipleStatuses(t *testing.T) {
 
 						case r.RequestURI == fmt.Sprintf("/api/v4/projects/%v", projectID):
 							w.WriteHeader(http.StatusOK)
-							w.Write(projectSuccess) // nolint: errcheck
+							w.Write(projectData) // nolint: errcheck
 
 						case r.URL.Path == fmt.Sprintf("/api/v4/projects/%v/repository/commits/67cb91d3f6198189f433c045154a885784ba6977/statuses", projectID):
 							w.WriteHeader(http.StatusOK)

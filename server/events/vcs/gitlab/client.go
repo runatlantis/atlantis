@@ -441,6 +441,11 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	// See DefaultCommandRequirementHandler.
 	blockingStatusState := make(map[string]string)
 	var blockingStatuses []string
+	// isMergeable accepts ci_must_pass so that a head pipeline that failed only on
+	// Atlantis' own apply status doesn't prevent a new apply. That holds only if a
+	// status in the pipeline explains the failure: a pipeline that failed on a CI
+	// configuration error has no statuses, and GitLab refuses to merge it.
+	unexplainedPipelineFailure := project.OnlyAllowMergeIfPipelineSucceeds && mr.HeadPipeline != nil && mr.HeadPipeline.Status == "failed"
 	for _, status := range statuses {
 		if status.Ref != "" {
 			if hasMRRefStatus {
@@ -450,6 +455,12 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 			} else if status.Ref != mr.SourceBranch {
 				continue
 			}
+		}
+		// GitLab before 16.3 doesn't return a status' pipeline ID, so it can't be
+		// matched there and any unsuccessful status counts as the explanation.
+		if unexplainedPipelineFailure && !status.AllowFailure && status.Status != "success" &&
+			(status.PipelineID == mr.HeadPipeline.ID || status.PipelineID == 0) {
+			unexplainedPipelineFailure = false
 		}
 		// Ignore Atlantis-owned commit statuses that can self-block apply.
 		// Keep plan statuses in this check: a later failed or running specific
@@ -480,7 +491,12 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 		logger.Debug("Merge request is not mergeable")
 		return res, nil
 	}
-	if len(blockingStatuses) > 0 {
+	if unexplainedPipelineFailure {
+		res = models.MergeableStatus{
+			IsMergeable: false,
+			Reason:      fmt.Sprintf("Head pipeline %d has status %s", mr.HeadPipeline.ID, mr.HeadPipeline.Status),
+		}
+	} else if len(blockingStatuses) > 0 {
 		// Sort so the reported Reason and the BlockingStatuses slice are
 		// deterministic, independent of the order GitLab returns statuses in.
 		sort.Strings(blockingStatuses)

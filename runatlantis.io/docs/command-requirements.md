@@ -197,7 +197,7 @@ For GitLab, a merge request will be merged if all the following are true:
 * All necessary approvers have approved the pull request
 * Is not behind the branch it's merging into, if the project's [Merge Methods](https://docs.gitlab.com/user/project/merge_requests/methods/) are "Fast-forward merge" or "Merge commit with semi-linear history"
 
-For pipelines, if the project requires that pipelines must succeed, all builds except the apply command status will be checked.
+For pipelines, if the project requires that pipelines must succeed, all builds except the apply command status will be checked. If the latest pipeline failed and none of its builds explains why, for example because of a CI configuration error, the merge request is not mergeable.
 
 For Jobs with allow_failure setting set to true, will be ignored. If the pipeline has been skipped and the project allows merging, it will be marked as mergeable.
 
