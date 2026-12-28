@@ -203,6 +203,17 @@ For Jobs with allow_failure setting set to true, will be ignored. If the pipelin
 
 For per-project `atlantis apply` commands, Atlantis scopes GitLab's `mergeable` requirement to the project being applied when GitLab reports blocking commit statuses. Atlantis ignores blocking Atlantis plan statuses from other projects in the same merge request, but the project's own plan status and any non-Atlantis blocker still prevent the apply.
 
+When Atlantis refuses a command because the merge request is not mergeable, the error includes the reason. Atlantis blocks the command when:
+
+* Discussions that must be resolved are still open (`Blocking discussions unresolved`)
+* The merge request is a draft (`Work in progress`)
+* The head pipeline was skipped and the project does not allow merging on a skipped pipeline (`Pipeline was skipped`)
+* GitLab's [`detailed_merge_status`](https://docs.gitlab.com/api/merge_requests/#merge-status) is anything other than `mergeable`, `ci_still_running` or `ci_must_pass`. The error shows the value, for example `Pull request must be mergeable before running apply (Merge status is requested_changes).`
+
+Statuses that commonly block are `not_approved`, `requested_changes` (a reviewer, including a review bot, requested changes), `discussions_not_resolved`, `draft_status`, `need_rebase`, `conflict` and `status_checks_must_pass`. Resolve the condition in GitLab and run the command again. `ci_still_running` and `ci_must_pass` do not block on their own. Pipelines are covered by the pipeline check described above.
+
+`detailed_merge_status` requires GitLab 15.6 or later. On older versions Atlantis uses the legacy `merge_status` field and only accepts `can_be_merged`.
+
 #### Bitbucket.org (Bitbucket Cloud) and Bitbucket Server (Stash)
 
 For Bitbucket, we just check if there is a conflict that is preventing a
