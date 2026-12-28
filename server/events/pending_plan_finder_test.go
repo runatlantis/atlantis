@@ -228,6 +228,28 @@ func TestPendingPlanFinder_Find(t *testing.T) {
 			},
 		},
 		{
+			"nested .terragrunt-cache",
+			map[string]any{
+				"default": map[string]any{
+					"dir1": map[string]any{
+						".terragrunt-cache": map[string]any{
+							"hash": map[string]any{
+								"default.tfplan": nil,
+							},
+						},
+						"default.tfplan": nil,
+					},
+				},
+			},
+			[]events.PendingPlan{
+				{
+					RepoDir:    "???/default",
+					RepoRelDir: "dir1",
+					Workspace:  "default",
+				},
+			},
+		},
+		{
 			".terragrunt-cache",
 			map[string]any{
 				"default": map[string]any{
