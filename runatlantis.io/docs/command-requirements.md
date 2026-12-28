@@ -275,6 +275,11 @@ if there are no changes to the source branch. `undiverged` enforces that Atlanti
 with remote so that the state of the source during the `apply` is identical to that if you were to merge the PR at that
 time. In the case of a transient error, Atlantis assumes divergence for safety and errors.
 
+With [durable storage](experiments.md#saved-plans), apply checks each saved plan
+against the base commit used for that plan. Rebuilding a checkout or replanning
+another project does not reset this comparison. If Git cannot find the recorded
+commit, run a new plan.
+
 When a project has `autoplan.when_modified` patterns configured, the `undiverged` requirement automatically uses those
 patterns to perform a **targeted** divergence check. Instead of failing when **any** file on the base branch has changed,
 it only fails when files matching the project's `when_modified` patterns have changed. This is especially useful in

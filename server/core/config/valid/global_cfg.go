@@ -178,6 +178,18 @@ var DefaultApplyStage = Stage{
 	},
 }
 
+// DefaultDurableApplyStage is the default apply stage with durable storage.
+var DefaultDurableApplyStage = Stage{
+	Steps: []Step{
+		{
+			StepName: "init",
+		},
+		{
+			StepName: "apply",
+		},
+	},
+}
+
 // DefaultPolicyCheckStage is the Atlantis default policy check stage.
 var DefaultPolicyCheckStage = Stage{
 	Steps: []Step{
@@ -239,6 +251,7 @@ type GlobalCfgArgs struct {
 	// on the repo side
 	AllowAllRepoSettings bool
 	PolicyCheckEnabled   bool
+	DurableStorage       bool
 	PreWorkflowHooks     []*WorkflowHook
 	PostWorkflowHooks    []*WorkflowHook
 }
@@ -254,6 +267,9 @@ func NewGlobalCfgFromArgs(args GlobalCfgArgs) GlobalCfg {
 		StateList:   DefaultStateListStage,
 		StateShow:   DefaultStateShowStage,
 		StateRm:     DefaultStateRmStage,
+	}
+	if args.DurableStorage {
+		defaultWorkflow.Apply = DefaultDurableApplyStage
 	}
 	// Must construct slices here instead of using a `var` declaration because
 	// we treat nil slices differently.

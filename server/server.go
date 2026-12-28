@@ -51,6 +51,7 @@ import (
 	events_controllers "github.com/runatlantis/atlantis/server/controllers/events"
 	"github.com/runatlantis/atlantis/server/controllers/web_templates"
 	"github.com/runatlantis/atlantis/server/controllers/websocket"
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/runtime"
 	"github.com/runatlantis/atlantis/server/core/runtime/policy"
@@ -228,6 +229,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	globalCfg := valid.NewGlobalCfgFromArgs(
 		valid.GlobalCfgArgs{
 			PolicyCheckEnabled: userConfig.EnablePolicyChecksFlag,
+			DurableStorage:     userConfig.Storage != nil,
 		})
 	if userConfig.RepoConfig != "" {
 		globalCfg, err = parserValidator.ParseGlobalCfg(userConfig.RepoConfig, globalCfg)
@@ -756,7 +758,12 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		Router:              router,
 	}
 	var planStore runtime.PlanStore
-	if userConfig.EnableExternalStores {
+	var durablePlans *artifacts.PlanService
+	if durableStore != nil {
+		// Steps use local files. Durable plans are saved around them.
+		planStore = &runtime.LocalPlanStore{}
+		durablePlans = &artifacts.PlanService{Records: durableStore}
+	} else if userConfig.EnableExternalStores {
 		psCfg := globalCfg.ExternalStores.PlanStore
 		if psCfg.Type == "" {
 			return nil, fmt.Errorf("--enable-external-stores is set but no external_stores.plan_store.type is configured in the server-side repo config")
@@ -790,6 +797,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 	}
 
 	deleteLockCommand.PlanStore = planStore
+	deleteLockCommand.DurablePlans = durablePlans
 
 	pullClosedWorker := &events.PullClosedExecutor{
 		Execution: execution, Locker: lockingClient, WorkingDir: workingDir, Database: database,
@@ -827,6 +835,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		statsScope,
 		terraformClient,
 		planStore,
+		durablePlans,
 		userConfig.SharePlanDir,
 	)
 
@@ -881,6 +890,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			TerraformExecutor:     terraformClient,
 			DefaultTFDistribution: defaultTfDistribution,
 			DefaultTFVersion:      defaultTfVersion,
+			KeepLockOnApply:       durableStore != nil,
 		},
 		PlanStepRunner:        runtime.NewPlanStepRunner(terraformClient, defaultTfDistribution, defaultTfVersion, commitStatusUpdater, terraformClient, planStore),
 		ShowStepRunner:        showStepRunner,
@@ -918,6 +928,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		CancellationTracker:       cancellationTracker,
 		ApplyPlanValidator:        &events.DefaultApplyPlanValidator{PullStatusFetcher: database, LivePullHeadFetcher: livePullHeadFetcher},
 		PlanStore:                 planStore,
+		DurablePlans:              durablePlans,
 	}
 
 	dbUpdater := &events.DBUpdater{
@@ -986,6 +997,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 		pullReqStatusFetcher,
 		userConfig.PendingApplyStatus,
 	)
+	planCommandRunner.DurablePlans = durablePlans
 
 	applyCommandRunner := events.NewApplyCommandRunner(
 		vcsClient,

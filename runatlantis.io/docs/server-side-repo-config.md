@@ -604,6 +604,17 @@ workflows:
 
 This gets merged with whatever config you write.
 If you set a workflow with the key `default`, it will override this.
+
+With [durable storage](experiments.md#durable-storage), the default apply stage
+runs `init` first, so a saved plan can be applied in a new checkout:
+
+```yaml
+    apply:
+      steps:
+        - init
+        - apply
+```
+
 :::
 
 ### Repo

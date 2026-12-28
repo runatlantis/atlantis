@@ -133,6 +133,9 @@ func (s *Store) locks(where func(*gorm.DB) *gorm.DB, remove bool, executionID st
 					Update("status", models.DiscardedPlanStatus).Error; err != nil {
 					return err
 				}
+				if err := projectPlanArtifact(tx, lock.Pull.BaseRepo, lock.Pull.Num, lock.Project, lock.Workspace).Delete(&planArtifact{}).Error; err != nil {
+					return err
+				}
 			}
 			for _, held := range result {
 				deleted := tx.Where("project_id IN (?) AND pull_id IN (?)", projectIDs(tx, held.Pull.BaseRepo, held.Project, held.Workspace), pullIDs(tx, held.Pull.BaseRepo, held.Pull.Num)).Delete(&lock{})

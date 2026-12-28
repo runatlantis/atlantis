@@ -71,6 +71,13 @@ func (a *ApplyStepRunner) Run(ctx command.ProjectContext, extraArgs []string, pa
 		tfVersion = ctx.TerraformVersion
 	}
 
+	if ctx.ArtifactsDir != "" && ctx.BuiltInPlan && ctx.Workspace != defaultWorkspace {
+		selector := workspaceStepRunnerDelegate{terraformExecutor: a.TerraformExecutor, selectOnly: true}
+		if err := selector.switchWorkspace(ctx, path, tfDistribution, tfVersion, envs); err != nil {
+			return "", err
+		}
+	}
+
 	// TODO: Leverage PlanTypeStepRunnerDelegate here
 	if IsRemotePlan(contents) {
 		args := append(append([]string{"apply", "-input=false", "-no-color"}, extraArgs...), ctx.CommentArgs...)

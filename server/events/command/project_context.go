@@ -5,6 +5,7 @@ package command
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -97,7 +98,7 @@ type ProjectContext struct {
 	// CurrentProjectPlanStatus is the status of the current project prior to this command.
 	ProjectPlanStatus models.ProjectPlanStatus
 	// ExpectedPlanHash is the SHA-256 hash of the plan file apply will use.
-	// The runner sets it after PlanStore.Load. A later change fails apply.
+	// The runner sets it after restoring the plan. A later change fails apply.
 	ExpectedPlanHash string
 	// RequiresAtlantisManagedPlanFile is true when this project's workflow uses
 	// the built-in plan or apply step, meaning Atlantis owns the convention plan
@@ -161,6 +162,12 @@ type ProjectContext struct {
 	RepoConfigFile string
 	// UUID for atlantis logs
 	JobID string
+	// PlanBaseCommit is the base parent of the merge used for this project's plan.
+	PlanBaseCommit string
+	// BuiltInPlan indicates that Atlantis selected the workspace during plan.
+	BuiltInPlan bool
+	// ArtifactsDir is shared by the producing plan and its consumers.
+	ArtifactsDir string
 	// The index of order group. Before planning/applying it will use to sort projects. Default is 0.
 	ExecutionOrderGroup int
 	// If plans/applies should be aborted if any prior plan/apply fails
@@ -231,13 +238,16 @@ func (p ProjectContext) ProjectID() string {
 	return fmt.Sprintf("%s/%s", p.RepoRelDir, p.Workspace)
 }
 
-// GetShowResultFileName returns the filename (not the path) to store the tf show result
-func (p ProjectContext) GetShowResultFileName() string {
-	if p.ProjectName == "" {
-		return fmt.Sprintf("%s.json", p.Workspace)
+// GetShowResultFilePath returns the path to the JSON plan used by policy checks.
+func (p ProjectContext) GetShowResultFilePath(projectPath string) string {
+	if p.ArtifactsDir != "" {
+		projectPath = p.ArtifactsDir
 	}
-	projName := strings.ReplaceAll(p.ProjectName, "/", planfileSlashReplace)
-	return fmt.Sprintf("%s-%s.json", projName, p.Workspace)
+	name := p.Workspace + ".json"
+	if p.ProjectName != "" {
+		name = strings.ReplaceAll(p.ProjectName, "/", planfileSlashReplace) + "-" + name
+	}
+	return filepath.Join(projectPath, name)
 }
 
 // GetPolicyCheckResultFileName returns the filename (not the path) to store the result from conftest_client.

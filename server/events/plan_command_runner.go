@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/runtime"
@@ -107,6 +108,8 @@ type PlanCommandRunner struct {
 	pullReqStatusFetcher  vcs.PullReqStatusFetcher
 	SilencePRComments     []string
 	PendingApplyStatus    bool
+	// DurablePlans is set only with durable storage.
+	DurablePlans *artifacts.PlanService
 }
 
 func (p *PlanCommandRunner) runAutoplan(ctx *command.Context) {
@@ -488,6 +491,29 @@ func (p *PlanCommandRunner) deletePlansAndPendingPlanLocks(ctx *command.Context)
 }
 
 func (p *PlanCommandRunner) deletePlansWithPostDelete(ctx *command.Context, postDelete func(*command.Context, []PendingPlan) error) ([]PendingPlan, error) {
+	if p.DurablePlans != nil {
+		records := p.DurablePlans.Records
+		saved, err := records.PendingPlanArtifacts(ctx.Pull.BaseRepo, ctx.Pull.Num, nil)
+		if err != nil {
+			return nil, fmt.Errorf("listing saved plans: %w", err)
+		}
+		repo := ctx.Pull.BaseRepo
+		repo.Execution = ctx.Pull.Execution
+		if err := records.DiscardPlansForReplan(repo, ctx.Pull.Num); err != nil {
+			return nil, fmt.Errorf("discarding saved plans: %w", err)
+		}
+		plans := make([]PendingPlan, 0, len(saved))
+		for _, artifact := range saved {
+			if err := p.workingDir.DeletePlan(ctx.Log, repo, ctx.Pull, artifact.Workspace, artifact.Directory, artifact.ProjectName); err != nil {
+				return nil, fmt.Errorf("deleting plan artifacts: %w", err)
+			}
+			plans = append(plans, PendingPlan{RepoRelDir: artifact.Directory, Workspace: artifact.Workspace, ProjectName: artifact.ProjectName})
+		}
+		if postDelete != nil {
+			return plans, postDelete(ctx, plans)
+		}
+		return plans, nil
+	}
 	pullDir, err := p.workingDir.GetPullDir(ctx.Pull.BaseRepo, ctx.Pull)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

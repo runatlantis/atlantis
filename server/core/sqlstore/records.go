@@ -45,6 +45,7 @@ type job struct {
 	ExecutionID          string
 	RepositoryID, PullID string
 	ProjectID            *string
+	PlanJobID            *string
 	Command, SubCommand  string
 	Arguments            []string `gorm:"serializer:json"`
 	Steps, Issuer        string

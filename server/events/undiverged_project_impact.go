@@ -93,7 +93,7 @@ func (r *undivergedProjectImpactResolver) hasUndivergedImpact(
 	if fromPullHead {
 		divergedFiles, err = workingDir.GetDivergedFilesFromPullHead(ctx.Log, repoDir, ctx.Pull)
 	} else {
-		divergedFiles, err = workingDir.GetDivergedFiles(ctx.Log, repoDir, ctx.Pull)
+		divergedFiles, err = workingDir.GetDivergedFiles(ctx.Log, repoDir, ctx.Pull, ctx.PlanBaseCommit)
 	}
 	if err != nil {
 		return true, false, err

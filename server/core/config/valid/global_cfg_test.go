@@ -160,6 +160,11 @@ func TestNewGlobalCfg(t *testing.T) {
 	}
 }
 
+func TestNewGlobalCfg_DurableStorageApplyStage(t *testing.T) {
+	Equals(t, valid.DefaultApplyStage, valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{}).Repos[0].Workflow.Apply)
+	Equals(t, valid.DefaultDurableApplyStage, valid.NewGlobalCfgFromArgs(valid.GlobalCfgArgs{DurableStorage: true}).Repos[0].Workflow.Apply)
+}
+
 func TestGlobalCfg_ValidateRepoCfg(t *testing.T) {
 	cases := map[string]struct {
 		gCfg   valid.GlobalCfg

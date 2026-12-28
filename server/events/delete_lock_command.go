@@ -9,6 +9,7 @@ import (
 
 	"github.com/runatlantis/atlantis/server/events/command"
 
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
 	"github.com/runatlantis/atlantis/server/core/planstore"
@@ -34,6 +35,8 @@ type DefaultDeleteLockCommand struct {
 	WorkingDirLocker WorkingDirLocker
 	Database         db.Database
 	PlanStore        planstore.PlanStore
+	// DurablePlans is set only with durable storage.
+	DurablePlans *artifacts.PlanService
 }
 
 // DeleteLock handles deleting the lock at id
@@ -96,8 +99,21 @@ func (l *DefaultDeleteLockCommand) DeleteLock(logger logging.SimpleLogging, id s
 func (l *DefaultDeleteLockCommand) DeleteLocksByPull(logger logging.SimpleLogging, repo models.Repo, pullNum int) (int, error) {
 	if l.Execution != nil {
 		pull := models.PullRequest{Num: pullNum, BaseRepo: repo, Execution: repo.Execution}
+		var plans []artifacts.PlanArtifact
+		if l.DurablePlans != nil {
+			var err error
+			plans, err = l.DurablePlans.Records.PendingPlanArtifacts(repo, pullNum, nil)
+			if err != nil {
+				return 0, fmt.Errorf("listing saved plans: %w", err)
+			}
+		}
 		if err := l.Execution.Store.DiscardPlans(pull); err != nil {
 			return 0, fmt.Errorf("discarding plans: %w", err)
+		}
+		for _, plan := range plans {
+			if err := l.WorkingDir.DeletePlan(logger, repo, pull, plan.Workspace, plan.Directory, plan.ProjectName); err != nil {
+				return 0, fmt.Errorf("deleting plan artifacts: %w", err)
+			}
 		}
 	}
 	if l.DeleteSavedPlans != nil {

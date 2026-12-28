@@ -470,3 +470,37 @@ func initRepo(t *testing.T) string {
 	runCmd(t, repoDir, "git", "branch", "branch")
 	return repoDir
 }
+
+func TestRun_InitDuringApplyKeepsLockFile(t *testing.T) {
+	repoDir := initRepo(t)
+	lockFilePath := filepath.Join(repoDir, ".terraform.lock.hcl")
+	Ok(t, os.WriteFile(lockFilePath, nil, 0o600))
+
+	RegisterMockTestingT(t)
+	terraform := tfclientmocks.NewMockClient()
+	tfDistribution := tf.NewDistributionTerraformWithDownloader(mocks.NewMockDownloader())
+	tfVersion, _ := version.NewVersion("0.14.0")
+	iso := runtime.InitStepRunner{
+		TerraformExecutor:     terraform,
+		DefaultTFDistribution: tfDistribution,
+		DefaultTFVersion:      tfVersion,
+		KeepLockOnApply:       true,
+	}
+	When(terraform.RunCommandWithVersion(Any[command.ProjectContext](), Any[string](), Any[[]string](), Any[map[string]string](), Any[tf.Distribution](), Any[*version.Version](), Any[string]())).
+		ThenReturn("output", nil)
+
+	ctx := command.ProjectContext{
+		CommandName:    command.Apply,
+		Workspace:      "workspace",
+		RepoRelDir:     ".",
+		Log:            logging.NewNoopLogger(t),
+		ExpandableArgs: []string{"-backend=false"},
+	}
+	_, err := iso.Run(ctx, []string{"-backend=false"}, repoDir, nil)
+	Ok(t, err)
+
+	_, err = os.Stat(lockFilePath)
+	Ok(t, err)
+	expectedArgs := []string{"init", "-input=false", "-backend=false"}
+	terraform.VerifyWasCalledOnce().RunCommandWithVersion(ctx, repoDir, expectedArgs, map[string]string(nil), tfDistribution, tfVersion, "workspace")
+}

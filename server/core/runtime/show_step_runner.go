@@ -41,7 +41,7 @@ func (p *showStepRunner) Run(ctx command.ProjectContext, _ []string, path string
 	}
 
 	planFile := GetPlanFilePath(ctx, path)
-	showResultFile := filepath.Join(path, ctx.GetShowResultFileName())
+	showResultFile := ctx.GetShowResultFilePath(path)
 
 	output, err := p.terraformExecutor.RunCommandWithVersion(
 		ctx,

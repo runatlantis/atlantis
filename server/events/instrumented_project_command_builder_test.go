@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/runatlantis/atlantis/server/events/command"
+	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/metrics"
 	tally "github.com/uber-go/tally/v4"
@@ -60,6 +61,10 @@ func (f fakeInstrumentedProjectCommandBuilder) BuildPlanCommands(ctx *command.Co
 
 func (f fakeInstrumentedProjectCommandBuilder) BuildApplyCommands(ctx *command.Context, comment *CommentCommand) ([]command.ProjectContext, error) {
 	return nil, f.err
+}
+
+func (f fakeInstrumentedProjectCommandBuilder) CheckAutomergeCoverage(*command.Context, models.PullStatus) error {
+	return nil
 }
 
 func (f fakeInstrumentedProjectCommandBuilder) BuildApprovePoliciesCommands(ctx *command.Context, comment *CommentCommand) ([]command.ProjectContext, error) {

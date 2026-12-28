@@ -61,6 +61,10 @@ func (b staticApplyCommandBuilder) BuildApplyCommands(*command.Context, *Comment
 	return b.commands, nil
 }
 
+func (b staticApplyCommandBuilder) CheckAutomergeCoverage(*command.Context, models.PullStatus) error {
+	return nil
+}
+
 func (staticApplyCommandBuilder) ShouldIgnoreTargetedDir(*command.Context, *CommentCommand) bool {
 	return false
 }

@@ -145,7 +145,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedFailsForImpactedConf
 	repoDir := configuredProjectRepo(t)
 	resolver := newTestUndivergedProjectImpactResolver("**/*.tf", defaultAutoplanFileList, "auto")
 	workingDir := NewMockWorkingDir()
-	When(workingDir.GetDivergedFiles(Any[logging.SimpleLogging](), Any[string](), Any[models.PullRequest]())).ThenReturn([]string{"modules/database/main.tf"}, nil)
+	When(workingDir.GetDivergedFiles(Any[logging.SimpleLogging](), Any[string](), Any[models.PullRequest](), Eq("plan-base"))).ThenReturn([]string{"modules/database/main.tf"}, nil)
 
 	handler := &DefaultCommandRequirementHandler{
 		WorkingDir:            workingDir,
@@ -153,6 +153,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedFailsForImpactedConf
 	}
 
 	ctx := newTestUndivergedProjectContext(t, "project1")
+	ctx.PlanBaseCommit = "plan-base"
 	ctx.ApplyRequirements = []string{raw.UnDivergedRequirement}
 	ctx.AutoplanWhenModified = raw.DefaultAutoPlanWhenModified()
 
@@ -167,7 +168,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedPassesForUnrelatedCo
 	repoDir := configuredProjectRepo(t)
 	resolver := newTestUndivergedProjectImpactResolver("**/*.tf", defaultAutoplanFileList, "auto")
 	workingDir := NewMockWorkingDir()
-	When(workingDir.GetDivergedFiles(Any[logging.SimpleLogging](), Any[string](), Any[models.PullRequest]())).ThenReturn([]string{"project2/main.tf"}, nil)
+	When(workingDir.GetDivergedFiles(Any[logging.SimpleLogging](), Any[string](), Any[models.PullRequest](), Eq(""))).ThenReturn([]string{"project2/main.tf"}, nil)
 
 	handler := &DefaultCommandRequirementHandler{
 		WorkingDir:            workingDir,
@@ -190,7 +191,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedSkipsImpactResolutio
 	writeTestFile(t, filepath.Join(repoDir, "project1", "main.tf"), "invalid terraform")
 	resolver := newTestUndivergedProjectImpactResolver("**/*.tf", defaultAutoplanFileList, "auto")
 	workingDir := NewMockWorkingDir()
-	When(workingDir.GetDivergedFiles(Any[logging.SimpleLogging](), Any[string](), Any[models.PullRequest]())).ThenReturn([]string{}, nil)
+	When(workingDir.GetDivergedFiles(Any[logging.SimpleLogging](), Any[string](), Any[models.PullRequest](), Eq(""))).ThenReturn([]string{}, nil)
 
 	handler := &DefaultCommandRequirementHandler{
 		WorkingDir:            workingDir,
@@ -212,7 +213,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedFallsBackWhenGenerat
 	repoDir := autoDiscoveredRepo(t)
 	resolver := newTestUndivergedProjectImpactResolver("**/*.tf", defaultAutoplanFileList, "auto")
 	workingDir := NewMockWorkingDir()
-	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string{"generated-only/**"}), Any[models.PullRequest]())).ThenReturn(true)
+	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string{"generated-only/**"}), Any[models.PullRequest](), Eq("plan-base"))).ThenReturn(true)
 
 	handler := &DefaultCommandRequirementHandler{
 		WorkingDir:            workingDir,
@@ -220,6 +221,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedFallsBackWhenGenerat
 	}
 
 	ctx := newTestUndivergedProjectContext(t, "project1")
+	ctx.PlanBaseCommit = "plan-base"
 	ctx.ApplyRequirements = []string{raw.UnDivergedRequirement}
 	ctx.AutoplanWhenModified = []string{"generated-only/**"}
 	ctx.RepoConfigVersion = 3
@@ -236,7 +238,7 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedFallsBackForEmptyCon
 	repoDir := configuredProjectRepoWithEmptyWhenModified(t)
 	resolver := newTestUndivergedProjectImpactResolver("**/*.tf", defaultAutoplanFileList, "auto")
 	workingDir := NewMockWorkingDir()
-	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string{}), Any[models.PullRequest]())).ThenReturn(true)
+	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string{}), Any[models.PullRequest](), Eq(""))).ThenReturn(true)
 
 	handler := &DefaultCommandRequirementHandler{
 		WorkingDir:            workingDir,
@@ -258,8 +260,8 @@ func TestDefaultCommandRequirementHandler_TargetedUndivergedFallsBackToFullCheck
 
 	repoDir := configuredProjectRepo(t)
 	workingDir := NewMockWorkingDir()
-	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string{"modules/database/**"}), Any[models.PullRequest]())).ThenReturn(true)
-	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string(nil)), Any[models.PullRequest]())).ThenReturn(false)
+	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string{"modules/database/**"}), Any[models.PullRequest](), Eq(""))).ThenReturn(true)
+	When(workingDir.HasDiverged(Any[logging.SimpleLogging](), Eq(repoDir), Eq("project1"), Eq([]string(nil)), Any[models.PullRequest](), Eq(""))).ThenReturn(false)
 
 	handler := &DefaultCommandRequirementHandler{
 		WorkingDir:            workingDir,

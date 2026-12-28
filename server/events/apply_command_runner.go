@@ -303,8 +303,32 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 				return
 			}
 		}
+		if _, durable := a.Database.(db.ExecutionStore); durable {
+			if err := a.checkAutomergeCoverage(ctx, currentPull, pullStatus); err != nil {
+				ctx.Log.Warn("not automerging: %s", err)
+				return
+			}
+		}
 		a.autoMerger.automerge(ctx, pullStatus, a.autoMerger.deleteSourceBranchOnMergeEnabled(projectCmds), cmd.AutoMergeMethod)
 	}
+}
+
+func (a *ApplyCommandRunner) checkAutomergeCoverage(ctx *command.Context, currentPull models.PullRequest, status models.PullStatus) error {
+	coverageCtx := *ctx
+	coverageCtx.Pull = currentPull
+	if err := a.prjCmdBuilder.CheckAutomergeCoverage(&coverageCtx, status); err != nil {
+		return err
+	}
+	// Modified files are fetched during discovery. Check the identity again
+	// before merging so a push during discovery cannot change the required set.
+	live, err := a.refreshLivePullIdentity(&coverageCtx)
+	if err != nil {
+		return err
+	}
+	if live.HeadCommit == "" {
+		return errors.New("live pull request head is unavailable")
+	}
+	return livePullIdentityChangedDuringApply(currentPull, live)
 }
 
 func (a *ApplyCommandRunner) publishDeferredApplyStatuses(projectCmds []command.ProjectContext, result command.Result, status models.CommitStatus) {

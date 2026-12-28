@@ -152,6 +152,11 @@ func (a *APIController) cleanupNonPRWorkingDir(ctx *command.Context) {
 	if ctx.Pull.Num >= 0 {
 		return
 	}
+	if a.Execution != nil {
+		if err := a.Execution.Store.DiscardPlans(ctx.Pull); err != nil {
+			ctx.Log.Warn("discarding API saved plans: %s", err)
+		}
+	}
 	if err := a.WorkingDir.Delete(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull); err != nil {
 		ctx.Log.Warn("cleaning up API working directory: %s", err)
 	}
