@@ -296,7 +296,9 @@ func TestClient_HideOldComments(t *testing.T) {
 	{"node_id": "14", "body": "Ran Plan for proyecto: 'projecta' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
 	{"node_id": "15", "body": "Ran Plan for project: 'projectc' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
 	{"node_id": "16", "body": "looks good, thanks", "user": {"login": "someone-else"}},
-	{"node_id": "17", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}}
+	{"node_id": "17", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}},
+	{"node_id": "18", "body": "Ran Plan for project: 'ProjectA' dir: '.' workspace: 'default'", "user": {"login": "AtlantisUser"}},
+	{"node_id": "19", "body": "Continued Plan from previous comment\nasd", "user": {"login": "AtlantisUser"}}
 ]`, "'", "`")
 	minimizeResp := "{}"
 	type graphQLCall struct {
@@ -314,14 +316,14 @@ func TestClient_HideOldComments(t *testing.T) {
 	}{
 		{
 			// With no dir or project specified, comments 6, 8, 9, 10, 11, 12,
-			// 13, 14, 15 and 17 should be minimized. 16 is a comment from
-			// another user and doesn't break the chain, so 17 is hidden with
-			// the plan comment 15 it continues.
+			// 13, 14, 15, 17, 18 and 19 should be minimized. 16 is a comment
+			// from another user and doesn't break the chain, so 17 is hidden
+			// with the plan comment 15 it continues.
 			"no dir or project",
 			"",
 			"",
-			10,
-			[]string{"6", "8", "9", "10", "11", "12", "13", "14", "15", "17"},
+			12,
+			[]string{"6", "8", "9", "10", "11", "12", "13", "14", "15", "17", "18", "19"},
 		},
 		{
 			// With a dir of "stack1", comment 8 should be minimized.
@@ -343,8 +345,9 @@ func TestClient_HideOldComments(t *testing.T) {
 		{
 			// With a project of "projecta", comments 11 and 14 should be
 			// minimized: 14 names the project with the Spanish label
-			// "proyecto:". The plan comment left for projectb must be left
-			// alone.
+			// "proyecto:". The plan comments left for projectb and for
+			// ProjectA (a distinct project whose name differs only in case,
+			// with its continuation 19) must be left alone.
 			"project projecta",
 			"",
 			"projecta",
@@ -369,6 +372,16 @@ func TestClient_HideOldComments(t *testing.T) {
 			"projectc",
 			2,
 			[]string{"15", "17"},
+		},
+		{
+			// With a project of "ProjectA", comments 18 and 19 should be
+			// minimized: 19 is the continuation of 18's plan comment. The
+			// plan comments left for projecta must be left alone.
+			"project ProjectA",
+			"",
+			"ProjectA",
+			2,
+			[]string{"18", "19"},
 		},
 		{
 			// With a project of "projecta" and a dir of ".", comments 11 and

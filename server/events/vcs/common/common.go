@@ -173,12 +173,22 @@ func AutomergeCommitMsg(pullNum int) string {
 // When a new locale override is added, add its label here.
 var projectHeaderLabels = []string{"project", "proyecto"}
 
-// ContainsProjectLabel reports whether the lower-cased comment header line
-// names the given project under any embedded locale's label.
+// projectHeaderRegex matches a localized project label and captures the
+// project name that follows it in backticks. The label match is
+// case-insensitive; the captured name is compared exactly, because project
+// names that differ only in case (for example "projecta" and "ProjectA")
+// can coexist in one directory and are distinct projects.
+var projectHeaderRegex = regexp.MustCompile(
+	"(?i)(?:" + strings.Join(projectHeaderLabels, "|") + "): `([^`]*)`",
+)
+
+// ContainsProjectLabel reports whether the comment header line names the
+// given project under any embedded locale's label. The label is matched
+// case-insensitively and the project name exactly, so callers must pass
+// the original header line, not a lower-cased copy.
 func ContainsProjectLabel(line, project string) bool {
-	project = strings.ToLower(project)
-	for _, label := range projectHeaderLabels {
-		if strings.Contains(line, label+": `"+project+"`") {
+	for _, match := range projectHeaderRegex.FindAllStringSubmatch(line, -1) {
+		if match[1] == project {
 			return true
 		}
 	}

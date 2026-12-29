@@ -324,7 +324,7 @@ func (g *Client) HidePrevCommandComments(logger logging.SimpleLogging, repo mode
 
 			// If project was specified, skip processing comments that don't
 			// name the project in the first line, in any embedded locale.
-			if project != "" && !common.ContainsProjectLabel(firstLine, project) {
+			if project != "" && !common.ContainsProjectLabel(body[0], project) {
 				continue
 			}
 			hide = true

@@ -411,8 +411,26 @@ func TestContainsProjectLabel(t *testing.T) {
 			want:    false,
 		},
 		{
-			name:    "project name match is case-insensitive",
-			line:    "ran plan for project: `projecta` dir: `.` workspace: `default`",
+			name:    "project name match is case-sensitive",
+			line:    "ran plan for project: `ProjectA` dir: `.` workspace: `default`",
+			project: "projecta",
+			want:    false,
+		},
+		{
+			name:    "project name with exact case matches",
+			line:    "ran plan for project: `ProjectA` dir: `.` workspace: `default`",
+			project: "ProjectA",
+			want:    true,
+		},
+		{
+			name:    "label match is case-insensitive",
+			line:    "ran plan for Project: `projecta` dir: `.` workspace: `default`",
+			project: "projecta",
+			want:    true,
+		},
+		{
+			name:    "Spanish label match is case-insensitive",
+			line:    "ran plan for PROYECTO: `ProjectA` dir: `.` workspace: `default`",
 			project: "ProjectA",
 			want:    true,
 		},
