@@ -14,6 +14,44 @@ import (
 	. "github.com/runatlantis/atlantis/testing"
 )
 
+func TestSplitComment_TruncatedPlanKeepsHeading(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	const heading = "Ran Plan for dir: `stack1` workspace: `default`"
+	const summary = "Plan: 1 to add, 0 to change, 0 to destroy."
+	comment := heading + "\n\n```diff\n" + strings.Repeat("+ resource\n", 200) + summary + "\n```"
+
+	for _, limit := range []int{1, 2} {
+		t.Run(fmt.Sprintf("limit=%d", limit), func(t *testing.T) {
+			comments := common.SplitComment(logger, comment, 512, limit, "plan")
+			Equals(t, limit, len(comments))
+			firstLine, _, _ := strings.Cut(comments[0], "\n")
+			Equals(t, heading, firstLine)
+			Assert(t, strings.Contains(comments[0], "> [!WARNING]"), "missing truncation warning")
+			Assert(t, strings.Contains(comments[limit-1], summary), "missing plan summary")
+			for _, part := range comments {
+				Assert(t, len(part) <= 512, "comment exceeds size limit")
+			}
+		})
+	}
+}
+
+func TestSplitComment_PlanFitsAtCommentLimit(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	comment := "Ran Plan for 2 projects:\n\n" + strings.Repeat("x", 800)
+	unlimited := common.SplitComment(logger, comment, 512, 0, "plan")
+	Equals(t, 2, len(unlimited))
+	Equals(t, unlimited, common.SplitComment(logger, comment, 512, 2, "plan"))
+}
+
+func TestSplitComment_OversizedHeading(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	comment := "Ran Plan for dir: " + strings.Repeat("x", 400) + "\n" + strings.Repeat("y", 600)
+	comments := common.SplitComment(logger, comment, 512, 1, "plan")
+	Equals(t, 1, len(comments))
+	Assert(t, strings.HasPrefix(comments[0], "> [!WARNING]"), "expected warning without oversized heading")
+	Equals(t, 512, len(comments[0]))
+}
+
 // Test dynamic separator functionality with table-driven tests
 func TestSplitComment_DynamicSeparators(t *testing.T) {
 	logger := logging.NewNoopLogger(t)

@@ -165,6 +165,23 @@ func AutomergeCommitMsg(pullNum int) string {
 	return fmt.Sprintf("[Atlantis] Automatically merging after successful apply: PR #%d", pullNum)
 }
 
+// GitHub matches the command and directory on the first line when hiding
+// previous comments. Keep that line above the warning if it leaves room for output.
+func preserveCommandHeading(separators map[ClosureType]SeparatorSet, comment, command string, available int) {
+	heading, _, found := strings.Cut(comment, "\n")
+	if !found || len(heading) >= available || command == "" || !strings.Contains(strings.ToLower(heading), strings.ToLower(command)) {
+		return
+	}
+
+	for closure, sep := range separators {
+		header := heading + "\n\n" + sep.TruncationHeader
+		if len(header) < available {
+			sep.TruncationHeader = header
+			separators[closure] = sep
+		}
+	}
+}
+
 /*
 SplitComment splits comment into a slice of comments that are under maxSize.
 - It appends appropriate SepEnd to all comments that have a following comment based on closure type.
@@ -186,16 +203,19 @@ func SplitComment(logger logging.SimpleLogging, comment string, maxSize int, max
 	upTo := len(comment)
 
 	for upTo > 0 {
-		// Check if this is the last allowed comment (which becomes the first comment in the array)
-		// because we are limited by maxCommentsPerCommand
-		isLastAllowed := maxCommentsPerCommand > 0 && len(comments) == maxCommentsPerCommand-1
-
 		// 1. Determine End Separator (needed if there are comments after this one)
 		closureAtEnd := detectClosureType(comment, upTo)
 		endSepSet := separators[closureAtEnd]
 		endSepLength := 0
 		if len(comments) > 0 {
 			endSepLength = len(endSepSet.SepEnd)
+		}
+
+		// We split backwards. Only truncate if the remaining text doesn't fit
+		// in the last available comment.
+		isLastAllowed := maxCommentsPerCommand > 0 && len(comments) == maxCommentsPerCommand-1 && upTo+endSepLength > maxSize
+		if isLastAllowed {
+			preserveCommandHeading(separators, comment[:upTo], command, maxSize-endSepLength)
 		}
 
 		// 2. Determine Start Separator (needed if this is NOT the start of string)
