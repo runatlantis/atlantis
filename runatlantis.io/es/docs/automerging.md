@@ -101,6 +101,13 @@ autoplan. Entonces podré aplicar ambos plans.
 Si múltiples proyectos/dirs/workspaces están configurados para ser planeados automáticamente,
 entonces todos deben ser aplicados antes de que Atlantis fusione automáticamente el PR.
 
+### Al menos un proyecto debe ser aplicado
+
+Atlantis no fusiona automáticamente después de un `atlantis apply` que no aplicó ningún proyecto,
+incluso cuando el pull request no tiene plans. Un registro de plans vacío no demuestra
+que el pull request no cambie nada de Terraform, por ejemplo cuando cada proyecto modificado
+tiene `autoplan.enabled: false`. Fusiona manualmente esos pull requests.
+
 ## Permisos
 
 El usuario de VCS de Atlantis debe tener la capacidad de fusionar pull requests.
