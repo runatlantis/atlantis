@@ -71,6 +71,11 @@ atlantis server --automerge-retry-count 3
 
 El valor predeterminado es `0`, lo que intenta la fusión exactamente una vez.
 
+Cuando los reintentos están habilitados, Atlantis no fusiona el pull request si se han
+enviado nuevos commits desde que comenzó el apply. Esta comprobación está implementada
+para GitHub, GitLab y Gitea. En Azure DevOps y Bitbucket, usa la protección de rama para
+evitar que se fusionen commits que no han sido aplicados.
+
 ## Requisitos
 
 ### Todos los plans deben tener éxito

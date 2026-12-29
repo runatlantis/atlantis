@@ -5,12 +5,14 @@ package events
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/events/vcs/common"
 	vcsmocks "github.com/runatlantis/atlantis/server/events/vcs/mocks"
 	"github.com/runatlantis/atlantis/server/logging"
 )
@@ -21,8 +23,9 @@ func newAutomergeTestContext(t *testing.T) (*command.Context, models.PullStatus)
 	ctx := &command.Context{
 		Log: logging.NewNoopLogger(t),
 		Pull: models.PullRequest{
-			Num:      1,
-			BaseRepo: models.Repo{FullName: "owner/repo"},
+			Num:        1,
+			HeadCommit: "abc123",
+			BaseRepo:   models.Repo{FullName: "owner/repo"},
 		},
 	}
 	pullStatus := models.PullStatus{
@@ -127,6 +130,58 @@ func TestAutoMerger_automerge_NegativeRetryCount(t *testing.T) {
 	// Initial "automerging" comment plus a failure comment.
 	cl, cr, cn, cc, ck := anyCreateCommentArgs()
 	vcsClient.VerifyWasCalled(Times(2)).CreateComment(cl, cr, cn, cc, ck)
+}
+
+// TestAutoMerger_automerge_HeadCommitChanged verifies that retrying stops, with
+// a failure comment, once the pull request has commits that were not applied.
+func TestAutoMerger_automerge_HeadCommitChanged(t *testing.T) {
+	RegisterMockTestingT(t)
+	vcsClient := vcsmocks.NewMockClient()
+	// A transient failure, then a commit is pushed before the second attempt.
+	When(vcsClient.MergePull(anyMergePullArgs())).
+		ThenReturn(errors.New("required status checks are expected")).
+		ThenReturn(fmt.Errorf("merging pull request: %w", common.ErrHeadCommitChanged)).
+		ThenReturn(nil)
+
+	am := fastRetryAutoMerger(vcsClient, 3)
+	ctx, pullStatus := newAutomergeTestContext(t)
+
+	am.automerge(ctx, pullStatus, false, "")
+
+	l, p, o := anyMergePullArgs()
+	vcsClient.VerifyWasCalled(Times(2)).MergePull(l, p, o)
+	// Initial "automerging" comment plus a failure comment.
+	cl, cr, cn, cc, ck := anyCreateCommentArgs()
+	vcsClient.VerifyWasCalled(Times(2)).CreateComment(cl, cr, cn, cc, ck)
+}
+
+// TestAutoMerger_automerge_ExpectedHeadCommit verifies that every attempt
+// requires the head commit the command ran for when retries are enabled, and
+// that the merge options are unchanged when they are not.
+func TestAutoMerger_automerge_ExpectedHeadCommit(t *testing.T) {
+	cases := map[string]struct {
+		retryCount  int
+		expAttempts int
+		expHead     string
+	}{
+		"retries disabled": {retryCount: 0, expAttempts: 1, expHead: ""},
+		"retries enabled":  {retryCount: 2, expAttempts: 3, expHead: "abc123"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			RegisterMockTestingT(t)
+			vcsClient := vcsmocks.NewMockClient()
+			When(vcsClient.MergePull(anyMergePullArgs())).ThenReturn(errors.New("boom"))
+
+			am := fastRetryAutoMerger(vcsClient, c.retryCount)
+			ctx, pullStatus := newAutomergeTestContext(t)
+
+			am.automerge(ctx, pullStatus, false, "")
+
+			vcsClient.VerifyWasCalled(Times(c.expAttempts)).MergePull(
+				Any[logging.SimpleLogging](), Any[models.PullRequest](), Eq(models.PullRequestOptions{ExpectedHeadCommit: c.expHead}))
+		})
+	}
 }
 
 func anyCreateCommentArgs() (logging.SimpleLogging, models.Repo, int, string, string) {

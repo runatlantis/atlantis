@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/go-version"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/events/vcs/common"
 	"github.com/runatlantis/atlantis/server/logging"
 	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 
@@ -322,6 +323,77 @@ func TestClient_MergePull(t *testing.T) {
 				ErrContains(t, c.expErr, err)
 				ErrContains(t, "unable to merge merge request, it may not be in a mergeable state", err)
 			}
+		})
+	}
+}
+
+// Test that the expected head commit is sent to GitLab, and that a 409 is
+// reported as a changed head only when we asked for the head to be checked.
+func TestClient_MergePullExpectedHeadCommit(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	mergeSuccess, err := os.ReadFile("testdata/pull-request.json")
+	Ok(t, err)
+	pipelineSuccess, err := os.ReadFile("testdata/pipeline-success.json")
+	Ok(t, err)
+	projectSuccess, err := os.ReadFile("testdata/project-success.json")
+	Ok(t, err)
+
+	cases := map[string]struct {
+		expectedHead   string
+		code           int
+		expErr         bool
+		expHeadChanged bool
+	}{
+		"head unchanged":   {expectedHead: "abc123", code: http.StatusOK},
+		"head changed":     {expectedHead: "abc123", code: http.StatusConflict, expErr: true, expHeadChanged: true},
+		"other failure":    {expectedHead: "abc123", code: http.StatusMethodNotAllowed, expErr: true},
+		"head not checked": {code: http.StatusConflict, expErr: true},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			testServer := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.RequestURI {
+					case "/api/v4/projects/runatlantis%2Fatlantis/merge_requests/1/merge":
+						var body map[string]any
+						Ok(t, json.NewDecoder(r.Body).Decode(&body))
+						sha, _ := body["sha"].(string)
+						Equals(t, c.expectedHead, sha)
+						w.WriteHeader(c.code)
+						if c.code == http.StatusOK {
+							w.Write(mergeSuccess) // nolint: errcheck
+						} else {
+							w.Write([]byte(`{"message":"message"}`)) // nolint: errcheck
+						}
+					case "/api/v4/projects/runatlantis%2Fatlantis/merge_requests/1":
+						w.Write(pipelineSuccess) // nolint: errcheck
+					case "/api/v4/projects/4580910":
+						w.Write(projectSuccess) // nolint: errcheck
+					case "/api/v4/":
+						// Rate limiter requests.
+						w.WriteHeader(http.StatusOK)
+					default:
+						t.Errorf("got unexpected request at %q", r.RequestURI)
+						http.Error(w, "not found", http.StatusNotFound)
+					}
+				}))
+			defer testServer.Close()
+
+			internalClient, err := gitlab.NewClient("token", gitlab.WithBaseURL(testServer.URL))
+			Ok(t, err)
+			client := &Client{Client: internalClient}
+
+			err = client.MergePull(
+				logger,
+				models.PullRequest{
+					Num:      1,
+					BaseRepo: models.Repo{FullName: "runatlantis/atlantis", Owner: "runatlantis", Name: "atlantis"},
+				}, models.PullRequestOptions{
+					ExpectedHeadCommit: c.expectedHead,
+				})
+			Equals(t, c.expErr, err != nil)
+			Equals(t, c.expHeadChanged, errors.Is(err, common.ErrHeadCommitChanged))
 		})
 	}
 }

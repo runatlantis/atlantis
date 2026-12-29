@@ -73,6 +73,11 @@ atlantis server --automerge-retry-count 3
 
 Defaults to `0`, which attempts the merge exactly once.
 
+When retries are enabled, Atlantis does not merge the pull request if new commits
+have been pushed since the apply started. This check is implemented for GitHub,
+GitLab and Gitea. On Azure DevOps and Bitbucket, use branch protection to stop
+commits that have not been applied from being merged.
+
 ## Requirements
 
 ### All Plans Must Succeed

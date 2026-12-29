@@ -4,6 +4,7 @@
 package events
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/events/vcs"
+	"github.com/runatlantis/atlantis/server/events/vcs/common"
 )
 
 // Default backoff bounds used between automerge retries when the AutoMerger
@@ -89,15 +91,23 @@ func (c *AutoMerger) automerge(ctx *command.Context, pullStatus models.PullStatu
 // clear within a few seconds, so retrying works around them. When
 // AutomergeRetryCount is 0 (the default) the merge is attempted exactly once and
 // this behaves identically to a single MergePull call.
+//
+// Waiting between attempts gives someone time to push a new commit, which
+// Atlantis has not applied. When retries are enabled, every attempt therefore
+// requires the head of the pull request to still be the commit this command ran
+// for, and a changed head is not retried.
 func (c *AutoMerger) mergeWithRetry(ctx *command.Context, pullOptions models.PullRequestOptions) error {
 	retryCount := max(0, c.AutomergeRetryCount)
 	maxAttempts := retryCount + 1
+	if retryCount > 0 {
+		pullOptions.ExpectedHeadCommit = ctx.Pull.HeadCommit
+	}
 	var err error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err = c.VCSClient.MergePull(ctx.Log, ctx.Pull, pullOptions); err == nil {
 			return nil
 		}
-		if attempt == maxAttempts {
+		if attempt == maxAttempts || errors.Is(err, common.ErrHeadCommitChanged) {
 			break
 		}
 		sleep := c.retryBackoff(attempt)
