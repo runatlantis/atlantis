@@ -33,6 +33,14 @@ func (mock *MockJobMessageSender) Send(ctx command.ProjectContext, msg string, o
 	pegomock.GetGenericMockFrom(mock).Invoke("Send", _params, []reflect.Type{})
 }
 
+func (mock *MockJobMessageSender) StartStream(ctx command.ProjectContext) {
+	if mock == nil {
+		panic("mock must not be nil. Use myMock := NewMockJobMessageSender().")
+	}
+	_params := []pegomock.Param{ctx}
+	pegomock.GetGenericMockFrom(mock).Invoke("StartStream", _params, []reflect.Type{})
+}
+
 func (mock *MockJobMessageSender) VerifyWasCalledOnce() *VerifierMockJobMessageSender {
 	return &VerifierMockJobMessageSender{
 		mock:                   mock,
@@ -105,6 +113,35 @@ func (c *MockJobMessageSender_Send_OngoingVerification) GetAllCapturedArguments(
 			_param2 = make([]bool, len(c.methodInvocations))
 			for u, param := range _params[2] {
 				_param2[u] = param.(bool)
+			}
+		}
+	}
+	return
+}
+
+func (verifier *VerifierMockJobMessageSender) StartStream(ctx command.ProjectContext) *MockJobMessageSender_StartStream_OngoingVerification {
+	_params := []pegomock.Param{ctx}
+	methodInvocations := pegomock.GetGenericMockFrom(verifier.mock).Verify(verifier.inOrderContext, verifier.invocationCountMatcher, "StartStream", _params, verifier.timeout)
+	return &MockJobMessageSender_StartStream_OngoingVerification{mock: verifier.mock, methodInvocations: methodInvocations}
+}
+
+type MockJobMessageSender_StartStream_OngoingVerification struct {
+	mock              *MockJobMessageSender
+	methodInvocations []pegomock.MethodInvocation
+}
+
+func (c *MockJobMessageSender_StartStream_OngoingVerification) GetCapturedArguments() command.ProjectContext {
+	ctx := c.GetAllCapturedArguments()
+	return ctx[len(ctx)-1]
+}
+
+func (c *MockJobMessageSender_StartStream_OngoingVerification) GetAllCapturedArguments() (_param0 []command.ProjectContext) {
+	_params := pegomock.GetGenericMockFrom(c.mock).GetInvocationParams(c.methodInvocations)
+	if len(_params) > 0 {
+		if len(_params) > 0 {
+			_param0 = make([]command.ProjectContext, len(c.methodInvocations))
+			for u, param := range _params[0] {
+				_param0[u] = param.(command.ProjectContext)
 			}
 		}
 	}

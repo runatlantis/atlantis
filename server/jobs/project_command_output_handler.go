@@ -74,6 +74,9 @@ type AsyncProjectCommandOutputHandler struct {
 //go:generate go tool pegomock generate --package mocks -o mocks/mock_project_command_output_handler.go ProjectCommandOutputHandler
 
 type ProjectCommandOutputHandler interface {
+	// StartStream makes a job available to subscribers before its first line.
+	StartStream(ctx command.ProjectContext)
+
 	// Send will enqueue the msg and wait for Handle() to receive the message.
 	Send(ctx command.ProjectContext, msg string, operationComplete bool)
 
@@ -141,21 +144,48 @@ func (p *AsyncProjectCommandOutputHandler) IsKeyExists(key string) bool {
 	return ok
 }
 
+func projectJobInfo(ctx command.ProjectContext) JobInfo {
+	return JobInfo{
+		HeadCommit: ctx.Pull.HeadCommit,
+		PullInfo: PullInfo{
+			PullNum:      ctx.Pull.Num,
+			Repo:         ctx.BaseRepo.Name,
+			RepoFullName: ctx.BaseRepo.FullName,
+			ProjectName:  ctx.ProjectName,
+			Path:         ctx.RepoRelDir,
+			Workspace:    ctx.Workspace,
+		},
+		JobStep: ctx.CommandName.String(),
+	}
+}
+
+func (p *AsyncProjectCommandOutputHandler) StartStream(ctx command.ProjectContext) {
+	p.projectOutputBuffersLock.Lock()
+	defer p.projectOutputBuffersLock.Unlock()
+	if _, exists := p.projectOutputBuffers[ctx.JobID]; exists {
+		return
+	}
+	p.trackJob(ctx.JobID, projectJobInfo(ctx))
+	p.projectOutputBuffers[ctx.JobID] = OutputBuffer{}
+}
+
+func (p *AsyncProjectCommandOutputHandler) trackJob(id string, info JobInfo) {
+	value, ok := p.pullToJobMapping.Load(info.PullInfo)
+	if !ok {
+		value, _ = p.pullToJobMapping.LoadOrStore(info.PullInfo, &sync.Map{})
+	}
+	value.(*sync.Map).Store(id, JobIDInfo{
+		JobID:          id,
+		JobDescription: info.JobDescription,
+		Time:           time.Now(),
+		JobStep:        info.JobStep,
+	})
+}
+
 func (p *AsyncProjectCommandOutputHandler) Send(ctx command.ProjectContext, msg string, operationComplete bool) {
 	p.projectCmdOutput <- &ProjectCmdOutputLine{
-		JobID: ctx.JobID,
-		JobInfo: JobInfo{
-			HeadCommit: ctx.Pull.HeadCommit,
-			PullInfo: PullInfo{
-				PullNum:      ctx.Pull.Num,
-				Repo:         ctx.BaseRepo.Name,
-				RepoFullName: ctx.BaseRepo.FullName,
-				ProjectName:  ctx.ProjectName,
-				Path:         ctx.RepoRelDir,
-				Workspace:    ctx.Workspace,
-			},
-			JobStep: ctx.CommandName.String(),
-		},
+		JobID:             ctx.JobID,
+		JobInfo:           projectJobInfo(ctx),
 		Line:              msg,
 		OperationComplete: operationComplete,
 	}
@@ -190,18 +220,7 @@ func (p *AsyncProjectCommandOutputHandler) Handle() {
 			continue
 		}
 
-		// Add job to pullToJob mapping
-		if _, ok := p.pullToJobMapping.Load(msg.JobInfo.PullInfo); !ok {
-			p.pullToJobMapping.Store(msg.JobInfo.PullInfo, &sync.Map{})
-		}
-		value, _ := p.pullToJobMapping.Load(msg.JobInfo.PullInfo)
-		jobMapping := value.(*sync.Map)
-		jobMapping.Store(msg.JobID, JobIDInfo{
-			JobID:          msg.JobID,
-			JobDescription: msg.JobInfo.JobDescription,
-			Time:           time.Now(),
-			JobStep:        msg.JobInfo.JobStep,
-		})
+		p.trackJob(msg.JobID, msg.JobInfo)
 
 		// Forward new message to all receiver channels and output buffer
 		p.writeLogLine(msg.JobID, msg.Line)
@@ -338,6 +357,8 @@ func (p *AsyncProjectCommandOutputHandler) CleanUp(pullInfo PullInfo) {
 
 // NoopProjectOutputHandler is a mock that doesn't do anything
 type NoopProjectOutputHandler struct{}
+
+func (p *NoopProjectOutputHandler) StartStream(_ command.ProjectContext) {}
 
 func (p *NoopProjectOutputHandler) Send(_ command.ProjectContext, _ string, _ bool) {
 }

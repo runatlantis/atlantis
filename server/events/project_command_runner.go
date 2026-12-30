@@ -208,6 +208,7 @@ type DeferredApplyStatusPublisher interface {
 //go:generate go tool pegomock generate --package mocks -o mocks/mock_job_message_sender.go JobMessageSender
 
 type JobMessageSender interface {
+	StartStream(ctx command.ProjectContext)
 	Send(ctx command.ProjectContext, msg string, operationComplete bool)
 }
 
@@ -220,24 +221,24 @@ type ProjectOutputWrapper struct {
 }
 
 func (p *ProjectOutputWrapper) Plan(ctx command.ProjectContext) command.ProjectCommandOutput {
-	result := p.updateProjectPRStatus(command.Plan, ctx, p.ProjectCommandRunner.Plan)
-	if !ctx.SuppressJobOutput {
-		p.JobMessageSender.Send(ctx, "", OperationComplete)
-	}
-	return result
+	return p.updateProjectPRStatus(command.Plan, ctx, p.ProjectCommandRunner.Plan)
 }
 
 func (p *ProjectOutputWrapper) Apply(ctx command.ProjectContext) command.ProjectCommandOutput {
-	result := p.updateProjectPRStatus(command.Apply, ctx, p.ProjectCommandRunner.Apply)
-	if !ctx.SuppressJobOutput {
-		p.JobMessageSender.Send(ctx, "", OperationComplete)
-	}
-	return result
+	return p.updateProjectPRStatus(command.Apply, ctx, p.ProjectCommandRunner.Apply)
 }
 
 func (p *ProjectOutputWrapper) updateProjectPRStatus(commandName command.Name, ctx command.ProjectContext, execute func(ctx command.ProjectContext) command.ProjectCommandOutput) command.ProjectCommandOutput {
+	if !ctx.SuppressJobOutput {
+		defer p.JobMessageSender.Send(ctx, "", OperationComplete)
+	}
 	if ctx.SuppressVCSStatus {
 		return execute(ctx)
+	}
+
+	// Details can be opened as soon as the pending status is published.
+	if !ctx.SuppressJobOutput && ctx.JobID != "" {
+		p.JobMessageSender.StartStream(ctx)
 	}
 
 	// Create a PR status to track project's plan status. The status will

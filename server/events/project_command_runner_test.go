@@ -227,7 +227,8 @@ func TestDefaultProjectCommandRunner_PlanSuppressesCustomRunStepStreaming(t *tes
 func TestProjectOutputWrapper(t *testing.T) {
 	RegisterMockTestingT(t)
 	ctx := command.ProjectContext{
-		Log: logging.NewNoopLogger(t),
+		JobID: "job-id",
+		Log:   logging.NewNoopLogger(t),
 		Steps: []valid.Step{
 			{
 				StepName: "plan",
@@ -362,7 +363,9 @@ func TestProjectOutputWrapper(t *testing.T) {
 				runner.Apply(ctx)
 			}
 
-			mockJobURLSetter.VerifyWasCalled(Once()).SetJobURLWithStatus(ctx, c.CommandName, models.PendingCommitStatus, nil)
+			inOrder := new(InOrderContext)
+			mockJobMessageSender.VerifyWasCalledInOrder(Once(), inOrder).StartStream(ctx)
+			mockJobURLSetter.VerifyWasCalledInOrder(Once(), inOrder).SetJobURLWithStatus(ctx, c.CommandName, models.PendingCommitStatus, nil)
 			if c.Success {
 				mockJobURLSetter.VerifyWasCalled(Never()).SetJobURLWithStatus(ctx, c.CommandName, models.SuccessCommitStatus, &prjResult)
 			} else {
@@ -379,7 +382,6 @@ func TestProjectOutputWrapper(t *testing.T) {
 			// Assert the ordering and content of JobMessageSender.Send calls.
 			// Banners (if any) must be streamed before the OperationComplete signal
 			// so the xterm-based job page renders the final status.
-			inOrder := new(InOrderContext)
 			expectedSends := 0
 			if c.Error {
 				expectedBanner := c.ExpErrorBanner
@@ -441,30 +443,57 @@ func TestProjectOutputWrapper_DefersRemoteApplyURLSuccessStatus(t *testing.T) {
 	mockJobURLSetter.VerifyWasCalled(Once()).SetJobURLWithStatus(ctx, command.Apply, models.SuccessCommitStatus, &prjResult)
 }
 
-func TestProjectOutputWrapperSuppressesJobOutput(t *testing.T) {
+func TestProjectOutputWrapperSkipsStreamRegistration(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  command.ProjectContext
+	}{
+		{"private", command.ProjectContext{JobID: "job", SuppressVCSStatus: true, SuppressJobOutput: true}},
+		{"output suppressed", command.ProjectContext{JobID: "job", SuppressJobOutput: true}},
+		{"status suppressed", command.ProjectContext{JobID: "job", SuppressVCSStatus: true}},
+		{"no job ID", command.ProjectContext{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			RegisterMockTestingT(t)
+			ctx := tc.ctx
+			ctx.Log = logging.NewNoopLogger(t)
+			commands := mocks.NewMockProjectCommandRunner()
+			status := mocks.NewMockJobURLSetter()
+			output := mocks.NewMockJobMessageSender()
+			expected := command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}
+			When(commands.Plan(ctx)).ThenReturn(expected)
+			runner := &events.ProjectOutputWrapper{
+				ProjectCommandRunner: commands, JobURLSetter: status, JobMessageSender: output,
+			}
+			Equals(t, expected, runner.Plan(ctx))
+			commands.VerifyWasCalledOnce().Plan(ctx)
+			output.VerifyWasCalled(Never()).StartStream(Any[command.ProjectContext]())
+			if ctx.SuppressVCSStatus {
+				status.VerifyWasCalled(Never()).SetJobURLWithStatus(Any[command.ProjectContext](), Any[command.Name](), Any[models.CommitStatus](), Any[*command.ProjectCommandOutput]())
+			}
+			if ctx.SuppressJobOutput {
+				output.VerifyWasCalled(Never()).Send(Any[command.ProjectContext](), Any[string](), Any[bool]())
+			} else {
+				output.VerifyWasCalledOnce().Send(ctx, "", true)
+			}
+		})
+	}
+}
+
+func TestProjectOutputWrapperCompletesStreamOnPanic(t *testing.T) {
 	RegisterMockTestingT(t)
-	mockProjectCommandRunner := mocks.NewMockProjectCommandRunner()
-	mockJobURLSetter := mocks.NewMockJobURLSetter()
-	mockJobMessageSender := mocks.NewMockJobMessageSender()
-	ctx := command.ProjectContext{
-		Log:               logging.NewNoopLogger(t),
-		SuppressVCSStatus: true,
-		SuppressJobOutput: true,
-	}
-	expected := command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}
-	When(mockProjectCommandRunner.Plan(ctx)).ThenReturn(expected)
-
+	ctx := command.ProjectContext{JobID: "job", Log: logging.NewNoopLogger(t)}
+	commands := mocks.NewMockProjectCommandRunner()
+	output := mocks.NewMockJobMessageSender()
 	runner := &events.ProjectOutputWrapper{
-		ProjectCommandRunner: mockProjectCommandRunner,
-		JobURLSetter:         mockJobURLSetter,
-		JobMessageSender:     mockJobMessageSender,
+		ProjectCommandRunner: commands, JobURLSetter: mocks.NewMockJobURLSetter(), JobMessageSender: output,
 	}
-	result := runner.Plan(ctx)
-
-	Equals(t, expected, result)
-	mockProjectCommandRunner.VerifyWasCalledOnce().Plan(ctx)
-	mockJobURLSetter.VerifyWasCalled(Never()).SetJobURLWithStatus(Any[command.ProjectContext](), Any[command.Name](), Any[models.CommitStatus](), Any[*command.ProjectCommandOutput]())
-	mockJobMessageSender.VerifyWasCalled(Never()).Send(Any[command.ProjectContext](), Any[string](), Any[bool]())
+	When(commands.Plan(ctx)).ThenPanic("plan failed")
+	defer func() {
+		Equals(t, "plan failed", recover())
+		output.VerifyWasCalledOnce().Send(ctx, "", true)
+	}()
+	runner.Plan(ctx)
 }
 
 func TestProjectOutputWrapperDoesNotReplayStreamedStepOutput(t *testing.T) {
