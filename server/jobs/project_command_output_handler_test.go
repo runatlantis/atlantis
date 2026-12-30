@@ -61,6 +61,16 @@ func createProjectCommandOutputHandler(t *testing.T) jobs.ProjectCommandOutputHa
 	return prjCmdOutputHandler
 }
 
+func checkClosed(t *testing.T, receiver <-chan string) {
+	t.Helper()
+	select {
+	case _, open := <-receiver:
+		Assert(t, !open, "unexpected output")
+	default:
+		t.Fatal("stream still open")
+	}
+}
+
 func TestProjectCommandOutputHandler(t *testing.T) {
 	Msg := "Test Terraform Output"
 	ctx := createTestProjectCmdContext(t)
@@ -139,30 +149,20 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 	})
 
 	t.Run("clean up all jobs when PR is closed", func(t *testing.T) {
-		var wg sync.WaitGroup
-		projectOutputHandler := createProjectCommandOutputHandler(t)
-
-		ch := make(chan string, 2)
-
-		// register channel and backfill from buffer
-		// Note: We call this synchronously because otherwise
-		// there could be a race where we are unable to register the channel
-		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
-
-		wg.Add(1)
-
-		// read from channel
-		go func() {
-			for msg := range ch {
-				if msg == "Complete" {
-					wg.Done()
-				}
-			}
-		}()
-
+		input := make(chan *jobs.ProjectCmdOutputLine, 1)
+		projectOutputHandler := jobs.NewAsyncProjectCommandOutputHandler(input, ctx.Log)
 		projectOutputHandler.Send(ctx, Msg, false)
-		projectOutputHandler.Send(ctx, "Complete", false)
+		close(input)
+		projectOutputHandler.Handle()
+
+		ch := make(chan string, 1)
+		projectOutputHandler.Register(ctx.JobID, ch)
+		select {
+		case got := <-ch:
+			Equals(t, Msg, got)
+		default:
+			t.Fatal("missing buffered output")
+		}
 
 		pullContext := jobs.PullInfo{
 			PullNum:      ctx.Pull.Num,
@@ -172,8 +172,8 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 			Path:         ctx.RepoRelDir,
 			Workspace:    ctx.Workspace,
 		}
-		wg.Wait() // Must finish reading messages before cleaning up
 		projectOutputHandler.CleanUp(pullContext)
+		checkClosed(t, ch)
 
 		// Check all the resources are cleaned up.
 		dfProjectOutputHandler, ok := projectOutputHandler.(*jobs.AsyncProjectCommandOutputHandler)

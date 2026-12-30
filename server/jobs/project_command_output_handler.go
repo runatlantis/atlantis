@@ -222,13 +222,15 @@ func (p *AsyncProjectCommandOutputHandler) completeJob(jobID string) {
 		p.projectOutputBuffers[jobID] = outputBuffer
 	}
 
-	// Close active receiver channels
-	if openChannels, ok := p.receiverBuffers[jobID]; ok {
-		for ch := range openChannels {
-			close(ch)
-		}
-	}
+	p.closeReceiversLocked(jobID)
+}
 
+// The caller holds receiverBuffersLock. PR cleanup can precede job completion.
+func (p *AsyncProjectCommandOutputHandler) closeReceiversLocked(jobID string) {
+	for ch := range p.receiverBuffers[jobID] {
+		close(ch)
+	}
+	delete(p.receiverBuffers, jobID)
 }
 
 func (p *AsyncProjectCommandOutputHandler) addChan(ch chan string, jobID string) {
@@ -325,7 +327,7 @@ func (p *AsyncProjectCommandOutputHandler) CleanUp(pullInfo PullInfo) {
 			p.projectOutputBuffersLock.Unlock()
 
 			p.receiverBuffersLock.Lock()
-			delete(p.receiverBuffers, jobID)
+			p.closeReceiversLocked(jobID)
 			p.receiverBuffersLock.Unlock()
 			return true
 		})
