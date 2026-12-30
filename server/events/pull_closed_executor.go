@@ -120,6 +120,14 @@ func (p *PullClosedExecutor) cleanUp(logger logging.SimpleLogging, repo models.R
 			}
 			p.LogStreamResourceCleaner.CleanUp(jobContext)
 		}
+
+		// Clean up log streams associated with the pull request workflow.
+		jobContext := jobs.PullInfo{
+			PullNum:      pull.Num,
+			Repo:         pull.BaseRepo.Name,
+			RepoFullName: pull.BaseRepo.FullName,
+		}
+		p.LogStreamResourceCleaner.CleanUp(jobContext)
 	}
 
 	var workspaceErr error
