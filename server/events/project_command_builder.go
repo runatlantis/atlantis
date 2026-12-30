@@ -25,6 +25,7 @@ import (
 	"github.com/runatlantis/atlantis/server/metrics"
 	"github.com/runatlantis/atlantis/server/utils"
 
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/config"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -97,6 +98,7 @@ func NewInstrumentedProjectCommandBuilder(
 	scope tally.Scope,
 	terraformClient tfclient.Client,
 	planStore runtime.PlanStore,
+	durablePlans *artifacts.PlanService,
 	localSharePlanDir string,
 ) *InstrumentedProjectCommandBuilder {
 	scope = scope.SubScope("builder")
@@ -131,6 +133,7 @@ func NewInstrumentedProjectCommandBuilder(
 		terraformClient,
 		planStore,
 	)
+	builder.DurablePlans = durablePlans
 	builder.LocalSharePlanDir = localSharePlanDir
 
 	return &InstrumentedProjectCommandBuilder{
@@ -213,6 +216,8 @@ type ProjectApplyCommandBuilder interface {
 	// comment doesn't specify one project then there may be multiple commands
 	// to be run.
 	BuildApplyCommands(ctx *command.Context, comment *CommentCommand) ([]command.ProjectContext, error)
+	// CheckAutomergeCoverage returns nil only if every affected project with autoplan enabled has applied.
+	CheckAutomergeCoverage(ctx *command.Context, status models.PullStatus) error
 }
 
 type ProjectApprovePoliciesCommandBuilder interface {
@@ -299,6 +304,8 @@ type DefaultProjectCommandBuilder struct {
 	PendingPlanFinder *DefaultPendingPlanFinder
 	// Persists plan files to external storage (S3) so they survive container restarts.
 	PlanStore runtime.PlanStore
+	// Finds saved plans. Set only with durable storage.
+	DurablePlans *artifacts.PlanService
 	// Builds project command contexts for Atlantis commands.
 	ProjectCommandContextBuilder ProjectCommandContextBuilder
 	// User config option: Skip cloning the repo during autoplan if there are no changes to Terraform projects.
@@ -380,6 +387,54 @@ func (p *DefaultProjectCommandBuilder) BuildAutoplanCommands(ctx *command.Contex
 		autoplanEnabled = append(autoplanEnabled, projCtx)
 	}
 	return autoplanEnabled, nil
+}
+
+// CheckAutomergeCoverage fails unless every affected project with autoplan
+// enabled has applied. It selects projects as autoplan does.
+func (p *DefaultProjectCommandBuilder) CheckAutomergeCoverage(ctx *command.Context, status models.PullStatus) error {
+	if ctx.Pull.HeadCommit == "" {
+		return errors.New("cannot verify the checkout for affected project discovery")
+	}
+	repoDir, err := p.WorkingDir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, DefaultWorkspace)
+	if err != nil {
+		return err
+	}
+	unlock := p.WorkingDir.GitReadLock(ctx.Pull.BaseRepo, ctx.Pull, DefaultWorkspace)
+	defer unlock()
+	current, err := isBranchAtTargetRef(ctx.Log, repoDir, ctx.Pull.HeadCommit, workingDirUsesMergeCheckout(p.WorkingDir))
+	if err != nil {
+		return fmt.Errorf("checking checkout revision for automerge: %w", err)
+	}
+	if !current {
+		return errors.New("checkout revision changed before affected project discovery")
+	}
+
+	modifiedFiles, err := p.VCSClient.GetModifiedFiles(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull)
+	if err != nil {
+		return err
+	}
+	modifiedFiles, err = p.includeUntrackedProjectFiles(ctx, modifiedFiles)
+	if err != nil {
+		return err
+	}
+	repoCfg, _, err := p.parseRepoCfg(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	projects, err := p.getMergedProjectCfgs(ctx, repoDir, modifiedFiles, repoCfg, true)
+	if err != nil {
+		return err
+	}
+	for _, project := range projects {
+		if !project.AutoplanEnabled {
+			continue
+		}
+		applied := findProjectInPullStatus(&status, project.Workspace, project.RepoRelDir, project.Name)
+		if applied == nil || applied.Status != models.AppliedPlanStatus {
+			return fmt.Errorf("affected project %q at dir %q, workspace %q has not applied", project.Name, project.RepoRelDir, project.Workspace)
+		}
+	}
+	return nil
 }
 
 // See ProjectCommandBuilder.BuildPlanCommands.
@@ -718,11 +773,14 @@ func pendingPlanInPullStatus(ctx *command.Context, plan PendingPlan) bool {
 }
 
 // getMergedProjectCfgs gets all merged project configs for building commands given a context and a clone repo
-func (p *DefaultProjectCommandBuilder) getMergedProjectCfgs(ctx *command.Context, repoDir string, modifiedFiles []string, repoCfg valid.RepoCfg) ([]valid.MergedProjectCfg, error) {
+func (p *DefaultProjectCommandBuilder) getMergedProjectCfgs(ctx *command.Context, repoDir string, modifiedFiles []string, repoCfg valid.RepoCfg, requireComplete bool) ([]valid.MergedProjectCfg, error) {
 	mergedCfgs := make([]valid.MergedProjectCfg, 0)
 
 	moduleInfo, err := FindModuleProjects(repoDir, p.AutoDetectModuleFiles)
 	if err != nil {
+		if requireComplete {
+			return nil, fmt.Errorf("loading project module dependencies: %w", err)
+		}
 		ctx.Log.Warn("error(s) loading project module dependencies: %s", err)
 	}
 	ctx.Log.Debug("moduleInfo for '%s' (matching '%s') = %v", repoDir, p.AutoDetectModuleFiles, moduleInfo)
@@ -933,6 +991,20 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectsByCfg(ctx *command.Contex
 	return filterProjectContextsByTeamAllowlist(p.withLocalSharePlanDir(projCtxs), repoDir, ctx.FailOnTeamAllowlistDenied)
 }
 
+// includeUntrackedProjectFiles adds untracked files when
+// include-git-untracked-files is set.
+func (p *DefaultProjectCommandBuilder) includeUntrackedProjectFiles(ctx *command.Context, modifiedFiles []string) ([]string, error) {
+	if !p.IncludeGitUntrackedFiles {
+		return modifiedFiles, nil
+	}
+	ctx.Log.Debug("'include-git-untracked-files' option is set, getting untracked files")
+	untrackedFiles, err := p.WorkingDir.GetGitUntrackedFiles(ctx.Log, ctx.HeadRepo, ctx.Pull, DefaultWorkspace)
+	if err != nil {
+		return nil, err
+	}
+	return append(modifiedFiles, untrackedFiles...), nil
+}
+
 // buildAllCommandsByCfg builds init contexts for all projects we determine were
 // modified in this ctx.
 func (p *DefaultProjectCommandBuilder) buildAllCommandsByCfg(ctx *command.Context, cmdName command.Name, subCmdName string, commentFlags []string, verbose bool) ([]command.ProjectContext, error) {
@@ -971,13 +1043,9 @@ func (p *DefaultProjectCommandBuilder) buildAllCommandsByCfg(ctx *command.Contex
 		return nil, err
 	}
 
-	if p.IncludeGitUntrackedFiles {
-		ctx.Log.Debug(("'include-git-untracked-files' option is set, getting untracked files"))
-		untrackedFiles, err := p.WorkingDir.GetGitUntrackedFiles(ctx.Log, ctx.HeadRepo, ctx.Pull, DefaultWorkspace)
-		if err != nil {
-			return nil, err
-		}
-		modifiedFiles = append(modifiedFiles, untrackedFiles...)
+	modifiedFiles, err = p.includeUntrackedProjectFiles(ctx, modifiedFiles)
+	if err != nil {
+		return nil, err
 	}
 
 	repoCfg, hasRepoCfg, err := p.parseRepoCfg(ctx, repoDir)
@@ -987,7 +1055,7 @@ func (p *DefaultProjectCommandBuilder) buildAllCommandsByCfg(ctx *command.Contex
 
 	var projCtxs []command.ProjectContext
 
-	mergedProjectCfgs, err := p.getMergedProjectCfgs(ctx, repoDir, modifiedFiles, repoCfg)
+	mergedProjectCfgs, err := p.getMergedProjectCfgs(ctx, repoDir, modifiedFiles, repoCfg, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1284,9 +1352,10 @@ func (p *DefaultProjectCommandBuilder) pathConfiguredOnlyOnAnotherBranch(ctx *co
 	return len(unfilteredRepoConfig.FindProjectsByDir(cleanDir)) > 0, nil
 }
 
-// buildAllProjectCommandsByPlan builds contexts for a command for every project that has
-// pending plans in this ctx.
-func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *command.Context, commentCmd *CommentCommand) ([]command.ProjectContext, error) {
+func (p *DefaultProjectCommandBuilder) findPendingPlans(ctx *command.Context, name command.Name) ([]PendingPlan, error) {
+	if p.DurablePlans != nil {
+		return p.findDurablePlans(ctx, name)
+	}
 	pullDir, err := p.WorkingDir.GetPullDir(ctx.Pull.BaseRepo, ctx.Pull)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -1332,7 +1401,54 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *comman
 		}
 	}
 
-	plans, err := p.PendingPlanFinder.Find(pullDir)
+	return p.PendingPlanFinder.Find(pullDir)
+}
+
+// findDurablePlans selects projects from saved plan metadata. Checkouts
+// supply project configuration and execution directories.
+func (p *DefaultProjectCommandBuilder) findDurablePlans(ctx *command.Context, name command.Name) ([]PendingPlan, error) {
+	saved, err := p.DurablePlans.Records.PendingPlanArtifacts(ctx.Pull.BaseRepo, ctx.Pull.Num, &ctx.Pull)
+	if err != nil {
+		return nil, fmt.Errorf("listing saved plans: %w", err)
+	}
+	var plans []PendingPlan
+	for _, artifact := range saved {
+		if name == command.Apply {
+			if ctx.PullStatus == nil {
+				continue
+			}
+			status := findProjectInPullStatus(ctx.PullStatus, artifact.Workspace, artifact.Directory, artifact.ProjectName)
+			// Both hashes are empty when the workflow wrote no plan file.
+			if status == nil || status.PlanHash != artifact.PlanHash || !statusAllowedForDiscoveredPlan(status.Status) {
+				continue
+			}
+		}
+		if _, err := p.getOrCloneRecoveryWorkspace(ctx, DefaultWorkspace); err != nil {
+			return nil, err
+		}
+		if _, err := p.getOrCloneRecoveryWorkspace(ctx, artifact.Workspace); err != nil {
+			return nil, err
+		}
+		plans = append(plans, PendingPlan{
+			RepoRelDir: artifact.Directory, Workspace: artifact.Workspace,
+			ProjectName: artifact.ProjectName,
+		})
+	}
+	return plans, nil
+}
+
+func (p *DefaultProjectCommandBuilder) getOrCloneRecoveryWorkspace(ctx *command.Context, workspace string) (string, error) {
+	dir, err := p.WorkingDir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, workspace)
+	if errors.Is(err, os.ErrNotExist) {
+		return p.WorkingDir.Clone(ctx.Log, ctx.HeadRepo, ctx.Pull, workspace)
+	}
+	return dir, err
+}
+
+// buildAllProjectCommandsByPlan builds contexts for a command for every project that has
+// pending plans in this ctx.
+func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *command.Context, commentCmd *CommentCommand) ([]command.ProjectContext, error) {
+	plans, err := p.findPendingPlans(ctx, commentCmd.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -1398,7 +1514,7 @@ func (p *DefaultProjectCommandBuilder) buildAllProjectCommandsByPlan(ctx *comman
 		if err != nil {
 			return nil, fmt.Errorf("building command for dir '%s': %w", plan.RepoRelDir, err)
 		}
-		if commentCmd.Name == command.Apply {
+		if commentCmd.Name == command.Apply && p.DurablePlans == nil {
 			planBasePath := filepath.Join(plan.planRepoDir(), plan.RepoRelDir)
 			planPath, err := pendingPlanFilePath(plan)
 			if err != nil {
@@ -1658,13 +1774,14 @@ func (p *DefaultProjectCommandBuilder) buildProjectCommand(ctx *command.Context,
 	} else {
 		repoDir, err = p.WorkingDir.GetWorkingDir(ctx.Pull.BaseRepo, ctx.Pull, DefaultWorkspace)
 	}
+	recoverDurablePlan := p.DurablePlans != nil && cmd.Name == command.Apply
 	recloned := false
 	if errors.Is(err, os.ErrNotExist) {
 		// Re-clone only if the plan store can recover plans externally.
 		// LocalPlanStore signals this via ErrRestoreNotSupported; external
 		// stores (S3) return nil and Load restores the plan in doApply before
 		// plan validation (this path does not call RestorePlans).
-		if errors.Is(p.PlanStore.RestorePlans("", "", "", 0), runtime.ErrRestoreNotSupported) {
+		if !recoverDurablePlan && errors.Is(p.PlanStore.RestorePlans("", "", "", 0), runtime.ErrRestoreNotSupported) {
 			return projCtx, errors.New("no working directory found–did you run plan?")
 		}
 		ctx.Log.Info("working directory missing, re-cloning repo for apply")
@@ -1706,12 +1823,19 @@ func (p *DefaultProjectCommandBuilder) buildProjectCommand(ctx *command.Context,
 	if err != nil {
 		return projCtx, err
 	}
-	if recloned {
+	if recoverDurablePlan {
+		for i := range projCtx {
+			workspace := projCtx[i].Workspace
+			if _, err := p.getOrCloneRecoveryWorkspace(ctx, workspace); err != nil {
+				return nil, fmt.Errorf("opening workspace %q for apply: %w", workspace, err)
+			}
+		}
+	} else if recloned {
 		if err := p.cloneMissingWorkspaces(ctx, projCtx); err != nil {
 			return nil, err
 		}
 	}
-	if cmd.Name == command.Apply {
+	if cmd.Name == command.Apply && p.DurablePlans == nil {
 		if err := p.setExpectedPlanHashes(ctx, projCtx); err != nil {
 			return nil, err
 		}

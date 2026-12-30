@@ -69,7 +69,11 @@ func (s *Store) DeletePullStatus(p models.PullRequest) error {
 		if err := s.guard(tx, p); err != nil {
 			return err
 		}
-		return tx.Where("pull_id IN (?)", pullIDs(tx, p.BaseRepo, p.Num)).Delete(&pullStatus{}).Error
+		pull := pullIDs(tx, p.BaseRepo, p.Num)
+		if err := deletePlanArtifacts(tx, pull); err != nil {
+			return err
+		}
+		return tx.Where("pull_id IN (?)", pull).Delete(&pullStatus{}).Error
 	})
 }
 
@@ -108,6 +112,11 @@ func (s *Store) UpdatePullWithResults(p models.PullRequest, results []command.Pr
 		if err != nil {
 			return err
 		}
+		// A plan from another commit cannot be applied. Dropping it here keeps
+		// saved plans consistent with the status reset in mergeStatus.
+		if err := discardSupersededPlans(tx, pullIDs(tx, p.BaseRepo, p.Num), p); err != nil {
+			return err
+		}
 		status := pullStatus{PullID: row.ID, Revision: p.HeadCommit, BaseBranch: p.BaseBranch}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "pull_id"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "base_branch"})}).Create(&status).Error; err != nil {
 			return err
@@ -123,6 +132,11 @@ func (s *Store) UpdatePullWithResults(p models.PullRequest, results []command.Pr
 			entry := projectStatus{PullID: row.ID, ProjectID: project.ID, RepositoryID: row.RepositoryID, Position: position, Status: result.Status, Policies: result.PolicyStatus, PlanHash: result.PlanHash}
 			if err := tx.Create(&entry).Error; err != nil {
 				return err
+			}
+			if result.Status == models.DiscardedPlanStatus || result.Status == models.AppliedPlanStatus || result.Status == models.ErroredPlanStatus {
+				if err := tx.Where("pull_id = ? AND project_id = ?", row.ID, project.ID).Delete(&planArtifact{}).Error; err != nil {
+					return err
+				}
 			}
 		}
 		return nil

@@ -280,7 +280,7 @@ func (s *Store) AcquireAPIJobUnlock(id, executionID, actor string, confirmedStop
 		if err := acquireRecovery(tx, source.PullID, executionID, source.Revision, actor, confirmedStopped, &source); err != nil {
 			return err
 		}
-		return discardPlans(tx, source.PullID)
+		return discardPlans(tx, source.PullID, true)
 	})
 	return p, err
 }
@@ -291,17 +291,21 @@ func (s *Store) DiscardPlans(p models.PullRequest) error {
 		if err := s.checkExecutionStopped(tx, p); err != nil {
 			return err
 		}
-		return discardPlans(tx, pullIDs(tx, p.BaseRepo, p.Num))
+		return discardPlans(tx, pullIDs(tx, p.BaseRepo, p.Num), true)
 	})
 }
 
 // discardPlans includes projects without reservation rows. Applied dependencies remain valid.
-func discardPlans(tx *gorm.DB, pullID any) error {
+func discardPlans(tx *gorm.DB, pullID any, clearPolicyApprovals bool) error {
+	updates := map[string]any{"status": models.DiscardedPlanStatus, "plan_hash": ""}
+	if clearPolicyApprovals {
+		updates["policies"] = nil
+	}
 	if err := tx.Model(&projectStatus{}).Where("pull_id IN (?) AND status <> ?", pullID, models.AppliedPlanStatus).
-		Updates(map[string]any{"status": models.DiscardedPlanStatus, "plan_hash": "", "policies": nil}).Error; err != nil {
+		Updates(updates).Error; err != nil {
 		return fmt.Errorf("discarding pull request plans: %w", err)
 	}
-	return nil
+	return deletePlanArtifacts(tx, pullID)
 }
 
 func acquireRecovery(tx *gorm.DB, pullID, executionID, revision, actor string, confirmed bool, source *job) error {

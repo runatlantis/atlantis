@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/runtime"
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -387,6 +388,8 @@ type DefaultProjectCommandRunner struct {
 	CancellationTracker       CancellationTracker
 	ApplyPlanValidator        ApplyPlanValidator
 	PlanStore                 runtime.PlanStore
+	// DurablePlans is set only with durable storage.
+	DurablePlans *artifacts.PlanService
 	// VarFileAllowlistChecker re-checks comment var-file arguments once the
 	// repository is cloned, so that a committed symlink cannot point a
 	// repository-relative path at a file outside the clone.
@@ -662,6 +665,9 @@ func (p *DefaultProjectCommandRunner) doPolicyCheck(ctx command.ProjectContext) 
 		return nil, "", err
 	}
 
+	if p.DurablePlans != nil {
+		ctx.ArtifactsDir = runtime.ArtifactDir(absPath, ctx.Workspace, ctx.ProjectName)
+	}
 	var failure string
 	outputs, err := p.runSteps(ctx.Steps, ctx, absPath)
 	var errs error
@@ -903,6 +909,17 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 		}
 		return nil, "", err
 	}
+	durable := p.DurablePlans != nil
+	if durable {
+		ctx.ArtifactsDir = runtime.ArtifactDir(projAbsPath, ctx.Workspace, ctx.ProjectName)
+		if err := p.discardProjectPlan(ctx); err != nil {
+			if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
+				ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
+			}
+			return nil, "", fmt.Errorf("discarding previous plan: %w", err)
+		}
+	}
+
 	if err := p.checkVarFilesResolved(ctx, repoDir, projAbsPath); err != nil {
 		if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
 			ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
@@ -914,9 +931,11 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 	// checks and plan execution use the same tree.
 	failure, err := p.CommandRequirementHandler.ValidatePlanProject(repoDir, ctx)
 	if failure != "" || err != nil {
-		if deleteErr := p.WorkingDir.DeletePlan(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName); deleteErr != nil {
-			ctx.Log.Err("error deleting stale plan after plan validation failure: %v", deleteErr)
-			return nil, failure, fmt.Errorf("deleting stale plan after plan validation failure: %w", deleteErr)
+		if !durable {
+			if deleteErr := p.WorkingDir.DeletePlan(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, ctx.Workspace, ctx.RepoRelDir, ctx.ProjectName); deleteErr != nil {
+				ctx.Log.Err("error deleting stale plan after plan validation failure: %v", deleteErr)
+				return nil, failure, fmt.Errorf("deleting stale plan after plan validation failure: %w", deleteErr)
+			}
 		}
 		if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
 			ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
@@ -924,7 +943,33 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 		return nil, failure, err
 	}
 
-	outputs, err := p.runSteps(ctx.Steps, ctx, projAbsPath)
+	keepArtifacts := false
+	if durable {
+		if err := os.Mkdir(ctx.ArtifactsDir, 0700); err != nil {
+			if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
+				ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
+			}
+			return nil, "", fmt.Errorf("creating plan artifact directory: %w", err)
+		}
+		defer func() {
+			if !keepArtifacts {
+				removeArtifactDir(ctx)
+			}
+		}()
+	}
+	// Read the merge parent under the same checkout lock as the plan.
+	unlockGit := p.WorkingDir.GitReadLock(ctx.Pull.BaseRepo, ctx.Pull, ctx.Workspace)
+	defer unlockGit()
+	if durable && ctx.Pull.Num > 0 && workingDirUsesMergeCheckout(p.WorkingDir) {
+		ctx.PlanBaseCommit, err = checkedOutCommit(repoDir, "HEAD^1")
+		if err != nil {
+			if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
+				ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
+			}
+			return nil, "", err
+		}
+	}
+	outputs, err := p.runStepsLocked(ctx.Steps, ctx, projAbsPath)
 
 	if err != nil {
 		if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
@@ -933,7 +978,7 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 		return nil, "", errorWithStepOutput(err, outputs)
 	}
 
-	planHash, err := planStagePlanHash(ctx, projAbsPath)
+	planHash, err := planStagePlanHash(ctx, projAbsPath, durable)
 	if err != nil {
 		if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
 			ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
@@ -941,6 +986,21 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 		return nil, "", errorWithStepOutput(err, outputs)
 	}
 
+	// A workflow that writes no plan file still saves $ARTIFACTS_DIR and the
+	// plan's base commit, so a bare apply finds the project.
+	if durable {
+		ctx.BuiltInPlan = hasAtlantisManagedPlanStep(ctx.Steps)
+		err = p.DurablePlans.Save(ctx, runtime.GetPlanFilePath(ctx, projAbsPath), planHash)
+		if err != nil {
+			if unlockErr := lockAttempt.UnlockFn(); unlockErr != nil {
+				ctx.Log.Err("error unlocking state after plan error: %v", unlockErr)
+			}
+			return nil, "", errorWithStepOutput(fmt.Errorf("saving completed plan: %w", err), outputs)
+		}
+	}
+
+	// Policy check steps can write here even when no plan was saved.
+	keepArtifacts = true
 	return &models.PlanSuccess{
 		LockURL:         p.LockURLGenerator.GenerateLockURL(lockAttempt.LockKey),
 		TerraformOutput: strings.Join(outputs, "\n"),
@@ -955,9 +1015,12 @@ func (p *DefaultProjectCommandRunner) doPlan(ctx command.ProjectContext) (*model
 // wrote so that apply can verify the file it is handed is the one produced
 // here. The hash is recorded with the project's plan status. A plan stage
 // without a built-in plan step manages its own plan file, so there is nothing
-// for Atlantis to bind and the hash is empty.
-func planStagePlanHash(ctx command.ProjectContext, absPath string) (string, error) {
-	if !hasAtlantisManagedPlanStep(ctx.Steps) {
+// for Atlantis to bind and the hash is empty. With durable storage, a plan
+// such a stage writes to $PLANFILE is hashed so the database can record it,
+// and the hash stays empty when it writes none.
+func planStagePlanHash(ctx command.ProjectContext, absPath string, durable bool) (string, error) {
+	builtInPlan := hasAtlantisManagedPlanStep(ctx.Steps)
+	if !builtInPlan && !durable {
 		return "", nil
 	}
 	planPath, err := safePlanFilePath(ctx, absPath)
@@ -967,6 +1030,9 @@ func planStagePlanHash(ctx command.ProjectContext, absPath string) (string, erro
 	planHash, err := hashFile(runtime.GetPlanFileDir(ctx, absPath), planPath)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if !builtInPlan {
+				return "", nil
+			}
 			return "", fmt.Errorf("plan step did not write a plan file for dir %q workspace %q project %q", ctx.RepoRelDir, ctx.Workspace, ctx.ProjectName)
 		}
 		return "", fmt.Errorf("hashing plan file for dir %q workspace %q project %q: %w", ctx.RepoRelDir, ctx.Workspace, ctx.ProjectName, err)
@@ -997,6 +1063,21 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 		return "", "", "", err
 	}
 
+	var artifact *artifacts.PlanArtifact
+	durable := p.DurablePlans != nil
+	if durable {
+		ctx.ArtifactsDir = runtime.ArtifactDir(absPath, ctx.Workspace, ctx.ProjectName)
+		project := models.NewProject(ctx.Pull.BaseRepo.FullName, ctx.RepoRelDir, ctx.ProjectName)
+		artifact, err = p.DurablePlans.Records.PlanArtifact(ctx.Pull, project, ctx.Workspace)
+		if err != nil {
+			return "", "", "", err
+		}
+		if artifact != nil {
+			ctx.PlanBaseCommit = artifact.BaseCommit
+			ctx.BuiltInPlan = artifact.BuiltInPlan
+		}
+	}
+
 	failure, err = p.CommandRequirementHandler.ValidateApplyProject(repoDir, ctx)
 	if failure != "" || err != nil {
 		return "", "", failure, err
@@ -1024,22 +1105,21 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 	}
 	defer unlockFn()
 
-	// External plan stores put .tfplan on disk only via Load/RestorePlans.
-	// Targeted apply re-clones without RestorePlans; Load must run before
-	// ValidateProjectPlan (which stats the local file) and before hashing.
-	if err := p.ensurePlanLoaded(ctx, absPath); err != nil {
+	// Restore before validating the plan and before any custom apply steps.
+	if err := p.ensurePlanLoaded(ctx, absPath, artifact); err != nil {
 		return "", "", "", err
 	}
 
-	// Workflows assembled only from custom run steps manage their own plan
-	// artifact, so Atlantis cannot require or hash a convention plan file for
-	// them. Their durable plan state is still validated.
-	managedPlanFile := requiresManagedPlanFileForApply(ctx)
+	// A custom workflow can manage its own file or save one in the archive.
+	managedPlanFile := requiresManagedPlanFileForApply(ctx) || (artifact != nil && artifact.PlanHash != "")
 	defaultApplyPlanValidator, usingDefaultApplyPlanValidator := p.ApplyPlanValidator.(*DefaultApplyPlanValidator)
-	if ctx.CommandName == command.Apply && managedPlanFile && usingDefaultApplyPlanValidator {
+	if ctx.CommandName == command.Apply && (managedPlanFile || durable) && usingDefaultApplyPlanValidator {
 		recordedHash, err := defaultApplyPlanValidator.RecordedPlanHash(ctx)
 		if err != nil {
 			return "", "", "", err
+		}
+		if durable && artifact == nil && recordedHash != "" {
+			return "", "", "", errors.New("saved plan is missing; run `atlantis plan` again")
 		}
 		if recordedHash != "" {
 			// The plan step recorded this hash when it wrote the file. Bind
@@ -1047,7 +1127,7 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 			// a file replaced after planning fails the apply step's final
 			// check as well as the validation below.
 			ctx.ExpectedPlanHash = recordedHash
-		} else {
+		} else if !durable {
 			planPath, err := safePlanFilePath(ctx, absPath)
 			if err != nil {
 				return "", "", "", err
@@ -1068,7 +1148,7 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 
 	if p.ApplyPlanValidator != nil {
 		if managedPlanFile {
-			if err := p.ApplyPlanValidator.ValidateProjectPlan(ctx, absPath); err != nil {
+			if err := p.discardRejectedPlan(ctx, p.ApplyPlanValidator.ValidateProjectPlan(ctx, absPath)); err != nil {
 				return "", "", "", err
 			}
 		} else if err := p.ApplyPlanValidator.ValidateProjectPlanStatus(ctx); err != nil {
@@ -1109,6 +1189,11 @@ func (p *DefaultProjectCommandRunner) doApply(ctx command.ProjectContext) (apply
 		return "", remoteApplyRunURL, "", errorWithStepOutput(err, outputs)
 	}
 
+	if durable {
+		if err := p.discardProjectPlan(ctx); err != nil {
+			ctx.Log.Warn("discarding applied plan: %s", err)
+		}
+	}
 	return strings.Join(outputs, "\n"), remoteApplyRunURL, "", nil
 }
 
@@ -1230,6 +1315,7 @@ func (p *DefaultProjectCommandRunner) doImport(ctx command.ProjectContext) (out 
 		return nil, "", fmt.Errorf("%s\n%s", err, strings.Join(outputs, "\n"))
 	}
 
+	p.discardStateChangePlan(ctx, projAbsPath)
 	// after import, re-plan command is required without import args
 	rePlanCmd := strings.TrimSpace(strings.Split(ctx.RePlanCmd, "--")[0])
 	return &models.ImportSuccess{
@@ -1279,6 +1365,7 @@ func (p *DefaultProjectCommandRunner) doStateRm(ctx command.ProjectContext) (out
 		return nil, "", fmt.Errorf("%s\n%s", err, strings.Join(outputs, "\n"))
 	}
 
+	p.discardStateChangePlan(ctx, projAbsPath)
 	// after state rm, re-plan command is required without state rm args
 	rePlanCmd := strings.TrimSpace(strings.Split(ctx.RePlanCmd, "--")[0])
 	return &models.StateRmSuccess{
@@ -1287,12 +1374,42 @@ func (p *DefaultProjectCommandRunner) doStateRm(ctx command.ProjectContext) (out
 	}, "", nil
 }
 
-// ensurePlanLoaded downloads the plan from the external store (if any) so it
-// exists at the expected local path before validation and terraform apply.
-// LocalPlanStore.Load is a no-op. Not called again before the second
-// ValidateProjectPlan in runSteps so pre-apply run steps that mutate the plan
-// still fail the re-check.
-func (p *DefaultProjectCommandRunner) ensurePlanLoaded(ctx command.ProjectContext, absPath string) error {
+func (p *DefaultProjectCommandRunner) discardStateChangePlan(ctx command.ProjectContext, project string) {
+	if p.DurablePlans == nil {
+		return
+	}
+	ctx.ArtifactsDir = runtime.ArtifactDir(project, ctx.Workspace, ctx.ProjectName)
+	if err := p.discardProjectPlan(ctx); err != nil {
+		ctx.Log.Warn("discarding saved plan after state change: %s", err)
+	}
+}
+
+func (p *DefaultProjectCommandRunner) discardProjectPlan(ctx command.ProjectContext) error {
+	if err := p.DurablePlans.Discard(ctx); err != nil {
+		return err
+	}
+	return removeAllSubPath(filepath.Dir(ctx.ArtifactsDir), ctx.ArtifactsDir)
+}
+
+func removeArtifactDir(ctx command.ProjectContext) {
+	if err := removeAllSubPath(filepath.Dir(ctx.ArtifactsDir), ctx.ArtifactsDir); err != nil {
+		ctx.Log.Warn("removing plan artifact directory: %s", err)
+	}
+}
+
+func (p *DefaultProjectCommandRunner) discardRejectedPlan(ctx command.ProjectContext, err error) error {
+	if p.DurablePlans != nil {
+		if _, discarded := errors.AsType[planRejectionError](err); discarded {
+			if deleteErr := p.discardProjectPlan(ctx); deleteErr != nil {
+				return errors.Join(err, fmt.Errorf("discarding rejected saved plan: %w", deleteErr))
+			}
+		}
+	}
+	return err
+}
+
+// Restore once so the final validation catches changes made by apply steps.
+func (p *DefaultProjectCommandRunner) ensurePlanLoaded(ctx command.ProjectContext, absPath string, artifact *artifacts.PlanArtifact) error {
 	store := p.PlanStore
 	if store == nil {
 		store = &runtime.LocalPlanStore{}
@@ -1301,6 +1418,9 @@ func (p *DefaultProjectCommandRunner) ensurePlanLoaded(ctx command.ProjectContex
 	if err != nil {
 		return err
 	}
+	if ctx.ArtifactsDir != "" {
+		return artifacts.RestorePlan(ctx, artifact, planPath)
+	}
 	if err := store.Load(ctx, planPath); err != nil {
 		return fmt.Errorf("loading plan: %w", err)
 	}
@@ -1308,12 +1428,14 @@ func (p *DefaultProjectCommandRunner) ensurePlanLoaded(ctx command.ProjectContex
 }
 
 func (p *DefaultProjectCommandRunner) runSteps(steps []valid.Step, ctx command.ProjectContext, absPath string) ([]string, error) {
-	var outputs []string
-
 	// Hold a read lock for the whole step run so clone/reset/merge cannot run in this dir until we're done.
 	unlock := p.WorkingDir.GitReadLock(ctx.Pull.BaseRepo, ctx.Pull, ctx.Workspace)
 	defer unlock()
+	return p.runStepsLocked(steps, ctx, absPath)
+}
 
+func (p *DefaultProjectCommandRunner) runStepsLocked(steps []valid.Step, ctx command.ProjectContext, absPath string) ([]string, error) {
+	var outputs []string
 	envs := make(map[string]string)
 	for _, step := range steps {
 		if p.Execution != nil {
@@ -1337,7 +1459,7 @@ func (p *DefaultProjectCommandRunner) runSteps(steps []valid.Step, ctx command.P
 				return outputs, err
 			}
 			if ctx.CommandName == command.Apply && p.ApplyPlanValidator != nil {
-				if err = p.ApplyPlanValidator.ValidateProjectPlan(ctx, absPath); err != nil {
+				if err = p.discardRejectedPlan(ctx, p.ApplyPlanValidator.ValidateProjectPlan(ctx, absPath)); err != nil {
 					return outputs, err
 				}
 			}
@@ -1373,6 +1495,15 @@ func (p *DefaultProjectCommandRunner) runSteps(steps []valid.Step, ctx command.P
 		}
 		if err != nil {
 			return outputs, err
+		}
+		if p.DurablePlans != nil {
+			switch step.StepName {
+			case "apply", "import", "state_rm":
+				// The plan is used or stale now, even if a later step fails.
+				if err := p.DurablePlans.Discard(ctx); err != nil {
+					ctx.Log.Warn("discarding saved plan after %s: %s", step.StepName, err)
+				}
+			}
 		}
 	}
 	return outputs, nil

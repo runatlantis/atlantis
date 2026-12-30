@@ -61,14 +61,14 @@ type WorkingDir interface {
 	// When autoplanWhenModified patterns are provided, only divergence affecting
 	// files matching those patterns is considered. When patterns are empty,
 	// any divergence is reported.
-	HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool
+	HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest, planBaseCommit string) bool
 	// HasDivergedFromPullHead checks if the pull request head has diverged from
 	// the base branch.
 	HasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool
-	// GetDivergedFiles returns the files changed on the base branch since the
-	// current checkout. When merge checkout is disabled there is no divergence
+	// GetDivergedFiles compares the base branch with the saved merge parents
+	// or the current checkout. When merge checkout is disabled there is no divergence
 	// check, so this returns no files and no error.
-	GetDivergedFiles(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error)
+	GetDivergedFiles(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest, planBaseCommit string) ([]string, error)
 	// GetDivergedFilesFromPullHead returns the files changed on the base branch
 	// since the pull request head.
 	GetDivergedFilesFromPullHead(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error)
@@ -138,7 +138,7 @@ func (w *FileWorkspace) Clone(logger logging.SimpleLogging, headRepo models.Repo
 	// isBranchAtTargetRef only runs "git rev-parse" which is read-only.
 	if _, err := os.Stat(cloneDir); err == nil {
 		gitReadUnlockFn := w.gitReadLock(cloneDir)
-		isUpToDate, err := w.isBranchAtTargetRef(logger, c, p.HeadCommit)
+		isUpToDate, err := isBranchAtTargetRef(logger, c.dir, p.HeadCommit, w.CheckoutMerge && p.Num > 0)
 		gitReadUnlockFn()
 		if err == nil && isUpToDate {
 			logger.Info("repo is at correct commit %q so will not re-clone (fast path)", p.HeadCommit)
@@ -175,7 +175,7 @@ func (w *FileWorkspace) attemptReuseCloneDir(logger logging.SimpleLogging, c wra
 	}
 	logger.Debug("clone directory '%s' already exists, checking if it's at the right commit", cloneDir)
 
-	isUpToDate, err := w.isBranchAtTargetRef(logger, c, c.pr.HeadCommit)
+	isUpToDate, err := isBranchAtTargetRef(logger, c.dir, c.pr.HeadCommit, w.CheckoutMerge && c.pr.Num > 0)
 	if err != nil {
 		return false, err
 	}
@@ -317,7 +317,7 @@ func (w *FileWorkspace) recheckDiverged(logger logging.SimpleLogging, p models.P
 	return w.hasDiverged(logger, cloneDir)
 }
 
-func (w *FileWorkspace) HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest) bool {
+func (w *FileWorkspace) HasDiverged(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest, planBaseCommit string) bool {
 	logger.Debug("HasDiverged: starting divergence check in %s", cloneDir)
 	if !w.CheckoutMerge {
 		logger.Debug("HasDiverged: CheckoutMerge is false, skipping divergence check")
@@ -333,7 +333,11 @@ func (w *FileWorkspace) HasDiverged(logger logging.SimpleLogging, cloneDir strin
 	defer unlockGitRefLock()
 
 	if len(autoplanWhenModified) > 0 {
-		return w.hasDivergedForPatterns(logger, cloneDir, projectPath, autoplanWhenModified, pullRequest, w.getDivergedFiles)
+		return w.hasDivergedForPatterns(logger, cloneDir, projectPath, autoplanWhenModified, pullRequest, "HEAD", planBaseCommit)
+	}
+	// No patterns, so any new base commit counts. Compare with the plan's own base.
+	if planBaseCommit != "" {
+		return w.hasDivergedFromPlanBase(logger, cloneDir, pullRequest, planBaseCommit)
 	}
 	return w.hasDiverged(logger, cloneDir)
 }
@@ -352,12 +356,12 @@ func (w *FileWorkspace) HasDivergedFromPullHead(logger logging.SimpleLogging, cl
 	defer unlockGitRefLock()
 
 	if len(autoplanWhenModified) > 0 {
-		return w.hasDivergedForPatterns(logger, cloneDir, projectPath, autoplanWhenModified, pullRequest, w.getDivergedFilesFromPullHead)
+		return w.hasDivergedForPatterns(logger, cloneDir, projectPath, autoplanWhenModified, pullRequest, w.pullHeadRef(logger, cloneDir), "")
 	}
 	return w.hasDivergedFromPullHead(logger, cloneDir, pullRequest)
 }
 
-func (w *FileWorkspace) GetDivergedFiles(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error) {
+func (w *FileWorkspace) GetDivergedFiles(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest, planBaseCommit string) ([]string, error) {
 	logger.Debug("GetDivergedFiles: getting diverged files in %s", cloneDir)
 	if !w.CheckoutMerge {
 		logger.Debug("GetDivergedFiles: CheckoutMerge is false, skipping diverged file lookup")
@@ -370,7 +374,7 @@ func (w *FileWorkspace) GetDivergedFiles(logger logging.SimpleLogging, cloneDir 
 	unlockGitRefLock := w.gitRefLock(cloneDir)
 	defer unlockGitRefLock()
 
-	return w.getDivergedFiles(logger, cloneDir, pullRequest)
+	return w.getDivergedFilesFromRef(logger, cloneDir, pullRequest, "HEAD", planBaseCommit)
 }
 
 func (w *FileWorkspace) GetDivergedFilesFromPullHead(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error) {
@@ -416,6 +420,29 @@ func (w *FileWorkspace) hasDiverged(logger logging.SimpleLogging, cloneDir strin
 	return hasDiverged
 }
 
+// hasDivergedFromPlanBase checks if the base branch has commits the plan did not
+// include. It counts commits because git log omits files changed only in a merge
+// commit. Caller must hold gitRefLock and gitReadLock.
+func (w *FileWorkspace) hasDivergedFromPlanBase(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest, planBaseCommit string) bool {
+	fetchCmd := exec.Command("git", "fetch")
+	fetchCmd.Dir = cloneDir
+	if output, err := fetchCmd.CombinedOutput(); err != nil {
+		logger.Warn("HasDiverged: fetching repo has failed: %s", string(output))
+		return true
+	}
+
+	countCmd := exec.Command("git", "rev-list", "--count", "origin/"+pullRequest.BaseBranch, "--not", planBaseCommit, pullRequest.HeadCommit, "--") //nolint:gosec // revisions come from the checkout and PR.
+	countCmd.Dir = cloneDir
+	output, err := countCmd.CombinedOutput()
+	if err != nil {
+		logger.Warn("HasDiverged: counting base branch commits has failed: %s", string(output))
+		return true
+	}
+	hasDiverged := strings.TrimSpace(string(output)) != "0"
+	logger.Debug("HasDiverged: result=%t", hasDiverged)
+	return hasDiverged
+}
+
 func (w *FileWorkspace) hasDivergedFromPullHead(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) bool {
 	if pullRequest.BaseBranch == "" {
 		logger.Debug("HasDiverged: pull request base branch is empty, using git status divergence check")
@@ -435,11 +462,11 @@ func (w *FileWorkspace) hasDivergedFromPullHead(logger logging.SimpleLogging, cl
 
 // hasDivergedForPatterns checks if the base branch has new commits that affect files
 // matching the given when_modified patterns. Caller must hold gitRefLock and gitReadLock.
-func (w *FileWorkspace) hasDivergedForPatterns(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest, getDivergedFiles func(logging.SimpleLogging, string, models.PullRequest) ([]string, error)) bool {
+func (w *FileWorkspace) hasDivergedForPatterns(logger logging.SimpleLogging, cloneDir string, projectPath string, autoplanWhenModified []string, pullRequest models.PullRequest, startRef, planBaseCommit string) bool {
 	logger.Debug("HasDiverged: running targeted divergence check for project %s with %d patterns",
 		projectPath, len(autoplanWhenModified))
 
-	nonEmptyChangedFiles, err := getDivergedFiles(logger, cloneDir, pullRequest)
+	nonEmptyChangedFiles, err := w.getDivergedFilesFromRef(logger, cloneDir, pullRequest, startRef, planBaseCommit)
 	if err != nil {
 		logger.Warn("HasDiverged: getting changed files has failed: %s", err)
 		return true
@@ -499,16 +526,12 @@ func divergedFilesCommandError(action string, err error, output []byte) error {
 	return fmt.Errorf("%s: %w: %s", action, err, trimmedOutput)
 }
 
-func (w *FileWorkspace) getDivergedFiles(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error) {
-	return w.getDivergedFilesFromRef(logger, cloneDir, pullRequest, "HEAD")
-}
-
 func (w *FileWorkspace) getDivergedFilesFromPullHead(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest) ([]string, error) {
 	pullHeadRef := w.pullHeadRef(logger, cloneDir)
-	return w.getDivergedFilesFromRef(logger, cloneDir, pullRequest, pullHeadRef)
+	return w.getDivergedFilesFromRef(logger, cloneDir, pullRequest, pullHeadRef, "")
 }
 
-func (w *FileWorkspace) getDivergedFilesFromRef(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest, startRef string) ([]string, error) {
+func (w *FileWorkspace) getDivergedFilesFromRef(logger logging.SimpleLogging, cloneDir string, pullRequest models.PullRequest, startRef, planBaseCommit string) ([]string, error) {
 	logger.Debug("GetDivergedFiles: running git fetch")
 	fetchCmd := exec.Command("git", "fetch")
 	fetchCmd.Dir = cloneDir
@@ -518,10 +541,14 @@ func (w *FileWorkspace) getDivergedFilesFromRef(logger logging.SimpleLogging, cl
 	}
 
 	remoteRef := fmt.Sprintf("origin/%s", pullRequest.BaseBranch)
-	revisionRange := fmt.Sprintf("%s..%s", startRef, remoteRef)
-
-	logger.Debug("GetDivergedFiles: getting changed files in %s", revisionRange)
-	changedFilesCmd := exec.Command("git", "log", revisionRange, "--name-only", "--format=") //nolint:gosec // remoteRef is from pullRequest.BaseBranch, a controlled VCS branch name
+	args := []string{"log", "--name-only", "--format=", startRef + ".." + remoteRef}
+	if planBaseCommit != "" {
+		// A new checkout may already contain later base commits. Exclude both
+		// parents of the merge used by this plan, even if that merge is gone.
+		args = []string{"log", "--name-only", "--format=", remoteRef, "--not", planBaseCommit, pullRequest.HeadCommit, "--"}
+	}
+	logger.Debug("GetDivergedFiles: git %s", strings.Join(args, " "))
+	changedFilesCmd := exec.Command("git", args...) //nolint:gosec // revisions come from the checkout and PR.
 	changedFilesCmd.Dir = cloneDir
 	outputChangedFiles, err := changedFilesCmd.CombinedOutput()
 	if err != nil {
@@ -604,7 +631,7 @@ func (w *FileWorkspace) updateToRef(logger logging.SimpleLogging, c wrappedGitCo
 	}
 
 	// Now just as a final check make sure we got ourselves to the right commit
-	isUpToDate, err := w.isBranchAtTargetRef(logger, c, targetRef)
+	isUpToDate, err := isBranchAtTargetRef(logger, c.dir, targetRef, w.CheckoutMerge && c.pr.Num > 0)
 	if err != nil {
 		return err
 	}
@@ -635,7 +662,7 @@ func (w *FileWorkspace) cleanStalePlanFiles(logger logging.SimpleLogging, c wrap
 }
 
 // isBranchAtTargetRef confirm
-func (w *FileWorkspace) isBranchAtTargetRef(logger logging.SimpleLogging, c wrappedGitContext, targetRef string) (bool, error) {
+func isBranchAtTargetRef(logger logging.SimpleLogging, dir, targetRef string, merge bool) (bool, error) {
 	// We use git rev-parse to see if our repo is at the right commit.
 	// If just checking out the pull request branch or if there is no
 	// pull request (API triggered with a custom git ref), we can use HEAD.
@@ -643,11 +670,11 @@ func (w *FileWorkspace) isBranchAtTargetRef(logger logging.SimpleLogging, c wrap
 	// because we'll already have performed a merge. Instead, we'll check
 	// HEAD^2 since that will be the commit before our merge.
 	pullHead := "HEAD"
-	if w.CheckoutMerge && c.pr.Num > 0 {
+	if merge {
 		pullHead = "HEAD^2"
 	}
 	revParseCmd := exec.Command("git", "rev-parse", pullHead) // #nosec
-	revParseCmd.Dir = c.dir
+	revParseCmd.Dir = dir
 	outputRevParseCmd, err := revParseCmd.CombinedOutput()
 	if err != nil {
 		return false, err
@@ -1169,6 +1196,13 @@ func (w *FileWorkspace) DeletePlan(logger logging.SimpleLogging, r models.Repo, 
 	planDir, err := w.planProjectDir(r, p, workspace, projectPath)
 	if err != nil {
 		return err
+	}
+	if w.InstanceScoped {
+		root, err := w.planPullDir(r, p)
+		if err != nil {
+			return err
+		}
+		return removeAllSubPath(root, runtime.ArtifactDir(planDir, workspace, projectName))
 	}
 	planPath := filepath.Join(planDir, runtime.GetPlanFilename(workspace, projectName))
 	if err := utils.EnsureSubPath(planDir, planPath); err != nil {

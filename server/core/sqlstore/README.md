@@ -13,8 +13,16 @@ SQLite's clock has millisecond resolution.
 
 `OpenServer` holds a process lock before opening or migrating SQLite. Run one
 server on local or block-backed storage; network filesystems are unsupported.
-The store holds project locks, global command locks, pull request status, jobs
-and execution claims.
+The store holds project locks, global command locks, pull request status, jobs,
+execution claims and saved plans.
+
+`plan_artifacts` uses the producing job ID as its primary key. A unique index
+limits each project and pull to one pending ZIP. The plan and archive have
+separate checksums. Discovery reads only metadata from successful plan jobs.
+Merge plans record the base parent for per-project `undiverged` checks.
+Writes and discards require the pull's execution claim. Policy check and apply jobs
+record the producer in `jobs.plan_job_id` when they start. This link survives
+archive replacement and deletion.
 
 Commands own persisted execution claims until completion, and lock, status and
 job writes require the live claim. Startup marks leftover claims uncertain,

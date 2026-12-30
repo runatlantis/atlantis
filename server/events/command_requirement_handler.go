@@ -232,5 +232,5 @@ func (a *DefaultCommandRequirementHandler) hasDiverged(repoDir string, ctx comma
 	if cmd == command.Plan {
 		return a.WorkingDir.HasDivergedFromPullHead(ctx.Log, repoDir, ctx.RepoRelDir, autoplanWhenModified, ctx.Pull)
 	}
-	return a.WorkingDir.HasDiverged(ctx.Log, repoDir, ctx.RepoRelDir, autoplanWhenModified, ctx.Pull)
+	return a.WorkingDir.HasDiverged(ctx.Log, repoDir, ctx.RepoRelDir, autoplanWhenModified, ctx.Pull, ctx.PlanBaseCommit)
 }

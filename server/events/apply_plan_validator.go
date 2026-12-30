@@ -42,10 +42,9 @@ type DefaultApplyPlanValidator struct {
 
 var errStaleCommandHead = errors.New("stale command head")
 
-// planRejectionError marks a durable-status failure that must also remove the
-// convention-managed plan artifact when one is being validated. Failures that
-// are not wrapped in it (for example a stale command head) leave the artifact
-// in place because another replica may have replaced it.
+// planRejectionError marks a failure that discards the convention-managed
+// plan artifact. Other failures (for example a stale command head) leave the
+// artifact in place because another replica may have replaced it.
 type planRejectionError struct{ err error }
 
 func (e planRejectionError) Error() string { return e.err.Error() }
@@ -337,11 +336,11 @@ func containedPlanRelPath(baseDir, path string) (string, error) {
 }
 
 func rejectProjectPlan(planPath string, format string, args ...any) error {
-	err := fmt.Errorf(format, args...)
+	rejection := planRejectionError{err: fmt.Errorf(format, args...)}
 	if removeErr := utils.RemoveIgnoreNonExistent(planPath); removeErr != nil {
-		return fmt.Errorf("%w; deleting rejected plan file %q: %v", err, planPath, removeErr)
+		return fmt.Errorf("%w; deleting rejected plan file %q: %v", rejection, planPath, removeErr)
 	}
-	return err
+	return rejection
 }
 
 func looksLikeCommitSHA(s string) bool {

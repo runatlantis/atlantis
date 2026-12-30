@@ -53,6 +53,19 @@ func (s *Store) StartJob(want models.Job) error {
 		row := job{Kind: want.Kind, ExecutionID: want.Pull.ExecutionID(), ID: want.ID, RepositoryID: p.RepositoryID, PullID: p.ID, ProjectID: &project.ID, Command: want.Command, SubCommand: want.SubCommand,
 			Arguments: want.Arguments, Steps: want.Steps, Issuer: want.Issuer.Username, IssuerTeams: want.Issuer.Teams, Trigger: want.Trigger, Revision: want.Revision,
 			State: "running", Private: want.Private, StartedAt: startedAt}
+		if want.Command == "apply" || want.Command == "policy_check" {
+			var producer string
+			err := tx.Table("plan_artifacts AS a").Select("a.job_id").
+				Joins("JOIN jobs AS j ON j.id = a.job_id").
+				Where("a.pull_id = ? AND a.project_id = ? AND a.revision = ? AND a.base_branch = ? AND j.state = ?", p.ID, project.ID, want.Pull.HeadCommit, want.Pull.BaseBranch, "succeeded").
+				Scan(&producer).Error
+			if err != nil {
+				return err
+			}
+			if producer != "" {
+				row.PlanJobID = &producer
+			}
+		}
 		if err := tx.Create(&row).Error; err != nil {
 			return fmt.Errorf("creating job: %w", err)
 		}

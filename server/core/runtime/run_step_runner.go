@@ -73,7 +73,7 @@ func (r *RunStepRunner) Run(
 		"HEAD_REPO_OWNER":                 ctx.HeadRepo.Owner,
 		"PATH":                            fmt.Sprintf("%s:%s", os.Getenv("PATH"), r.TerraformBinDir),
 		"PLANFILE":                        planFile,
-		"SHOWFILE":                        filepath.Join(path, ctx.GetShowResultFileName()),
+		"SHOWFILE":                        ctx.GetShowResultFilePath(path),
 		"POLICYCHECKFILE":                 filepath.Join(path, ctx.GetPolicyCheckResultFileName()),
 		"PROJECT_NAME":                    ctx.ProjectName,
 		"PULL_AUTHOR":                     ctx.Pull.Author,
@@ -82,6 +82,9 @@ func (r *RunStepRunner) Run(
 		"REPO_REL_DIR":                    ctx.RepoRelDir,
 		"USER_NAME":                       ctx.User.Username,
 		"WORKSPACE":                       ctx.Workspace,
+	}
+	if ctx.ArtifactsDir != "" {
+		customEnvVars["ARTIFACTS_DIR"] = ctx.ArtifactsDir
 	}
 	// Add PR metadata environment variables for plan and apply steps
 	if ctx.CommandName.String() == "plan" || ctx.CommandName.String() == "apply" {

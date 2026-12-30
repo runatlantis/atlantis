@@ -107,16 +107,47 @@ See the [feature lifecycle ADR](/contributing/adr/0004-govern-feature-lifecycles
 
 ::: warning Incomplete implementation
 This experiment implements the first SQLite portion of ADR 0005: project locks,
-global command locks, PR status, job history, execution claims, and
-cancellation. Plans, logs, PostgreSQL, and multi-instance operation are not
+global command locks, PR status, job history, execution claims, cancellation,
+and saved plans. Logs, PostgreSQL, and multi-instance operation are not
 durable yet.
 Use it only for development and testing.
 :::
 
 SQLite uses versioned Goose SQL migrations and works in CGO-disabled builds.
 The database owns project locks, global command locks, PR status, job records,
-execution claims, and cancellation requests. Plans stay in the working
-directory, as with BoltDB.
+execution claims, cancellation requests, and saved plans.
+
+### Saved plans
+
+After a successful plan, Atlantis saves the files in
+[`$ARTIFACTS_DIR`](custom-workflows.md#native-environment-variables), including
+`$PLANFILE` when the workflow wrote one, as one
+ZIP per project and PR in SQLite. Policy checks and hooks can read the local
+files. Before apply, Atlantis verifies the archive and plan hashes and replaces
+the directory with the saved contents. Changes made after plan are lost.
+
+Only `$ARTIFACTS_DIR` is restored. Apply must rebuild anything else it needs.
+The [durable default](server-side-repo-config.md#workflows) runs `init` before
+`apply`. Custom workflows that omit the apply stage default to `apply` alone.
+Commit `.terraform.lock.hcl` with checksums for the Atlantis platform. Otherwise
+apply in a new checkout can fail and require a new plan. For built-in plans,
+built-in apply selects an existing non-default workspace and fails if it was deleted.
+
+Atlantis discovers plans for the current head commit and base branch. With
+merge checkouts, [`undiverged`](command-requirements.md#undiverged) checks each
+plan against the base commit it used, even after a re-clone. Without this
+requirement, a rebuilt checkout can contain newer base branch files.
+
+Replanning discards the previous plan before running the workflow. A successful
+apply consumes the archive. A workflow that manages its own plan can skip
+`$PLANFILE`. Atlantis still saves `$ARTIFACTS_DIR`, without a plan hash, so
+`atlantis apply` finds the project. A plan kept outside `$ARTIFACTS_DIR` exists
+only in the original checkout.
+
+With automerge, Atlantis merges only after every affected project with
+autoplan enabled has applied at the current PR head. If it can't determine the
+affected projects, it leaves the PR open. BoltDB and Redis retain their
+existing automerge behavior.
 
 ### Enable
 
@@ -170,9 +201,10 @@ of this experiment.
   Locks and status are keyed by VCS instance, so same-named repositories on
   different instances never share them. Working directories and their in-process
   locks include the VCS instance to prevent same-named repo collisions.
-- Keep `data-dir` on persistent storage. It holds the database and the working
-  directories with their plans; losing it loses locks, PR status, job history,
-  execution claims, and pending plans.
+- Keep `data-dir` on persistent storage. Losing `atlantis.sqlite` loses locks,
+  PR status, job history, execution claims, and saved plans. Plans and workflow
+  files can contain plaintext secrets. Restrict access to the directory and
+  its backups and encrypt both at rest.
 - Every command, autoplan, unlock, and API call holds an execution claim on its
   PR or API invocation for its whole run, including hooks and publication. Each
   project command records a job with its issuer, trigger, revision, arguments,
@@ -260,6 +292,10 @@ history or migrate existing plans.
 
 Stop Atlantis before backing up the database. For SQLite, include WAL sidecars or
 use a consistent SQLite backup.
+
+If an earlier experimental build already applied a different migration
+`00003`, back up its database and start with a fresh data directory.
+Atlantis does not rerun an applied migration.
 
 To disable or roll back, drain commands, independently verify Terraform has stopped,
 and retain matching binary, configuration, and database backups. Remove
