@@ -135,10 +135,12 @@ func TestApplyCommandRunner_IsSilenced(t *testing.T) {
 			ExpSilenced:     true,
 		},
 		{
-			Description:     "When applying with any previous apply's, don't comment but set the 0/0 VCS status",
-			PrevApplyStored: true,
-			ExpVCSStatusSet: true,
-			ExpSilenced:     true,
+			Description:       "When applying with any previous apply's, don't comment and maintain VCS status",
+			PrevApplyStored:   true,
+			ExpVCSStatusSet:   true,
+			ExpSilenced:       true,
+			ExpVCSStatusSucc:  1,
+			ExpVCSStatusTotal: 1,
 		},
 		{
 			Description:     "When applying with unmatched target, don't comment but set the 0/0 VCS status",
@@ -258,6 +260,87 @@ func TestApplyCommandRunner_IsSilenced(t *testing.T) {
 					Any[models.ProjectCounts](),
 				)
 			}
+		})
+	}
+}
+
+func TestApplyCommandRunner_SilencedApplyAfterDiscardedPlan(t *testing.T) {
+	planned := command.ProjectResult{
+		Command:    command.Plan,
+		RepoRelDir: "discardeddir",
+		Workspace:  "default",
+		ProjectCommandOutput: command.ProjectCommandOutput{
+			PlanSuccess: &models.PlanSuccess{TerraformOutput: "Plan: 1 to add, 0 to change, 0 to destroy."},
+		},
+	}
+	applied := command.ProjectResult{
+		Command:              command.Apply,
+		RepoRelDir:           "applieddir",
+		Workspace:            "default",
+		ProjectCommandOutput: command.ProjectCommandOutput{ApplySuccess: "applied"},
+	}
+
+	cases := []struct {
+		Description string
+		Recorded    []command.ProjectResult
+		ExpCounts   models.ProjectCounts
+	}{
+		{
+			Description: "only a discarded plan",
+			Recorded:    []command.ProjectResult{planned},
+			ExpCounts:   models.ProjectCounts{Success: 0, Total: 1},
+		},
+		{
+			Description: "one applied project and one discarded plan",
+			Recorded:    []command.ProjectResult{applied, planned},
+			ExpCounts:   models.ProjectCounts{Success: 1, Total: 2},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.Description, func(t *testing.T) {
+			RegisterMockTestingT(t)
+			db, err := boltdb.New(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { db.Close() })
+
+			vcsClient := setup(t, func(tc *TestConfig) {
+				tc.SilenceNoProjects = true
+				tc.database = db
+			})
+
+			modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num, HeadCommit: "abc123", BaseBranch: "main"}
+			_, err = db.UpdatePullWithResults(modelPull, c.Recorded)
+			Ok(t, err)
+			Ok(t, db.UpdateProjectStatus(modelPull, planned.Workspace, planned.RepoRelDir, models.DiscardedPlanStatus))
+
+			cmd := &events.CommentCommand{Name: command.Apply}
+			ctx := &command.Context{
+				User:     testdata.User,
+				Log:      logging.NewNoopLogger(t),
+				Scope:    metricstest.NewLoggingScope(t, logging.NewNoopLogger(t), "atlantis"),
+				Pull:     modelPull,
+				HeadRepo: testdata.GithubRepo,
+				Trigger:  command.CommentTrigger,
+			}
+			// Run the real validation for an apply that finds no plan files, so
+			// this test only covers states that can reach the status update.
+			When(projectCommandBuilder.BuildApplyCommands(ctx, cmd)).Then(func(args []Param) ReturnValues {
+				return ReturnValues{[]command.ProjectContext{}, events.ValidatePlansForApply(args[0].(*command.Context), nil)}
+			})
+
+			applyCommandRunner.Run(ctx, cmd)
+
+			vcsClient.VerifyWasCalled(Never()).CreateComment(
+				Any[logging.SimpleLogging](), Any[models.Repo](), Any[int](), Any[string](), Any[string]())
+			commitUpdater.VerifyWasCalledOnce().UpdateCombinedCount(
+				Any[logging.SimpleLogging](),
+				Any[models.Repo](),
+				Any[models.PullRequest](),
+				Eq(models.PendingCommitStatus),
+				Eq(command.Apply),
+				Eq(c.ExpCounts),
+			)
 		})
 	}
 }

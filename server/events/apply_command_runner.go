@@ -206,20 +206,12 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 				ctx.CommandHasErrors = true
 				return
 			}
-			if cmd.IsForSpecificProject() {
-				// With a specific apply, just reset the status so it's not stuck in pending state
-				ctx.Log.Debug("resetting VCS status")
-				a.updateCommitStatus(ctx, *pullStatus)
-			} else {
-				// With a generic apply, we set successful commit statuses
-				// with 0/0 projects planned successfully because some users require
-				// the Atlantis status to be passing for all pull requests.
-				// Does not apply to skipped runs for specific projects
-				ctx.Log.Debug("setting VCS status to success with no projects found")
-				if err := a.commitStatusUpdater.UpdateCombinedCount(ctx.Log, baseRepo, pull, models.SuccessCommitStatus, command.Apply, models.ProjectCounts{}); err != nil {
-					ctx.Log.Warn("unable to update commit status: %s", err)
-				}
-			}
+			// Report the recorded projects so that discarded plans keep the
+			// status from passing. When no projects are recorded this sets a
+			// successful 0/0 status because some users require the Atlantis status
+			// to be passing for all pull requests.
+			ctx.Log.Debug("setting VCS status from recorded pull status")
+			a.updateCommitStatus(ctx, *pullStatus)
 		}
 		return
 	}
