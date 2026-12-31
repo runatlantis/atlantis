@@ -175,17 +175,29 @@ func (b *Client) DeletePullRequestComment(repo models.Repo, pullNum int, comment
 }
 
 func (b *Client) GetPullRequestComments(repo models.Repo, pullNum int) (comments []PullRequestComment, err error) {
-	path := fmt.Sprintf("%s/2.0/repositories/%s/pullrequests/%d/comments", b.BaseURL, repo.FullName, pullNum)
-	res, err := b.makeRequest("GET", path, nil)
-	if err != nil {
-		return comments, err
-	}
+	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/pullrequests/%d/comments?pagelen=100", b.BaseURL, repo.FullName, pullNum)
+	// We'll only loop 1000 times as a safety measure.
+	maxLoops := 1000
+	for range maxLoops {
+		res, err := b.makeRequest("GET", nextPageURL, nil)
+		if err != nil {
+			return comments, err
+		}
 
-	var pulls PullRequestComments
-	if err := json.Unmarshal(res, &pulls); err != nil {
-		return comments, fmt.Errorf("parsing response %q: %w", string(res), err)
+		var pulls PullRequestComments
+		if err := json.Unmarshal(res, &pulls); err != nil {
+			return comments, fmt.Errorf("parsing response %q: %w", string(res), err)
+		}
+		comments = append(comments, pulls.Values...)
+		if pulls.Next == nil || *pulls.Next == "" {
+			break
+		}
+		if err := b.validateNextPageURL(*pulls.Next); err != nil {
+			return comments, fmt.Errorf("getting pull request comments: %w", err)
+		}
+		nextPageURL = *pulls.Next
 	}
-	return pulls.Values, nil
+	return comments, nil
 }
 
 // GetMyUUID caches successful account lookups for this client.
