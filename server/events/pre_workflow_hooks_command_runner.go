@@ -44,9 +44,9 @@ type DefaultPreWorkflowHooksCommandRunner struct {
 
 // RunPreHooks runs pre_workflow_hooks when PR is opened or updated.
 func (w *DefaultPreWorkflowHooksCommandRunner) RunPreHooks(ctx *command.Context, cmd *CommentCommand) error {
-	preWorkflowHooks := w.preWorkflowHooks(ctx)
+	preWorkflowHooks := w.preWorkflowHooksForCommand(ctx, cmd)
 
-	// short circuit any other calls if there are no pre-hooks configured
+	// short circuit any other calls if there are no pre-hooks configured for this command
 	if len(preWorkflowHooks) == 0 {
 		return nil
 	}
@@ -115,6 +115,21 @@ func (w *DefaultPreWorkflowHooksCommandRunner) preWorkflowHooks(ctx *command.Con
 		}
 	}
 	return preWorkflowHooks
+}
+
+func (w *DefaultPreWorkflowHooksCommandRunner) preWorkflowHooksForCommand(ctx *command.Context, cmd *CommentCommand) []*valid.WorkflowHook {
+	all := w.preWorkflowHooks(ctx)
+	if cmd == nil {
+		return all
+	}
+	filtered := make([]*valid.WorkflowHook, 0, len(all))
+	commandName := cmd.Name.String()
+	for _, hook := range all {
+		if hook != nil && hook.MatchesCommand(commandName) {
+			filtered = append(filtered, hook)
+		}
+	}
+	return filtered
 }
 
 func (w *DefaultPreWorkflowHooksCommandRunner) runHooks(
