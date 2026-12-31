@@ -796,6 +796,59 @@ func TestClone_ResetOnWrongCommit(t *testing.T) {
 	Equals(t, expCommit, actCommit)
 }
 
+// Test that updating a reused checkout removes directories the new commit
+// deleted, including untracked leftovers such as .terraform/ and hook output,
+// and keeps directories that still have tracked content.
+func TestClone_UpdateRemovesDirsDeletedByNewCommit(t *testing.T) {
+	repoDir := initRepo(t)
+	dataDir := t.TempDir()
+	runCmd(t, repoDir, "git", "checkout", "branch")
+	runCmd(t, repoDir, "mkdir", "-p", "apps/foo", "apps/bar", "apps/baz")
+	for _, f := range []string{"apps/foo/main.tf", "apps/bar/main.tf", "apps/bar/keep.tf", "apps/baz/main.tf"} {
+		runCmd(t, repoDir, "touch", f)
+	}
+	runCmd(t, repoDir, "git", "add", ".")
+	runCmd(t, repoDir, "git", "commit", "-m", "add apps")
+
+	runCmd(t, dataDir, "mkdir", "-p", "repos/0/")
+	runCmd(t, dataDir, "git", "clone", "--branch", "branch", repoDir, "repos/0/default")
+	worktreeDir := filepath.Join(dataDir, "repos/0/default")
+
+	// Leftovers from an earlier run: provider cache and a hook generated file.
+	runCmd(t, worktreeDir, "mkdir", "-p", "apps/foo/.terraform/providers", "apps/bar/.terraform", "apps/baz/.terraform")
+	runCmd(t, worktreeDir, "touch", "apps/foo/hook-output.json", "apps/foo/.terraform/providers/p")
+
+	// The new commit deletes apps/foo, deletes one file from apps/bar and
+	// turns apps/baz into a file.
+	runCmd(t, repoDir, "git", "rm", "-r", "-q", "apps/foo", "apps/bar/main.tf", "apps/baz")
+	runCmd(t, repoDir, "touch", "apps/baz")
+	runCmd(t, repoDir, "git", "add", "apps/baz")
+	runCmd(t, repoDir, "git", "commit", "-m", "delete foo")
+	expCommit := strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD"))
+
+	wd := &events.FileWorkspace{
+		DataDir:                     dataDir,
+		CheckoutMerge:               false,
+		TestingOverrideHeadCloneURL: fmt.Sprintf("file://%s", repoDir),
+		GpgNoSigningEnabled:         true,
+	}
+	_, err := wd.Clone(logging.NewNoopLogger(t), models.Repo{}, models.PullRequest{
+		BaseRepo:   models.Repo{},
+		HeadBranch: "branch",
+		HeadCommit: expCommit,
+		BaseBranch: "main",
+	}, "default")
+	Ok(t, err)
+
+	assert.NoDirExists(t, filepath.Join(worktreeDir, "apps/foo"), "deleted dir with .terraform and hook output should be removed")
+	assert.FileExists(t, filepath.Join(worktreeDir, "apps/bar/keep.tf"), "dir with a surviving tracked file should be kept")
+	assert.DirExists(t, filepath.Join(worktreeDir, "apps/bar/.terraform"), "leftovers in a surviving dir should be kept")
+	assert.NoFileExists(t, filepath.Join(worktreeDir, "apps/bar/main.tf"))
+	info, err := os.Stat(filepath.Join(worktreeDir, "apps/baz"))
+	Ok(t, err)
+	Assert(t, !info.IsDir(), "apps/baz should now be the tracked file")
+}
+
 // Test that if the repo is already cloned, is at the wrong commit, and the base has changed
 // but for the branch checkout strategy do not need to check remote
 func TestClone_DoNotReCloneOnBaseChangeForBranchStrategy(t *testing.T) {
