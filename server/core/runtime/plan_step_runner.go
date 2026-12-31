@@ -168,7 +168,8 @@ func (p *planStepRunner) buildPlanCmd(ctx command.ProjectContext, extraArgs []st
 	var envFileArgs []string
 	envFile := filepath.Join(path, "env", ctx.Workspace+".tfvars")
 	if _, err := os.Stat(envFile); err == nil {
-		envFileArgs = []string{"-var-file", envFile}
+		// Keep the generated value attached to its flag so it cannot become positional.
+		envFileArgs = []string{"-var-file=" + envFile}
 	}
 
 	argList := [][]string{
