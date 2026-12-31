@@ -6,6 +6,9 @@ package events_test
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +28,7 @@ import (
 	"github.com/runatlantis/atlantis/server/events/command"
 	emocks "github.com/runatlantis/atlantis/server/events/mocks"
 	"github.com/runatlantis/atlantis/server/events/models"
+	githubtestdata "github.com/runatlantis/atlantis/server/events/vcs/github/testdata"
 	vcsmocks "github.com/runatlantis/atlantis/server/events/vcs/mocks"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/metrics/metricstest"
@@ -515,35 +519,23 @@ func TestPost_GitlabMergeRequestNotAllowlisted(t *testing.T) {
 }
 
 func TestPost_GithubPullRequestUnsupportedAction(t *testing.T) {
-	t.Skip("relies too much on mocks, should use real event parser")
-	e, v, _, _, _, _, _, _, _ := setup(t)
-	req, _ := http.NewRequest("GET", "", bytes.NewBuffer(nil))
+	event := githubtestdata.PullEvent
+	event.Action = new("unsupported")
+	payload, err := json.Marshal(event)
+	Ok(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(githubHeader, "pull_request")
 
-	event := `{"action": "unsupported"}`
-	When(v.Validate(req, secret)).ThenReturn([]byte(event), nil)
-	w := httptest.NewRecorder()
-	e.Parser = &events.EventParser{}
-	e.Post(w, req)
+	w, cleaner := postPullWebhook(t, req, nil)
 	ResponseContains(t, w, http.StatusOK, "Ignoring non-actionable pull request event")
+	cleaner.VerifyWasCalled(Never()).CleanUpPull(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]())
 }
 
 func TestPost_GitlabMergeRequestUnsupportedAction(t *testing.T) {
-	t.Skip("relies too much on mocks, should use real event parser")
-	t.Log("when the event is a gitlab merge request to a non-allowlisted repo we return a 400")
-	e, _, gl, _, p, _, _, _, _ := setup(t)
-	req, _ := http.NewRequest("GET", "", bytes.NewBuffer(nil))
-	req.Header.Set(gitlabHeader, "value")
-	var event gitlab.MergeEvent
-	event.ObjectAttributes.Action = "unsupported"
-	When(gl.ParseAndValidate(req, secret)).ThenReturn(event, nil)
-	repo := models.Repo{}
-	pullRequest := models.PullRequest{State: models.ClosedPullState}
-	When(p.ParseGitlabMergeRequestEvent(event)).ThenReturn(pullRequest, repo, repo, models.User{}, nil)
-
-	w := httptest.NewRecorder()
-	e.Post(w, req)
+	w, cleaner := postPullWebhook(t, gitlabMergeRequestWebhook(t, "unsupported"), nil)
 	ResponseContains(t, w, http.StatusOK, "Ignoring non-actionable pull request event")
+	cleaner.VerifyWasCalled(Never()).CleanUpPull(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]())
 }
 
 func TestPost_AzureDevopsPullRequestIgnoreEvent(t *testing.T) {
@@ -768,73 +760,76 @@ func TestPost_AzureDevopsPullRequestCommentPassingIgnores(t *testing.T) {
 }
 
 func TestPost_GithubPullRequestClosedErrCleaningPull(t *testing.T) {
-	t.Skip("relies too much on mocks, should use real event parser")
-	t.Log("when the event is a closed pull request and we have an error calling CleanUpPull we return a 503")
-	RegisterMockTestingT(t)
-	e, v, _, _, p, _, c, _, _ := setup(t)
-	req, _ := http.NewRequest("GET", "", bytes.NewBuffer(nil))
-	req.Header.Set(githubHeader, "pull_request")
-
-	event := `{"action": "closed"}`
-	When(v.Validate(req, secret)).ThenReturn([]byte(event), nil)
-	repo := models.Repo{}
-	pull := models.PullRequest{State: models.ClosedPullState}
-	When(p.ParseGithubPullEvent(Any[logging.SimpleLogging](), Any[*github.PullRequestEvent]())).ThenReturn(pull, models.OpenedPullEvent, repo, repo, models.User{}, nil)
-	When(c.CleanUpPull(Any[logging.SimpleLogging](), repo, pull)).ThenReturn(errors.New("cleanup err"))
-	w := httptest.NewRecorder()
-	e.Post(w, req)
-	ResponseContains(t, w, http.StatusInternalServerError, "Error cleaning pull request: cleanup err")
+	w, cleaner := postPullWebhook(t, GitHubPullRequestClosedEvent(t), errors.New("cleanup err"))
+	ResponseContains(t, w, http.StatusForbidden, "cleanup err")
+	verifyPullCleanup(t, cleaner, "github.com/runatlantis/atlantis-tests", 2)
 }
 
 func TestPost_GitlabMergeRequestClosedErrCleaningPull(t *testing.T) {
-	t.Skip("relies too much on mocks, should use real event parser")
-	t.Log("when the event is a closed gitlab merge request and an error occurs calling CleanUpPull we return a 500")
-	e, _, gl, _, p, _, c, _, _ := setup(t)
-	req, _ := http.NewRequest("GET", "", bytes.NewBuffer(nil))
-	req.Header.Set(gitlabHeader, "value")
-	var event gitlab.MergeEvent
-	event.ObjectAttributes.Action = "close"
-	When(gl.ParseAndValidate(req, secret)).ThenReturn(event, nil)
-	repo := models.Repo{}
-	pullRequest := models.PullRequest{State: models.ClosedPullState}
-	When(p.ParseGitlabMergeRequestEvent(event)).ThenReturn(pullRequest, models.OpenedPullEvent, repo, repo, models.User{}, nil)
-	When(c.CleanUpPull(Any[logging.SimpleLogging](), repo, pullRequest)).ThenReturn(errors.New("err"))
-	w := httptest.NewRecorder()
-	e.Post(w, req)
-	ResponseContains(t, w, http.StatusInternalServerError, "Error cleaning pull request: err")
+	w, cleaner := postPullWebhook(t, gitlabMergeRequestWebhook(t, "close"), errors.New("cleanup err"))
+	ResponseContains(t, w, http.StatusForbidden, "cleanup err")
+	verifyPullCleanup(t, cleaner, "gitlab.com/lkysow/atlantis-example", 12)
 }
 
 func TestPost_GithubClosedPullRequestSuccess(t *testing.T) {
-	t.Skip("relies too much on mocks, should use real event parser")
-	t.Log("when the event is a pull request and everything works we return a 200")
-	e, v, _, _, p, _, c, _, _ := setup(t)
-	req, _ := http.NewRequest("GET", "", bytes.NewBuffer(nil))
-	req.Header.Set(githubHeader, "pull_request")
-
-	event := `{"action": "closed"}`
-	When(v.Validate(req, secret)).ThenReturn([]byte(event), nil)
-	repo := models.Repo{}
-	pull := models.PullRequest{State: models.ClosedPullState}
-	When(p.ParseGithubPullEvent(Any[logging.SimpleLogging](), Any[*github.PullRequestEvent]())).ThenReturn(pull, models.OpenedPullEvent, repo, repo, models.User{}, nil)
-	When(c.CleanUpPull(Any[logging.SimpleLogging](), repo, pull)).ThenReturn(nil)
-	w := httptest.NewRecorder()
-	e.Post(w, req)
+	w, cleaner := postPullWebhook(t, GitHubPullRequestClosedEvent(t), nil)
 	ResponseContains(t, w, http.StatusOK, "Pull request cleaned successfully")
+	verifyPullCleanup(t, cleaner, "github.com/runatlantis/atlantis-tests", 2)
 }
 
 func TestPost_GitlabMergeRequestSuccess(t *testing.T) {
-	t.Skip("relies too much on mocks, should use real event parser")
-	t.Log("when the event is a gitlab merge request and the cleanup works we return a 200")
-	e, _, gl, _, p, _, _, _, _ := setup(t)
-	req, _ := http.NewRequest("GET", "", bytes.NewBuffer(nil))
-	req.Header.Set(gitlabHeader, "value")
-	When(gl.ParseAndValidate(req, secret)).ThenReturn(gitlab.MergeEvent{}, nil)
-	repo := models.Repo{}
-	pullRequest := models.PullRequest{State: models.ClosedPullState}
-	When(p.ParseGitlabMergeRequestEvent(gitlab.MergeEvent{})).ThenReturn(pullRequest, models.OpenedPullEvent, repo, repo, models.User{}, nil)
+	w, cleaner := postPullWebhook(t, gitlabMergeRequestWebhook(t, "close"), nil)
+	ResponseContains(t, w, http.StatusOK, "Pull request cleaned successfully")
+	verifyPullCleanup(t, cleaner, "gitlab.com/lkysow/atlantis-example", 12)
+}
+
+func gitlabMergeRequestWebhook(t *testing.T, action string) *http.Request {
+	t.Helper()
+	payload, err := os.ReadFile(filepath.Join("..", "..", "events", "testdata", "gitlab-merge-request-event.json"))
+	Ok(t, err)
+	var event gitlab.MergeEvent
+	Ok(t, json.Unmarshal(payload, &event))
+	event.ObjectAttributes.Action = action
+	// A closed state alone must not trigger cleanup for an unrelated action.
+	event.ObjectAttributes.State = "closed"
+	payload, err = json.Marshal(event)
+	Ok(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(gitlabHeader, "Merge Request Hook")
+	req.Header.Set("X-Gitlab-Token", string(secret))
+	return req
+}
+
+func postPullWebhook(t *testing.T, req *http.Request, cleanupErr error) (*httptest.ResponseRecorder, *emocks.MockPullCleaner) {
+	t.Helper()
+	e, _, _, _, _, runner, cleaner, _, _ := setup(t)
+	e.Parser = &events.EventParser{}
+	e.GithubRequestValidator = &events_controllers.DefaultGithubRequestValidator{}
+	if req.Header.Get(githubHeader) != "" {
+		payload, err := io.ReadAll(req.Body)
+		Ok(t, err)
+		req.Body = io.NopCloser(bytes.NewReader(payload))
+		mac := hmac.New(sha256.New, secret)
+		mac.Write(payload)
+		req.Header.Set("X-Hub-Signature-256", fmt.Sprintf("sha256=%x", mac.Sum(nil)))
+	}
+	e.GitlabRequestParserValidator = &events_controllers.DefaultGitlabRequestParserValidator{}
+	When(cleaner.CleanUpPull(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]())).ThenReturn(cleanupErr)
+
 	w := httptest.NewRecorder()
 	e.Post(w, req)
-	ResponseContains(t, w, http.StatusOK, "Pull request cleaned successfully")
+	runner.VerifyWasCalled(Never()).RunAutoplanCommand(Any[models.Repo](), Any[models.Repo](), Any[models.PullRequest](), Any[models.User]())
+	return w, cleaner
+}
+
+func verifyPullCleanup(t *testing.T, cleaner *emocks.MockPullCleaner, repoID string, pullNum int) {
+	t.Helper()
+	_, repo, pull := cleaner.VerifyWasCalledOnce().CleanUpPull(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]()).GetCapturedArguments()
+	Equals(t, repoID, repo.ID())
+	Equals(t, repo, pull.BaseRepo)
+	Equals(t, pullNum, pull.Num)
+	Equals(t, models.ClosedPullState, pull.State)
 }
 
 // Test Bitbucket server pull closed events.
