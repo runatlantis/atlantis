@@ -51,9 +51,13 @@ type JobDefinition struct {
 }
 
 func (s *ExecutorService) Run() {
-	s.log.Info("Scheduled Executor Service started")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s.run(ctx)
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
+func (s *ExecutorService) run(ctx context.Context) {
+	s.log.Info("Scheduled Executor Service started")
 
 	var wg sync.WaitGroup
 
@@ -61,16 +65,8 @@ func (s *ExecutorService) Run() {
 		s.runScheduledJob(ctx, &wg, jd)
 	}
 
-	interrupt := make(chan os.Signal, 1)
-
-	// Stop on SIGINTs and SIGTERMs.
-	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
-
-	<-interrupt
-
-	s.log.Warn("Received interrupt. Attempting to Shut down scheduled executor service")
-
-	cancel()
+	<-ctx.Done()
+	s.log.Info("waiting for scheduled jobs to finish")
 	wg.Wait()
 
 	s.log.Warn("All jobs completed, exiting.")
@@ -96,6 +92,10 @@ func (s *ExecutorService) runScheduledJob(ctx context.Context, wg *sync.WaitGrou
 				s.log.Warn("Received interrupt, cancelling job")
 				return
 			case <-ticker.C:
+				// A tick may already be due when an in-flight job returns.
+				if ctx.Err() != nil {
+					return
+				}
 				jd.Job.Run()
 			}
 		}
