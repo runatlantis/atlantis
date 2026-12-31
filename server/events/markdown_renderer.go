@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -18,6 +19,15 @@ import (
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/i18n"
 )
+
+// nestedFencedCommandRegex matches a single-line command wrapped in a fenced
+// code block that is indented (i.e. nested inside a markdown list item), for
+// example:
+//
+//	```shell
+//	atlantis apply -d dir1
+//	```
+var nestedFencedCommandRegex = regexp.MustCompile("(?m)^([ \\t]+)```[a-zA-Z]*[ \\t]*\\r?\\n[ \\t]*([^\\s`][^\\r\\n`]*?)[ \\t]*\\r?\\n[ \\t]*```[ \\t]*$")
 
 var (
 	planCommandTitle            = command.Plan.String()
@@ -198,6 +208,28 @@ func NewMarkdownRenderer(
 // Render formats the data into a markdown string.
 // nolint: interfacer
 func (m *MarkdownRenderer) Render(ctx *command.Context, res command.Result, cmd PullCommand) string {
+	rendered := m.render(ctx, res, cmd)
+	if ctx.Pull.BaseRepo.VCSHost.Type == models.BitbucketCloud {
+		return nestedFencedCommandsToInlineCode(rendered)
+	}
+	return rendered
+}
+
+// nestedFencedCommandsToInlineCode rewrites single-line fenced code blocks
+// that are nested in list items into inline code.
+//
+// Bitbucket Cloud renders comments with Python-Markdown, whose fenced_code
+// extension does not support fenced blocks nested inside list items. Such a
+// block is parsed as inline code containing the language name, so the hint
+// "```shell\n  atlantis apply\n  ```" shows up as "shell atlantis apply".
+// Inline code renders correctly everywhere, so it is used for Bitbucket Cloud.
+// Top-level fenced blocks (e.g. the diff output) are not indented and are left
+// unchanged.
+func nestedFencedCommandsToInlineCode(s string) string {
+	return nestedFencedCommandRegex.ReplaceAllString(s, "$1`$2`")
+}
+
+func (m *MarkdownRenderer) render(ctx *command.Context, res command.Result, cmd PullCommand) string {
 	commandNameStr := cmd.CommandName().String()
 	commandStr := m.translator.CommandTitle(commandNameStr)
 	var vcsRequestType string

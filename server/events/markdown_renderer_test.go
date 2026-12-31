@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -3291,6 +3292,10 @@ $$$
 						}
 					}
 
+					if c.VCSHost == models.BitbucketCloud {
+						// Bitbucket Cloud renders nested command hints as inline code.
+						exp = regexp.MustCompile(`(?m)^  \$\$\$shell\n  (.+)\n  \$\$\$$`).ReplaceAllString(exp, "  `$1`")
+					}
 					Equals(t, normalize(exp), normalize(rendered))
 				})
 		}
@@ -5242,4 +5247,124 @@ func TestStateShowRenderingShowsFailures(t *testing.T) {
 	out := renderer.Render(ctx, result, events.CommentCommand{Name: command.StateShow})
 	Assert(t, strings.Contains(out, "backend unavailable"), "missing error: %s", out)
 	Assert(t, !strings.Contains(out, "No results."), "failure rendered as empty success: %s", out)
+}
+
+func newBitbucketTestRenderer() *events.MarkdownRenderer {
+	return events.NewMarkdownRenderer(
+		false,      // gitlabSupportsCommonMark
+		false,      // disableApplyAll
+		false,      // disableApply
+		false,      // disableMarkdownFolding
+		false,      // disableRepoLocking
+		false,      // enableDiffMarkdownFormat
+		"",         // markdownTemplateOverridesDir
+		"atlantis", // executableName
+		false,      // hideUnchangedPlanComments
+		false,      // quietPolicyChecks
+	)
+}
+
+func newTestCtx(t *testing.T, host models.VCSHostType) *command.Context {
+	return &command.Context{
+		Log: logging.NewNoopLogger(t).WithHistory(),
+		Pull: models.PullRequest{
+			BaseRepo: models.Repo{VCSHost: models.VCSHost{Type: host}},
+		},
+	}
+}
+
+// Bitbucket Cloud uses Python-Markdown which doesn't support fenced code blocks
+// nested in list items, so command hints must be rendered as inline code.
+// See https://github.com/runatlantis/atlantis/issues/4596.
+func TestRenderProjectResults_BitbucketCloudNestedFences(t *testing.T) {
+	planProject := func(dir string) command.ProjectResult {
+		return command.ProjectResult{
+			RepoRelDir: dir,
+			Workspace:  "default",
+			ProjectCommandOutput: command.ProjectCommandOutput{
+				PlanSuccess: &models.PlanSuccess{
+					TerraformOutput: "terraform-output",
+					LockURL:         "lock-url",
+					RePlanCmd:       "atlantis plan -d " + dir,
+					ApplyCmd:        "atlantis apply -d " + dir,
+				},
+			},
+		}
+	}
+	cases := []struct {
+		Description string
+		VCSHost     models.VCSHostType
+		Projects    []command.ProjectResult
+		Inline      bool
+	}{
+		{"bitbucket cloud single project", models.BitbucketCloud, []command.ProjectResult{planProject("dir1")}, true},
+		{"bitbucket cloud multi project", models.BitbucketCloud, []command.ProjectResult{planProject("dir1"), planProject("dir2")}, true},
+		{"bitbucket server single project", models.BitbucketServer, []command.ProjectResult{planProject("dir1")}, false},
+		{"github single project", models.Github, []command.ProjectResult{planProject("dir1")}, false},
+		{"gitlab single project", models.Gitlab, []command.ProjectResult{planProject("dir1")}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.Description, func(t *testing.T) {
+			rendered := newBitbucketTestRenderer().Render(newTestCtx(t, c.VCSHost), command.Result{ProjectResults: c.Projects}, &events.CommentCommand{Name: command.Plan})
+			if c.Inline {
+				Assert(t, !strings.Contains(rendered, "```shell"), "unexpected fenced shell block:\n%s", rendered)
+				Assert(t, !strings.Contains(rendered, "`shell"), "unexpected shell word:\n%s", rendered)
+				Assert(t, strings.Contains(rendered, "\n  `atlantis apply -d dir1`"), "missing inline apply hint:\n%s", rendered)
+				Assert(t, strings.Contains(rendered, "\n  `atlantis plan -d dir1`"), "missing inline plan hint:\n%s", rendered)
+				Assert(t, strings.Contains(rendered, "```diff\nterraform-output\n```"), "top-level diff block altered:\n%s", rendered)
+			} else {
+				Assert(t, strings.Contains(rendered, "  ```shell\n  atlantis apply -d dir1\n  ```"), "expected fenced hint:\n%s", rendered)
+			}
+		})
+	}
+}
+
+func TestRenderProjectResults_BitbucketCloudNestedFences_OtherCommands(t *testing.T) {
+	cases := []struct {
+		Description string
+		Cmd         *events.CommentCommand
+		Output      command.ProjectCommandOutput
+		Expected    string
+	}{
+		{
+			"policy check",
+			&events.CommentCommand{Name: command.PolicyCheck},
+			command.ProjectCommandOutput{
+				PolicyCheckResults: &models.PolicyCheckResults{
+					PolicySetResults:   []models.PolicySetResult{{PolicySetName: "policy1", ReqApprovalCount: 1}},
+					ApprovePoliciesCmd: "atlantis approve_policies",
+					RePlanCmd:          "atlantis plan",
+				},
+			},
+			"`atlantis approve_policies`",
+		},
+		{
+			"import",
+			&events.CommentCommand{Name: command.Import},
+			command.ProjectCommandOutput{
+				ImportSuccess: &models.ImportSuccess{Output: "import-output", RePlanCmd: "atlantis plan -d dir1"},
+			},
+			"`atlantis plan -d dir1`",
+		},
+		{
+			"state rm",
+			&events.CommentCommand{Name: command.State, SubName: "rm"},
+			command.ProjectCommandOutput{
+				StateRmSuccess: &models.StateRmSuccess{Output: "state-rm-output", RePlanCmd: "atlantis plan -d dir1"},
+			},
+			"`atlantis plan -d dir1`",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.Description, func(t *testing.T) {
+			res := command.Result{ProjectResults: []command.ProjectResult{{
+				RepoRelDir:           "dir1",
+				Workspace:            "default",
+				ProjectCommandOutput: c.Output,
+			}}}
+			rendered := newBitbucketTestRenderer().Render(newTestCtx(t, models.BitbucketCloud), res, c.Cmd)
+			Assert(t, !strings.Contains(rendered, "```shell"), "unexpected fenced shell block:\n%s", rendered)
+			Assert(t, strings.Contains(rendered, c.Expected), "missing inline command %s:\n%s", c.Expected, rendered)
+		})
+	}
 }
