@@ -8,12 +8,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/go-version"
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	tf "github.com/runatlantis/atlantis/server/core/terraform"
 	tfclientmocks "github.com/runatlantis/atlantis/server/core/terraform/tfclient/mocks"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/jobs"
 	jobmocks "github.com/runatlantis/atlantis/server/jobs/mocks"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
@@ -224,4 +227,22 @@ func TestPostWorkflowHookRunnerSuppressesJobOutput(t *testing.T) {
 
 	Ok(t, err)
 	projectCmdOutputHandler.VerifyWasCalled(Never()).SendWorkflowHook(Any[models.WorkflowHookCommandContext](), Any[string](), Any[bool]())
+}
+
+func TestPostWorkflowHookRunsAfterCancel(t *testing.T) {
+	service, ctx := setupHookJobs(t)
+	Ok(t, service.Store.(*sqlstore.Store).CancelPull(ctx.Pull))
+	ErrContains(t, "execution cancelled", service.Begin(ctx))
+	handler := &jobs.DurableOutputHandler{Service: service}
+	runner := runtime.DefaultPostWorkflowHookRunner{Jobs: service, OutputHandler: handler}
+	hook := models.WorkflowHookCommandContext{HookID: uuid.NewString(), HookStepName: "post_workflow_hook", HookDescription: "Clean up", Pull: ctx.Pull, BaseRepo: ctx.BaseRepo, Log: logging.NewNoopLogger(t)}
+	_, _, err := runner.Run(hook, "printf cleanup", "sh", "-c", t.TempDir())
+	Ok(t, err)
+	job, err := service.Store.Job(hook.HookID)
+	Ok(t, err)
+	Equals(t, "succeeded", job.State)
+	groups := handler.GetPullToJobMapping()
+	Equals(t, 1, len(groups))
+	Equals(t, 1, len(groups[0].JobIDInfos))
+	Equals(t, hook.HookDescription, groups[0].JobIDInfos[0].JobDescription)
 }

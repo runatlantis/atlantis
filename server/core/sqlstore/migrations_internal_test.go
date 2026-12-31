@@ -108,3 +108,54 @@ func TestUpgradeFromLocksAndStatus(t *testing.T) {
 	Ok(t, s.DeletePullStatus(p))
 	Ok(t, s.ReleaseClaim(p))
 }
+
+// A job recorded before version 4 has no journal. It reads as a job without
+// output, and jobs started after the upgrade journal theirs. Saved plans survive,
+// and PRs that were already closed stay off the home page.
+func TestUpgradeFromPlanArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	p := upgradePull()
+	startedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	databaseAt(t, dir, 3, func(db *gorm.DB) {
+		writeLocksAndStatus(t, db, p, startedAt)
+		Ok(t, db.Exec(`INSERT INTO jobs(id, repository_id, pull_id, project_id, command, sub_command, arguments, steps, issuer, trigger, revision, state, error, private, started_at, finished_at, execution_id)
+			VALUES ('old-plan', 'repository', 'pull', 'project', 'plan', '', '[]', '[]', 'alice', 'comment', ?, 'succeeded', '', FALSE, ?, ?, 'old-execution')`, p.HeadCommit, databaseTime(startedAt), databaseTime(startedAt)).Error)
+		Ok(t, db.Exec(`INSERT INTO plan_artifacts(pull_id, project_id, repository_id, revision, base_branch, base_commit, built_in_plan, plan_hash, job_id, archive_hash, content)
+			VALUES ('pull', 'project', 'repository', ?, ?, '', TRUE, 'hash', 'old-plan', 'archive', ?)`, p.HeadCommit, p.BaseBranch, []byte("plan")).Error)
+		Ok(t, db.Exec(`INSERT INTO pulls(id, repository_id, number, head_commit, url, head_branch, base_branch, author, state)
+			VALUES ('closed', 'repository', 18, 'head', '', '', '', '', ?)`, models.ClosedPullState).Error)
+		Ok(t, db.Exec(`INSERT INTO jobs(id, repository_id, pull_id, project_id, command, sub_command, arguments, steps, issuer, trigger, revision, state, error, private, started_at, finished_at, execution_id)
+			VALUES ('closed-plan', 'repository', 'closed', 'project', 'plan', '', '[]', '[]', 'alice', 'comment', 'head', 'succeeded', '', FALSE, ?, ?, 'closed-execution')`, databaseTime(startedAt), databaseTime(startedAt)).Error)
+	})
+
+	s, err := OpenServer(dir)
+	Ok(t, err)
+	defer s.Close()
+
+	stream, data, err := s.ReadLogJournal("old-plan", 0, 10)
+	Ok(t, err)
+	Assert(t, stream == nil && data == nil, "old job returned log content")
+	Ok(t, s.deleteExpiredLogs(startedAt.Add(24*time.Hour), time.Hour))
+	rows, err := s.OpenPullJobs()
+	Ok(t, err)
+	Equals(t, 1, len(rows))
+	Equals(t, "old-plan", rows[0].ID)
+	saved, err := s.PlanArtifact(p, models.NewProject(p.BaseRepo.FullName, ".", ""), "default")
+	Ok(t, err)
+	Assert(t, saved != nil, "saved plan is missing")
+	Equals(t, "plan", string(saved.Content))
+
+	p = claimed(t, s, p)
+	consumer := claimJob(p, "apply")
+	consumer.Command = "apply"
+	Ok(t, s.StartJob(consumer))
+	var row job
+	Ok(t, s.db.Where("id = ?", consumer.ID).Take(&row).Error)
+	Assert(t, row.PlanJobID != nil && *row.PlanJobID == "old-plan", "apply did not link to the saved plan")
+	Ok(t, s.AppendLogChunk(consumer.ID, []byte("applied")))
+	Ok(t, s.FinishJob(consumer.ID, consumer.Pull.ExecutionID(), "succeeded", ""))
+	stream, data, err = s.ReadLogJournal(consumer.ID, 0, 100)
+	Ok(t, err)
+	Assert(t, stream != nil && stream.SealedAt != nil, "consumer log was not sealed")
+	Equals(t, "applied", string(data))
+}

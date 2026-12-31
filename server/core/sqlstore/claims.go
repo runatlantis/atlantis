@@ -78,7 +78,11 @@ func (s *Store) acquireClaim(p models.PullRequest, executionID, commandName stri
 			}
 			return busy
 		}
-		return tx.Model(&pull{}).Where("id = ?", row.ID).Update("cancelled", false).Error
+		updates := map[string]any{"cancelled": false}
+		if !closing && commandName != unlockCommand {
+			updates["closed_at"] = nil
+		}
+		return tx.Model(&pull{}).Where("id = ?", row.ID).Updates(updates).Error
 	})
 	if err == nil && busy != nil {
 		return busy
@@ -162,7 +166,16 @@ func (s *Store) FinishCloseCleanup(p models.PullRequest) error {
 		if err := s.checkExecutionStopped(tx, p); err != nil {
 			return err
 		}
-		if err := tx.Model(&pull{}).Where("id IN (?)", pullIDs(tx, p.BaseRepo, p.Num)).Update("close_pending", false).Error; err != nil {
+		row, err := lockPull(tx, pullIDs(tx, p.BaseRepo, p.Num))
+		if err != nil {
+			return err
+		}
+		now, err := databaseNow(tx)
+		if err != nil {
+			return err
+		}
+		// Close cleanup allows expired logs to be pruned and hides the jobs from the home page.
+		if err := tx.Model(&pull{}).Where("id = ?", row.ID).Updates(map[string]any{"close_pending": false, "closed_at": gorm.Expr("COALESCE(closed_at, ?)", now)}).Error; err != nil {
 			return err
 		}
 		return deleteClaim(tx, p)
@@ -218,7 +231,16 @@ func (s *Store) MarkUncertain(p models.PullRequest) error {
 // MarkPreviousExecutionsUncertain blocks work left by the prior server.
 // The SQLite process lock proves the server exited, not that Terraform children stopped.
 func (s *Store) MarkPreviousExecutionsUncertain() error {
-	return s.db.Model(&executionClaim{}).Where("state = ?", "active").Update("state", "uncertain").Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&executionClaim{}).Where("state = ?", "active").Update("state", "uncertain").Error; err != nil {
+			return err
+		}
+		now, err := databaseNow(tx)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&job{}).Where("log_byte_length IS NOT NULL AND log_sealed_at IS NULL").Update("log_sealed_at", now).Error
+	})
 }
 
 // CheckExecutionStopped requires a recorded terminal outcome for every owned job.
@@ -333,6 +355,9 @@ func acquireRecovery(tx *gorm.DB, pullID, executionID, revision, actor string, c
 	}
 	if confirmed && (source != nil || !missing) {
 		if err := tx.Table("jobs").Where("pull_id = ? AND state = ?", pullID, "running").Updates(map[string]any{"state": "interrupted", "error": "operator reconciled stopped execution", "finished_at": now}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&job{}).Where("pull_id = ? AND log_byte_length IS NOT NULL AND log_sealed_at IS NULL", pullID).Update("log_sealed_at", now).Error; err != nil {
 			return err
 		}
 	} else {

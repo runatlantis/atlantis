@@ -16,11 +16,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/go-version"
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/core/boltdb"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/core/terraform"
 	tmocks "github.com/runatlantis/atlantis/server/core/terraform/mocks"
 	tfclientmocks "github.com/runatlantis/atlantis/server/core/terraform/tfclient/mocks"
@@ -31,6 +33,7 @@ import (
 	"github.com/runatlantis/atlantis/server/events/models/testdata"
 	vcsmocks "github.com/runatlantis/atlantis/server/events/vcs/mocks"
 	"github.com/runatlantis/atlantis/server/events/webhooks"
+	"github.com/runatlantis/atlantis/server/jobs"
 	jobmocks "github.com/runatlantis/atlantis/server/jobs/mocks"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/utils"
@@ -465,6 +468,36 @@ func TestProjectOutputWrapperSuppressesJobOutput(t *testing.T) {
 	mockProjectCommandRunner.VerifyWasCalledOnce().Plan(ctx)
 	mockJobURLSetter.VerifyWasCalled(Never()).SetJobURLWithStatus(Any[command.ProjectContext](), Any[command.Name](), Any[models.CommitStatus](), Any[*command.ProjectCommandOutput]())
 	mockJobMessageSender.VerifyWasCalled(Never()).Send(Any[command.ProjectContext](), Any[string](), Any[bool]())
+}
+
+func TestDurableJobRecordsFailureBeforeTerraformRuns(t *testing.T) {
+	for _, suppressed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "visible", true: "suppressed"}[suppressed], func(t *testing.T) {
+			RegisterMockTestingT(t)
+			store, err := sqlstore.OpenServer(t.TempDir())
+			Ok(t, err)
+			t.Cleanup(func() { Ok(t, store.Close()) })
+			repo := models.Repo{FullName: "owner/repo"}
+			pull := models.PullRequest{Num: 1, BaseRepo: repo, Execution: &models.Execution{ID: "owner"}}
+			Ok(t, store.AcquireClaim(pull, pull.ExecutionID(), "plan"))
+			ctx := command.ProjectContext{JobID: uuid.NewString(), CommandName: command.Plan, BaseRepo: repo, Pull: pull, RepoRelDir: ".", Workspace: "default", Log: logging.NewNoopLogger(t), SuppressJobOutput: suppressed}
+			locker := mocks.NewMockProjectLocker()
+			When(locker.TryLock(Any[logging.SimpleLogging](), Any[models.PullRequest](), Any[models.User](), Any[string](), Any[models.Project](), Any[bool]())).
+				ThenReturn(&events.TryLockResponse{LockFailureReason: "locked by another PR"}, nil)
+			sender := jobmocks.NewMockProjectCommandOutputHandler()
+			runner := &events.ProjectOutputWrapper{
+				ProjectCommandRunner: &events.DefaultProjectCommandRunner{Jobs: &jobs.Service{Store: store}, Locker: locker},
+				JobMessageSender:     sender,
+				JobURLSetter:         mocks.NewMockJobURLSetter(),
+			}
+
+			Equals(t, "locked by another PR", runner.Plan(ctx).Failure)
+			sender.VerifyWasCalled(Never()).Send(Any[command.ProjectContext](), Any[string](), Eq(false))
+			_, output, err := store.ReadLogJournal(ctx.JobID, 0, 1024)
+			Ok(t, err)
+			Equals(t, map[bool]string{false: "\r\nFailure:\r\nlocked by another PR\r\n\n", true: ""}[suppressed], string(output))
+		})
+	}
 }
 
 func TestProjectOutputWrapperDoesNotReplayStreamedStepOutput(t *testing.T) {

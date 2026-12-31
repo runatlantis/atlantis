@@ -55,6 +55,7 @@ type job struct {
 	Private              bool
 	StartedAt            time.Time
 	FinishedAt           *time.Time
+	Log                  *models.LogStream `gorm:"embedded;embeddedPrefix:log_"`
 }
 
 func repoIDs(tx *gorm.DB, repo models.Repo) *gorm.DB {

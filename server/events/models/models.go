@@ -865,7 +865,10 @@ type VersionSuccess struct {
 
 type JobKind string
 
-const CommandJob JobKind = "command"
+const (
+	CommandJob      JobKind = "command"
+	WorkflowHookJob JobKind = "workflow_hook"
+)
 
 type Job struct {
 	Kind        JobKind
@@ -886,6 +889,26 @@ type Job struct {
 	Private     bool
 	StartedAt   time.Time
 	FinishedAt  *time.Time
+}
+
+// LogStream describes one job's output journal.
+type LogStream struct {
+	ByteLength int64
+	SealedAt   *time.Time
+	DeletedAt  *time.Time
+}
+
+// JobSummary is the information needed to link to a job from the home page.
+type JobSummary struct {
+	ID           string
+	Command      string
+	Description  string
+	RepoFullName string
+	ProjectName  string
+	Path         string
+	Workspace    string
+	PullNumber   int
+	StartedAt    time.Time
 }
 
 // JobStep preserves workflow order without persisting commands or argument values.

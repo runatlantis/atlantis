@@ -110,6 +110,9 @@ type JobReader interface {
 
 type JobStore interface {
 	JobReader
+	AppendLogChunk(jobID string, content []byte) error
+	ReadLogJournal(jobID string, offset, limit int64) (*models.LogStream, []byte, error)
+	OpenPullJobs() ([]models.JobSummary, error)
 	StartJob(models.Job) error
 	FinishJob(id, executionID, state, message string) error
 }

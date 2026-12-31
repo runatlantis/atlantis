@@ -256,7 +256,10 @@ func (p *ProjectOutputWrapper) updateProjectPRStatus(commandName command.Name, c
 			ctx.Log.Err("updating project PR status: %s", err)
 		}
 
-		p.streamFailureToJob(ctx, result)
+		// A durable job is complete once it returns, so it has already saved its failure.
+		if result.JobID == "" {
+			streamFailureToJob(result, func(banner string) { p.JobMessageSender.Send(ctx, banner, false) })
+		}
 
 		return result
 	}
@@ -305,12 +308,12 @@ func deferredApplyProjectContext(projectCmds []command.ProjectContext, result co
 // has a visible final status when plan or apply fails before producing any
 // terraform output (e.g. lock contention, depends_on, requirement checks).
 // Uses \r\n so the xterm-based job page renders the banner on its own lines.
-func (p *ProjectOutputWrapper) streamFailureToJob(ctx command.ProjectContext, result command.ProjectCommandOutput) {
+func streamFailureToJob(result command.ProjectCommandOutput, send func(banner string)) {
 	if result.Error != nil {
-		p.JobMessageSender.Send(ctx, jobFailureBanner("Error", jobErrorMessage(result.Error)), false)
+		send(jobFailureBanner("Error", jobErrorMessage(result.Error)))
 	}
 	if result.Failure != "" {
-		p.JobMessageSender.Send(ctx, jobFailureBanner("Failure", result.Failure), false)
+		send(jobFailureBanner("Failure", result.Failure))
 	}
 }
 
@@ -1564,6 +1567,10 @@ func (p *DefaultProjectCommandRunner) withDurableJob(ctx command.ProjectContext,
 		crashed := recover()
 		if crashed != nil {
 			result.Error = fmt.Errorf("command panicked: %v", crashed)
+		}
+		if !ctx.SuppressJobOutput {
+			// Finish returns any failed write.
+			streamFailureToJob(result, func(banner string) { _ = p.Jobs.AppendLog(ctx.JobID, banner) })
 		}
 		if err := p.Jobs.Finish(ctx, result); err != nil {
 			result.Error = errors.Join(result.Error, fmt.Errorf("finishing durable job %s: %w", ctx.JobID, err))
