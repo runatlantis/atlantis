@@ -1,0 +1,9 @@
+{
+  "resource": {
+    "terraform_data": {
+      "fixture": {
+        "input": "detection-json"
+      }
+    }
+  }
+}

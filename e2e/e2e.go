@@ -31,7 +31,9 @@ type E2EResult struct {
 	err            error
 }
 
-const (
+// Polling cadence. Mock mode shortens it because Atlantis, the git server and
+// the VCS API all run locally; see configureMockTimings.
+var (
 	pollInterval = 2 * time.Second
 	maxPolls     = 30
 	initialWait  = 2 * time.Second
@@ -85,10 +87,7 @@ func (t *E2ETester) runPlanOnly(ctx context.Context) (*E2EResult, error) {
 		return result, fmt.Errorf("failed to create parent dir for %q: %v", filePath, err)
 	}
 
-	content := tc.MutateContent
-	if content == "" {
-		content = defaultMutateContent
-	}
+	content := tc.mutateContent()
 
 	log.Printf("writing mutation file %q", filePath)
 	if err := os.WriteFile(filePath, []byte(content), 0600); err != nil {

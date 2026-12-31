@@ -51,6 +51,10 @@ regen-mocks: ## Delete and regenerate all mocks
 test-e2e-module: ## Run tests for the e2e Go module
 	@cd e2e && go test $(NESTED_TEST_FLAGS) ./...
 
+.PHONY: e2e-mock
+e2e-mock: build-service ## Run e2e tests against a mock GitHub (needs terraform; no credentials or network)
+	@cd e2e && $(MAKE) build && $(MAKE) run-mock
+
 .PHONY: test-ranking-module
 test-ranking-module: ## Run tests for the top-issues ranking Go module
 	@cd .github/scripts/update_top_issues_ranking && go test $(NESTED_TEST_FLAGS) ./...

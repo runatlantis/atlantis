@@ -1,0 +1,39 @@
+version: 3
+autodiscover:
+  mode: enabled
+  ignore_paths:
+    - multi-projects/shared-module
+    - locking/**
+projects:
+  - name: standalone
+    dir: standalone
+  - name: standalone-with-workspace
+    dir: standalone-with-workspace
+    workspace: staging
+  - name: project1
+    dir: multi-projects/project1
+    autoplan:
+      when_modified: ["*.tf*", "../shared-module/*.tf*"]
+  - name: project2
+    dir: multi-projects/project2
+    autoplan:
+      when_modified: ["*.tf*", "../shared-module/*.tf*"]
+  - name: project-with-workspace
+    dir: multi-projects/project-with-workspace
+    workspace: dev
+  - name: detection-json
+    dir: detection/terraform-json
+  - name: custom-workflow-env
+    dir: custom-workflows/project-name-env
+    workflow: project-name-env
+  - name: output-long-line
+    dir: output/long-line
+  - name: explicit
+    dir: autodiscovery/explicit
+workflows:
+  project-name-env:
+    plan:
+      steps:
+        - init
+        - run: 'echo "PASS: PROJECT_NAME=$PROJECT_NAME"'
+        - plan
