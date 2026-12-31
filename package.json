@@ -7,7 +7,7 @@
     "@vueuse/core": "15.1.0",
     "esbuild": "0.28.2",
     "markdown-it-footnote": "4.0.0",
-    "mermaid": "11.17.2",
+    "mermaid": "13.0.0",
     "sitemap-ts": "2.4.1",
     "vite": "8.4.4",
     "vitepress": "1.6.4",
