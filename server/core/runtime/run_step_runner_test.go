@@ -300,3 +300,49 @@ func TestRunStepRunner_Run_HideOnError(t *testing.T) {
 		})
 	}
 }
+
+// Run steps get the same shared provider cache as built-in steps (#5583),
+// but an operator's own TF_PLUGIN_CACHE_DIR keeps precedence.
+func TestRunStepRunner_Run_PluginCacheDir(t *testing.T) {
+	cases := []struct {
+		Name       string
+		CacheDir   string
+		ProcessEnv string
+		Exp        string
+	}{
+		{Name: "not configured", Exp: ""},
+		{Name: "configured", CacheDir: "/atlantis-data/plugin-cache", Exp: "/atlantis-data/plugin-cache"},
+		{Name: "process env wins", CacheDir: "/atlantis-data/plugin-cache", ProcessEnv: "/operator/cache", Exp: "/operator/cache"},
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			RegisterMockTestingT(t)
+			if c.ProcessEnv != "" {
+				t.Setenv("TF_PLUGIN_CACHE_DIR", c.ProcessEnv)
+			} else {
+				// t.Setenv restores the variable after the test; unset it for this case.
+				t.Setenv("TF_PLUGIN_CACHE_DIR", "")
+				Ok(t, os.Unsetenv("TF_PLUGIN_CACHE_DIR"))
+			}
+			terraform := tfclientmocks.NewMockClient()
+			When(terraform.EnsureVersion(Any[logging.SimpleLogging](), Any[tf.Distribution](), Any[*version.Version]())).
+				ThenReturn(nil)
+			defaultVersion, err := version.NewVersion("0.11.0")
+			Ok(t, err)
+			r := runtime.RunStepRunner{
+				TerraformExecutor:       terraform,
+				DefaultTFDistribution:   tf.NewDistributionTerraformWithDownloader(mocks.NewMockDownloader()),
+				DefaultTFVersion:        defaultVersion,
+				TerraformPluginCacheDir: c.CacheDir,
+				ProjectCmdOutputHandler: jobmocks.NewMockProjectCommandOutputHandler(),
+			}
+			ctx := command.ProjectContext{
+				Log:       logging.NewNoopLogger(t),
+				Workspace: "default",
+			}
+			out, err := r.Run(ctx, nil, `printf '%s' "$TF_PLUGIN_CACHE_DIR"`, t.TempDir(), nil, false, nil, nil)
+			Ok(t, err)
+			Equals(t, c.Exp, strings.TrimSpace(out))
+		})
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/runatlantis/atlantis/server/core/runtime/models"
 	"github.com/runatlantis/atlantis/server/core/terraform"
 	"github.com/runatlantis/atlantis/server/core/terraform/ansi"
+	"github.com/runatlantis/atlantis/server/core/terragrunt"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -86,7 +87,23 @@ type DefaultClient struct {
 	// usePluginCache determines whether or not to set the TF_PLUGIN_CACHE_DIR env var
 	usePluginCache bool
 
+	// terragrunt, when set, runs commands in Terragrunt unit directories
+	// through terragrunt. See EnableTerragrunt.
+	terragrunt TerragruntBinary
+
 	projectCmdOutputHandler jobs.ProjectCommandOutputHandler
+}
+
+// TerragruntBinary resolves the terragrunt executable.
+type TerragruntBinary interface {
+	Path(log logging.SimpleLogging) (string, error)
+}
+
+// EnableTerragrunt makes the client run every command in a directory that
+// contains a terragrunt.hcl as `terragrunt run -- <command>`, with Terragrunt
+// pointed at the Terraform or OpenTofu binary the client selected.
+func (c *DefaultClient) EnableTerragrunt(b TerragruntBinary) {
+	c.terragrunt = b
 }
 
 // versionRegex extracts the version from `terraform version` output.
@@ -463,9 +480,37 @@ func (c *DefaultClient) prepCmd(log logging.SimpleLogging, d terraform.Distribut
 	if c.usePluginCache {
 		envVars = append(envVars, fmt.Sprintf("TF_PLUGIN_CACHE_DIR=%s", c.terraformPluginCacheDir))
 	}
+
+	// In a Terragrunt unit, run the command through terragrunt. The command
+	// line stays the same after "run --", so the built-in steps, plan files and
+	// output parsing work unchanged.
+	var cmdPrefix []string
+	tfBinPath := binPath
+	if c.terragrunt != nil && terragrunt.IsUnitDir(path) {
+		tgPath, err := c.terragrunt.Path(log)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("running terragrunt in %q: %w", path, err)
+		}
+		binPath = tgPath
+		cmdPrefix = []string{"run", "--"}
+		// Defaults that the process environment may override: no prompts,
+		// Terraform's own output, and only Terragrunt errors so that the output
+		// of `show -json` stays valid JSON.
+		envVars = append(envVars,
+			"TG_NON_INTERACTIVE=true",
+			"TG_TF_FORWARD_STDOUT=true",
+			"TG_LOG_LEVEL=error",
+		)
+	}
+
 	// Append current Atlantis process's environment variables, ex.
 	// AWS_ACCESS_KEY.
 	envVars = append(envVars, os.Environ()...)
+	if cmdPrefix != nil {
+		// After the process environment: Terragrunt must run the exact binary
+		// Atlantis selected for this project.
+		envVars = append(envVars, fmt.Sprintf("TG_TF_PATH=%s", tfBinPath))
+	}
 	// Appended last so that they win over the process environment, and before
 	// expansion so that an extra_args entry can refer to a variable a workflow
 	// set with an `env` step.
@@ -473,8 +518,9 @@ func (c *DefaultClient) prepCmd(log logging.SimpleLogging, d terraform.Distribut
 		envVars = append(envVars, fmt.Sprintf("%s=%s", key, val))
 	}
 
-	argv := make([]string, 0, len(args)+1)
+	argv := make([]string, 0, len(cmdPrefix)+len(args)+1)
 	argv = append(argv, binPath)
+	argv = append(argv, cmdPrefix...)
 	expand := envLookup(envVars)
 	mayExpand := expansionSet(expandable, literal)
 	for _, arg := range args {
@@ -488,7 +534,7 @@ func (c *DefaultClient) prepCmd(log logging.SimpleLogging, d terraform.Distribut
 	// The display string keeps variable references unexpanded. It ends up in
 	// logs and in the error comments Atlantis posts on pull requests, and an
 	// extra_args entry may well reference a variable holding a credential.
-	display := displayCmd(append([]string{binPath}, args...))
+	display := displayCmd(append(append([]string{binPath}, cmdPrefix...), args...))
 
 	return argv, display, envVars, nil
 }

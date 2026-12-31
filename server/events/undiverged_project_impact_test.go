@@ -408,6 +408,7 @@ func newTestUndivergedProjectImpactResolver(autoDetectModuleFiles string, autopl
 		autoDetectModuleFiles,
 		autoplanFileList,
 		autoDiscoverMode,
+		nil,
 	)
 }
 

@@ -26,6 +26,13 @@ type APIAuth struct {
 	BearerToken string
 }
 
+// NewMirrorHTTPClient returns an HTTP client that sends auth to mirrorURL's
+// origin only, including on redirects and retries, or nil when auth is empty.
+// Other binaries Atlantis downloads from a mirror, such as Terragrunt, reuse it.
+func NewMirrorHTTPClient(mirrorURL string, auth APIAuth) *http.Client {
+	return newMirrorHTTPClient(mirrorURL, auth)
+}
+
 // newMirrorHTTPClient scopes credentials to the mirror origin on every request,
 // including redirects and retries. With no credentials it returns nil so that
 // hc-install uses its default client.

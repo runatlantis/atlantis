@@ -192,13 +192,20 @@ func (p *DefaultProjectFinder) DetermineProjects(log logging.SimpleLogging, modi
 	var projects []models.Project
 
 	modifiedTerraformFiles := p.filterToFileList(log, modifiedFiles, autoplanFileList)
-	if len(modifiedTerraformFiles) == 0 {
+	// Projects that read a modified file, such as a root.hcl that Terragrunt
+	// units include, whether or not that file is in the autoplan file list.
+	fileDependents := fileDependentProjects(moduleInfo, modifiedFiles)
+	if len(modifiedTerraformFiles) == 0 && len(fileDependents) == 0 {
 		return projects
 	}
 	log.Info("filtered modified files to %d file(s) in the autoplan file list: %v",
 		len(modifiedTerraformFiles), modifiedTerraformFiles)
 
 	var dirs []string
+	if len(fileDependents) > 0 {
+		log.Debug("found projects that read the modified files: %v", fileDependents)
+		dirs = append(dirs, fileDependents...)
+	}
 	for _, modifiedFile := range modifiedTerraformFiles {
 		projectDir := getProjectDir(modifiedFile, absRepoDir)
 		if projectDir != "" {
@@ -237,6 +244,7 @@ func (p *DefaultProjectFinder) DetermineProjectsViaConfig(log logging.SimpleLogg
 	for _, file := range modifiedFiles {
 		if moduleInfo != nil {
 			downstreamProjects := moduleInfo.DependentProjects(path.Dir(file))
+			downstreamProjects = append(downstreamProjects, fileDependentProjects(moduleInfo, []string{file})...)
 			log.Debug("found downstream projects for %q: %v", file, downstreamProjects)
 			dependentProjects = append(dependentProjects, downstreamProjects...)
 		}
@@ -246,7 +254,7 @@ func (p *DefaultProjectFinder) DetermineProjectsViaConfig(log logging.SimpleLogg
 	for _, project := range config.Projects {
 		log.Debug("checking if project at dir %q workspace %q was modified", project.Dir, project.Workspace)
 
-		if slices.Contains(dependentProjects, project.Dir) {
+		if slices.Contains(dependentProjects, project.Dir) || slices.Contains(dependentProjects, path.Clean(project.Dir)) {
 			projects = append(projects, project)
 			continue
 		}
