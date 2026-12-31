@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -324,6 +325,85 @@ func TestClient_MergePull(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClient_MergePull_PipelineStillRunning(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	mrFixture, err := os.ReadFile("testdata/pipeline-success.json")
+	Ok(t, err)
+	projectSuccess, err := os.ReadFile("testdata/project-success.json")
+	Ok(t, err)
+
+	var mu sync.Mutex
+	var mergeCalls []map[string]any
+
+	// The merge request's head pipeline is still running when the wait ends, so
+	// GitLab answers a plain merge with 405. A merge that sets auto_merge is
+	// accepted and completes once the pipeline succeeds.
+	mrJSON := func() []byte {
+		var mr map[string]any
+		Ok(t, json.Unmarshal(mrFixture, &mr))
+		mr["head_pipeline"].(map[string]any)["status"] = "running"
+		mr["detailed_merge_status"] = "ci_still_running"
+		b, err := json.Marshal(mr)
+		Ok(t, err)
+		return b
+	}
+
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.RequestURI {
+		case "/api/v4/projects/runatlantis%2Fatlantis/merge_requests/1/merge":
+			body, _ := io.ReadAll(r.Body)
+			var params map[string]any
+			_ = json.Unmarshal(body, &params)
+			mu.Lock()
+			mergeCalls = append(mergeCalls, params)
+			mu.Unlock()
+			if params["auto_merge"] != true {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				w.Write([]byte(`{"message":"405 Method Not Allowed"}`)) // nolint: errcheck
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			w.Write(mrJSON()) // nolint: errcheck
+		case "/api/v4/projects/runatlantis%2Fatlantis/merge_requests/1":
+			w.WriteHeader(http.StatusOK)
+			w.Write(mrJSON()) // nolint: errcheck
+		case "/api/v4/projects/4580910":
+			w.WriteHeader(http.StatusOK)
+			w.Write(projectSuccess) // nolint: errcheck
+		case "/api/v4/":
+			// Rate limiter requests.
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("got unexpected request at %q", r.RequestURI)
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	defer testServer.Close()
+
+	internalClient, err := gitlab.NewClient("token", gitlab.WithBaseURL(testServer.URL))
+	Ok(t, err)
+	client := &Client{Client: internalClient}
+
+	err = client.MergePull(
+		logger,
+		models.PullRequest{
+			Num: 1,
+			BaseRepo: models.Repo{
+				FullName: "runatlantis/atlantis",
+				Owner:    "runatlantis",
+				Name:     "atlantis",
+			},
+		}, models.PullRequestOptions{
+			DeleteSourceBranchOnMerge: false,
+		})
+	Ok(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	Equals(t, 1, len(mergeCalls))
+	Equals(t, true, mergeCalls[0]["auto_merge"])
 }
 
 func TestClient_UpdateStatus(t *testing.T) {
