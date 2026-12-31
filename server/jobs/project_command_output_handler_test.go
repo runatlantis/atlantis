@@ -61,6 +61,81 @@ func createProjectCommandOutputHandler(t *testing.T) jobs.ProjectCommandOutputHa
 	return prjCmdOutputHandler
 }
 
+func checkClosed(t *testing.T, receiver <-chan string) {
+	t.Helper()
+	select {
+	case _, open := <-receiver:
+		Assert(t, !open, "unexpected output")
+	default:
+		t.Fatal("stream still open")
+	}
+}
+
+func TestStartStreamBeforeFirstLine(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	ctx.CommandName = command.Plan
+	pull := jobs.PullInfo{
+		PullNum: ctx.Pull.Num, Repo: ctx.BaseRepo.Name, RepoFullName: ctx.BaseRepo.FullName,
+		ProjectName: ctx.ProjectName, Path: ctx.RepoRelDir, Workspace: ctx.Workspace,
+	}
+	for _, tc := range []struct {
+		name  string
+		lines []string
+	}{
+		{"empty", nil},
+		{"with output", []string{"first", "second"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := make(chan *jobs.ProjectCmdOutputLine, len(tc.lines)+1)
+			handler := jobs.NewAsyncProjectCommandOutputHandler(input, ctx.Log)
+			handler.StartStream(ctx)
+			Assert(t, handler.IsKeyExists(ctx.JobID), "missing job before first line")
+			Assert(t, !handler.IsKeyExists("unknown"), "accepted unknown job")
+
+			early := make(chan string, len(tc.lines)+1)
+			handler.Register(ctx.JobID, early)
+			for _, line := range tc.lines {
+				handler.Send(ctx, line, false)
+			}
+			handler.Send(ctx, "", true)
+			close(input)
+			handler.Handle()
+
+			late := make(chan string, len(tc.lines)+1)
+			handler.Register(ctx.JobID, late)
+			for _, receiver := range []chan string{early, late} {
+				for _, line := range tc.lines {
+					select {
+					case got := <-receiver:
+						Equals(t, line, got)
+					default:
+						t.Fatalf("missing line %q", line)
+					}
+				}
+				checkClosed(t, receiver)
+			}
+			handler.CleanUp(pull)
+			Assert(t, !handler.IsKeyExists(ctx.JobID), "job still available after cleanup")
+		})
+	}
+
+	t.Run("PR closes while waiting for first line", func(t *testing.T) {
+		input := make(chan *jobs.ProjectCmdOutputLine, 1)
+		handler := jobs.NewAsyncProjectCommandOutputHandler(input, ctx.Log)
+		handler.StartStream(ctx)
+		receiver := make(chan string, 1)
+		handler.Register(ctx.JobID, receiver)
+		handler.CleanUp(pull)
+		checkClosed(t, receiver)
+
+		// A later completion must not close the channel a second time.
+		handler.Send(ctx, "", true)
+		close(input)
+		handler.Handle()
+		Assert(t, !handler.IsKeyExists(ctx.JobID), "completion recreated the job")
+	})
+}
+
 func TestProjectCommandOutputHandler(t *testing.T) {
 	Msg := "Test Terraform Output"
 	ctx := createTestProjectCmdContext(t)
@@ -139,30 +214,20 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 	})
 
 	t.Run("clean up all jobs when PR is closed", func(t *testing.T) {
-		var wg sync.WaitGroup
-		projectOutputHandler := createProjectCommandOutputHandler(t)
-
-		ch := make(chan string, 2)
-
-		// register channel and backfill from buffer
-		// Note: We call this synchronously because otherwise
-		// there could be a race where we are unable to register the channel
-		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
-
-		wg.Add(1)
-
-		// read from channel
-		go func() {
-			for msg := range ch {
-				if msg == "Complete" {
-					wg.Done()
-				}
-			}
-		}()
-
+		input := make(chan *jobs.ProjectCmdOutputLine, 1)
+		projectOutputHandler := jobs.NewAsyncProjectCommandOutputHandler(input, ctx.Log)
 		projectOutputHandler.Send(ctx, Msg, false)
-		projectOutputHandler.Send(ctx, "Complete", false)
+		close(input)
+		projectOutputHandler.Handle()
+
+		ch := make(chan string, 1)
+		projectOutputHandler.Register(ctx.JobID, ch)
+		select {
+		case got := <-ch:
+			Equals(t, Msg, got)
+		default:
+			t.Fatal("missing buffered output")
+		}
 
 		pullContext := jobs.PullInfo{
 			PullNum:      ctx.Pull.Num,
@@ -172,8 +237,8 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 			Path:         ctx.RepoRelDir,
 			Workspace:    ctx.Workspace,
 		}
-		wg.Wait() // Must finish reading messages before cleaning up
 		projectOutputHandler.CleanUp(pullContext)
+		checkClosed(t, ch)
 
 		// Check all the resources are cleaned up.
 		dfProjectOutputHandler, ok := projectOutputHandler.(*jobs.AsyncProjectCommandOutputHandler)
