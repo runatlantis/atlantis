@@ -59,6 +59,20 @@ If you're using GitLab, navigate to your project's home page in GitLab
 * click **Add webhook**
 * See [Next Steps](#next-steps)
 
+::: warning Merged results pipelines
+If **Settings > Merge requests > Merged results pipelines** is enabled on the project,
+GitLab runs the merge request pipeline on `refs/merge-requests/<iid>/merge`, a different
+commit than the head of the source branch. Atlantis posts its `atlantis/plan` and
+`atlantis/apply` statuses without a pipeline ID, so GitLab attaches them to a separate
+`external` pipeline that does not show in the merge request's pipeline widget.
+
+To keep the Atlantis statuses in the merge request, disable **Merged results pipelines**
+on projects served by Atlantis. You can check the setting with the GitLab API:
+`merge_pipelines_enabled` should be `false` in `GET /projects/:id`.
+
+See [#4615](https://github.com/runatlantis/atlantis/issues/4615).
+:::
+
 ## Gitea
 
 If you're using Gitea, navigate to your project's home page in Gitea
