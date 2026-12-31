@@ -43,7 +43,8 @@ jobs:
             markdown:
               - '**.md'
               - '.github/workflows/markdown-lint.yml'
-              - '.github/markdown-toc/**'
+              - 'scripts/check-toc.mjs'
+              - 'scripts/check-toc.test.mjs'
 
   markdown-toc:
     needs: [changes]
@@ -64,19 +65,11 @@ jobs:
         with:
           node-version: 26
 
-      - name: Install markdown-toc
-        # From the lockfile, so every transitive dependency is pinned by hash.
-        run: npm ci --prefix .github/markdown-toc --no-audit --no-fund
+      - name: Test markdown TOC script
+        run: node --test scripts/check-toc.test.mjs
 
       - name: Verify markdown TOC
-        run: |
-          .github/markdown-toc/node_modules/.bin/markdown-toc --bullets "-" -i CONTRIBUTING.md
-
-          git diff --exit-code -- CONTRIBUTING.md || {
-            echo "markdown table of contents is out of date"
-            echo 'run: markdown-toc --bullets "-" -i CONTRIBUTING.md'
-            exit 1
-          }
+        run: node scripts/check-toc.mjs CONTRIBUTING.md
 
   skip-markdown-lint:
     needs: [changes]
