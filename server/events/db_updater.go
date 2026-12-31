@@ -44,7 +44,8 @@ func (c *DBUpdater) updateDB(ctx *command.Context, pull models.PullRequest, resu
 	var filtered []command.ProjectResult
 	skippedStaleCommandHead := false
 	for _, r := range results {
-		if _, ok := r.Error.(DirNotExistErr); ok {
+		var dirNotExistErr DirNotExistErr
+		if errors.As(r.Error, &dirNotExistErr) {
 			ctx.Log.Debug("ignoring error result from project at dir %q workspace %q because it is dir not exist error", r.RepoRelDir, r.Workspace)
 			continue
 		}
