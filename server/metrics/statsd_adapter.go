@@ -6,7 +6,7 @@ package metrics
 import (
 	"time"
 
-	statsd5 "github.com/cactus/go-statsd-client/v5/statsd"
+	statsd5 "github.com/cactus/go-statsd-client/v6/statsd"
 	statsd6 "github.com/cactus/go-statsd-client/v6/statsd"
 )
 
