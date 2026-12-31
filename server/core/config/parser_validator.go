@@ -15,7 +15,6 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	validation "github.com/go-ozzo/ozzo-validation/v4"
-	shlex "github.com/google/shlex"
 
 	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
@@ -262,11 +261,11 @@ func (p *ParserValidator) validateProjectNames(config valid.RepoCfg) error {
 }
 
 // applyLegacyShellParsing changes any custom run commands in cfg to use the old
-// parsing method with shlex.Split().
+// parsing method with utils.ShellSplit().
 func (p *ParserValidator) applyLegacyShellParsing(cfg *valid.RepoCfg) error {
 	legacyParseF := func(s *valid.Step) error {
 		if s.StepName == "run" {
-			split, err := shlex.Split(s.RunCommand)
+			split, err := utils.ShellSplit(s.RunCommand)
 			if err != nil {
 				return fmt.Errorf("unable to parse %q: %w", s.RunCommand, err)
 			}
