@@ -53,6 +53,13 @@ To use Atlantis with Terraform Cloud Remote Operations or Terraform Enterprise, 
 1. [Generate a Terraform Cloud/Enterprise Token](#generating-a-terraform-cloud-enterprise-token)
 1. [Pass the token to Atlantis](#passing-the-token-to-atlantis)
 
+### Plans With No Changes
+
+Terraform Cloud and Terraform Enterprise refuse to apply a saved plan that
+contains no changes, and return `Error: Saved plan has no changes`. Atlantis
+reports such an apply as successful with nothing to apply, the same as for
+other backends, and deletes the plan file.
+
 ## Generating a Terraform Cloud/Enterprise Token
 
 Atlantis needs a Terraform Cloud/Enterprise Token that it will use to access the API.
