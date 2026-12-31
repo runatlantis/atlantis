@@ -417,10 +417,12 @@ func TestRunCommandWithVersion_DoesNotHoldVersionLockDuringValidation(t *testing
 	fastVersion, err := version.NewVersion("98.98.98")
 	Ok(t, err)
 
+	// Keep validation blocked until the test removes the marker, regardless
+	// of how long the other Terraform command takes to start.
 	startedFile := filepath.Join(tmp, "slow-validation-started")
 	Ok(t, writeExecutable(
 		filepath.Join(binDir, "terraform99.99.99"),
-		fmt.Sprintf("printf started > %q\nsleep 2\nexit 1", startedFile),
+		fmt.Sprintf("printf x > %[1]q\nwhile [ -f %[1]q ]; do sleep 0.01; done\nexit 1", startedFile),
 	))
 	Ok(t, writeExecutable(filepath.Join(binDir, "terraform98.98.98"), "echo '\nTerraform v98.98.98\n'"))
 
@@ -434,7 +436,7 @@ func TestRunCommandWithVersion_DoesNotHoldVersionLockDuringValidation(t *testing
 		_, err := c.RunCommandWithVersion(ctx, tmp, []string{"version"}, map[string]string{}, distribution, slowVersion, "")
 		slowDone <- err
 	}()
-	waitForFile(t, startedFile, time.Second)
+	waitForFileSize(t, startedFile, 1, 5*time.Second)
 
 	fastDone := make(chan error, 1)
 	go func() {
@@ -454,9 +456,11 @@ func TestRunCommandWithVersion_DoesNotHoldVersionLockDuringValidation(t *testing
 	timedOut := false
 	select {
 	case fastErr = <-fastDone:
-	case <-time.After(750 * time.Millisecond):
+	case <-time.After(5 * time.Second):
 		timedOut = true
 	}
+	// Release validation even if the second command is blocked behind it.
+	Ok(t, os.Remove(startedFile))
 
 	var slowErr error
 	select {
@@ -465,6 +469,7 @@ func TestRunCommandWithVersion_DoesNotHoldVersionLockDuringValidation(t *testing
 		t.Fatal("slow validation did not finish")
 	}
 	ErrContains(t, "failed to execute", slowErr)
+	ErrContains(t, "exit status 1", slowErr)
 
 	if timedOut {
 		select {
@@ -840,18 +845,6 @@ func tempSetEnv(t *testing.T, key string, value string) func() {
 
 func writeExecutable(path string, body string) error {
 	return os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0700) // #nosec G306
-}
-
-func waitForFile(t *testing.T, path string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", path)
 }
 
 func waitForFileSize(t *testing.T, path string, minSize int64, timeout time.Duration) {
