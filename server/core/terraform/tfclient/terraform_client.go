@@ -19,7 +19,6 @@ import (
 
 	"github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-config-inspect/tfconfig"
-	"github.com/mitchellh/go-homedir"
 
 	"github.com/runatlantis/atlantis/server/core/runtime/models"
 	"github.com/runatlantis/atlantis/server/core/terraform"
@@ -166,7 +165,7 @@ func NewClientWithDefaultVersion(
 
 	// If tfeToken is set, we try to create a ~/.terraformrc file.
 	if tfeToken != "" {
-		home, err := homedir.Dir()
+		home, err := os.UserHomeDir()
 		if err != nil {
 			return nil, fmt.Errorf("getting home dir to write ~/.terraformrc file: %w", err)
 		}
