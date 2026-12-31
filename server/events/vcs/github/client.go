@@ -665,7 +665,10 @@ func (g *Client) GetPullRequestMergeabilityInfo(
 	var query struct {
 		Repository struct {
 			PullRequest struct {
-				ReviewDecision           githubv4.String
+				ReviewDecision githubv4.String
+				ReviewRequests struct {
+					TotalCount githubv4.Int
+				} `graphql:"reviewRequests(first: 1)"`
 				LatestOpinionatedReviews struct {
 					Nodes []struct {
 						State githubv4.String
@@ -673,7 +676,8 @@ func (g *Client) GetPullRequestMergeabilityInfo(
 				} `graphql:"latestOpinionatedReviews(first: 100)"`
 				BaseRef struct {
 					BranchProtectionRule struct {
-						RequiredStatusChecks []struct {
+						RequiresCodeOwnerReviews githubv4.Boolean
+						RequiredStatusChecks     []struct {
 							Context githubv4.String
 						}
 					}
@@ -695,6 +699,7 @@ func (g *Client) GetPullRequestMergeabilityInfo(
 								} `graphql:"... on WorkflowsParameters"`
 								PullRequestParameters struct {
 									RequiredApprovingReviewCount githubv4.Int
+									RequireCodeOwnerReview       githubv4.Boolean
 								} `graphql:"... on PullRequestParameters"`
 							}
 						}
@@ -730,6 +735,7 @@ func (g *Client) GetPullRequestMergeabilityInfo(
 
 	requiredChecksSet := make(map[githubv4.String]any)
 	maxRequiredApprovals := 0
+	codeOwnerReviewRequired := false
 
 pagination:
 	for {
@@ -740,6 +746,10 @@ pagination:
 		}
 
 		reviewDecision = query.Repository.PullRequest.ReviewDecision
+
+		if query.Repository.PullRequest.BaseRef.BranchProtectionRule.RequiresCodeOwnerReviews {
+			codeOwnerReviewRequired = true
+		}
 
 		for _, rule := range query.Repository.PullRequest.BaseRef.BranchProtectionRule.RequiredStatusChecks {
 			requiredChecksSet[rule.Context] = struct{}{}
@@ -762,6 +772,9 @@ pagination:
 				required := int(rule.Parameters.PullRequestParameters.RequiredApprovingReviewCount)
 				if required > maxRequiredApprovals {
 					maxRequiredApprovals = required
+				}
+				if rule.Parameters.PullRequestParameters.RequireCodeOwnerReview {
+					codeOwnerReviewRequired = true
 				}
 			default:
 				continue
@@ -800,6 +813,18 @@ pagination:
 
 	if err != nil {
 		return "", nil, nil, nil, nil, false, fmt.Errorf("fetching rulesets, branch protections and status checks from GraphQL: %w", err)
+	}
+
+	// When code owner review is required but the required approving review
+	// count is 0, GitHub leaves reviewDecision null even while a code owner
+	// review request is still pending, so the empty decision cannot be
+	// treated as passing. Fail closed while any review request is pending:
+	// GitHub only auto-requests code owners for owned paths, so a pending
+	// request means the code owner requirement is not yet satisfied (or, at
+	// worst, a voluntarily requested review is still outstanding).
+	if codeOwnerReviewRequired && len(reviewDecision) == 0 &&
+		query.Repository.PullRequest.ReviewRequests.TotalCount > 0 {
+		pendingRequiredReviewerApproval = true
 	}
 
 	// latestOpinionatedReviews is not paginated, so compute the approved count once after the loop.
@@ -908,15 +933,17 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
 
 	notMergeablePrefix := fmt.Sprintf("Pull Request %s/%s:%s is not mergeable", repo.Owner, repo.Name, strconv.Itoa(*pull.Number))
 
-	// reviewDecision covers CODEOWNERS and classic branch protection review requirements.
-	// Empty/null means GitHub rulesets may be enforcing reviews via required_reviewers
-	// instead — check that separately via pendingRequiredReviewerApproval.
+	// reviewDecision covers CODEOWNERS and classic branch protection review
+	// requirements when a nonzero number of approvals is required. Empty/null
+	// can also mean code owner review is required with 0 required approvals,
+	// or that GitHub rulesets are enforcing reviews via required_reviewers;
+	// both are checked separately via pendingRequiredReviewerApproval.
 	if reviewDecision != "APPROVED" && len(reviewDecision) != 0 {
 		logger.Debug("%s: Review Decision: %s", notMergeablePrefix, reviewDecision)
 		return false, nil
 	}
 	if pendingRequiredReviewerApproval {
-		logger.Debug("%s: Pending required reviewer approval from ruleset", notMergeablePrefix)
+		logger.Debug("%s: Pending required reviewer approval", notMergeablePrefix)
 		return false, nil
 	}
 

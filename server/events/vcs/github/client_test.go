@@ -1182,6 +1182,34 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
 				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
 			},
 		},
+		// Code owner review required with 0 required approvals: reviewDecision
+		// stays null while the code owner review request is pending.
+		{
+			"blocked",
+			"branch-protection-codeowner-pending.json",
+			"null",
+			models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
+			},
+		},
+		{
+			"blocked",
+			"branch-protection-codeowner-satisfied.json",
+			"null",
+			models.MergeableStatus{
+				IsMergeable: true,
+			},
+		},
+		{
+			"blocked",
+			"ruleset-codeowner-pending.json",
+			"null",
+			models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
+			},
+		},
 		{
 			"blocked",
 			"ruleset-required-reviewer-approved.json",
