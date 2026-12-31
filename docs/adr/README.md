@@ -19,6 +19,7 @@ Architecture Decision Records (ADRs) preserve important design choices and their
 | [0011](0011-check-policy-at-workflow-boundaries.md) | Check policy at workflow boundaries | Proposed |
 | [0012](0012-issue-api-tokens-for-vcs-users-and-teams.md) | Issue API tokens for VCS users and teams | Proposed |
 | [0013](0013-sign-in-and-manage-work-in-the-web-ui.md) | Sign in and manage work in the web UI | Proposed |
+| [0014](0014-own-github-secondary-rate-limit-handling.md) | Own GitHub secondary rate-limit handling | Proposed |
 
 Update this table when adding or changing an ADR.
 
