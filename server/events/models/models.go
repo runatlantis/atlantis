@@ -291,6 +291,11 @@ type PullRequestOptions struct {
 	// MergeMethod specifies the merge method for the VCS
 	// Implemented only for Github
 	MergeMethod string
+	// ExpectedHeadCommit, when set, makes the merge fail with
+	// common.ErrHeadCommitChanged if the head of the pull request is no longer
+	// this commit.
+	// Implemented only for GitHub and GitLab. Gitea always checks the head commit.
+	ExpectedHeadCommit string
 }
 
 type PullRequestState int

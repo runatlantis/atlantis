@@ -1126,6 +1126,7 @@ func (g *Client) MergePull(logger logging.SimpleLogging, pull models.PullRequest
 	// Now we're ready to make our API call to merge the pull request.
 	options := &github.PullRequestOptions{
 		MergeMethod: method,
+		SHA:         pullOptions.ExpectedHeadCommit,
 	}
 	logger.Debug("PUT /repos/%v/%v/pulls/%d/merge", repo.Owner, repo.Name, pull.Num)
 	mergeResult, resp, err := g.client.PullRequests.Merge(
@@ -1141,6 +1142,10 @@ func (g *Client) MergePull(logger logging.SimpleLogging, pull models.PullRequest
 		logger.Debug("POST /repos/%v/%v/pulls/%d/merge returned: %v", repo.Owner, repo.Name, pull.Num, resp.StatusCode)
 	}
 	if err != nil {
+		// GitHub returns a 409 when the head doesn't match the SHA we sent.
+		if pullOptions.ExpectedHeadCommit != "" && resp != nil && resp.StatusCode == http.StatusConflict {
+			return fmt.Errorf("merging pull request: %w: %w", common.ErrHeadCommitChanged, err)
+		}
 		return fmt.Errorf("merging pull request: %w", err)
 	}
 	if !mergeResult.GetMerged() {

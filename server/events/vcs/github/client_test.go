@@ -19,6 +19,7 @@ import (
 
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/events/vcs/common"
 	"github.com/runatlantis/atlantis/server/events/vcs/github"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
@@ -1365,6 +1366,85 @@ func TestClient_MergePullHandlesError(t *testing.T) {
 			} else {
 				ErrContains(t, c.expErr, err)
 			}
+		})
+	}
+}
+
+// Test that the expected head commit is sent to GitHub, and that a 409 is
+// reported as a changed head only when we asked for the head to be checked.
+func TestClient_MergePullExpectedHeadCommit(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	cases := map[string]struct {
+		expectedHead   string
+		code           int
+		expBody        string
+		expErr         bool
+		expHeadChanged bool
+	}{
+		"head unchanged": {
+			expectedHead: "abc123",
+			code:         http.StatusOK,
+			expBody:      `{"merge_method":"merge","sha":"abc123"}`,
+		},
+		"head changed": {
+			expectedHead:   "abc123",
+			code:           http.StatusConflict,
+			expBody:        `{"merge_method":"merge","sha":"abc123"}`,
+			expErr:         true,
+			expHeadChanged: true,
+		},
+		"other failure": {
+			expectedHead: "abc123",
+			code:         http.StatusMethodNotAllowed,
+			expBody:      `{"merge_method":"merge","sha":"abc123"}`,
+			expErr:       true,
+		},
+		"head not checked": {
+			code:    http.StatusConflict,
+			expBody: `{"merge_method":"merge"}`,
+			expErr:  true,
+		},
+	}
+
+	jsBytes, err := os.ReadFile("testdata/repo.json")
+	Ok(t, err)
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			testServer := httptest.NewTLSServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.RequestURI {
+					case "/api/v3/repos/owner/repo":
+						w.Write(jsBytes) // nolint: errcheck
+					case "/api/v3/repos/owner/repo/pulls/1/merge":
+						body, err := io.ReadAll(r.Body)
+						Ok(t, err)
+						Equals(t, c.expBody+"\n", string(body))
+						w.WriteHeader(c.code)
+						fmt.Fprintf(w, `{"message":"message","merged":%t}`, c.code == http.StatusOK) // nolint: errcheck
+					default:
+						t.Errorf("got unexpected request at %q", r.RequestURI)
+						http.Error(w, "not found", http.StatusNotFound)
+					}
+				}))
+			defer testServer.Close()
+
+			testServerURL, err := url.Parse(testServer.URL)
+			Ok(t, err)
+			client, err := github.New(testServerURL.Host, &github.UserCredentials{"user", "pass", ""}, github.Config{}, 0, logger)
+			Ok(t, err)
+			defer disableSSLVerification()()
+
+			err = client.MergePull(
+				logger,
+				models.PullRequest{
+					BaseRepo: models.Repo{FullName: "owner/repo", Owner: "owner", Name: "repo"},
+					Num:      1,
+				}, models.PullRequestOptions{
+					ExpectedHeadCommit: c.expectedHead,
+				})
+			Equals(t, c.expErr, err != nil)
+			Equals(t, c.expHeadChanged, errors.Is(err, common.ErrHeadCommitChanged))
 		})
 	}
 }

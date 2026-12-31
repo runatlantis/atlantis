@@ -7,6 +7,7 @@ package common
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -14,6 +15,10 @@ import (
 
 	"github.com/runatlantis/atlantis/server/logging"
 )
+
+// ErrHeadCommitChanged is returned when a pull request can't be merged because
+// its head is no longer the commit that was expected.
+var ErrHeadCommitChanged = errors.New("the pull request has new commits")
 
 // estimateBuffer is subtracted when estimating the start position for closure-type
 // detection. It compensates for the difference between the estimated and actual

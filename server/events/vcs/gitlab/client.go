@@ -808,17 +808,25 @@ func (g *Client) MergePull(logger logging.SimpleLogging, pull models.PullRequest
 		g.WaitForSuccessPipeline(logger, context.Background(), pull)
 	}
 
+	acceptOptions := &gitlab.AcceptMergeRequestOptions{
+		MergeCommitMessage:       &commitMsg,
+		ShouldRemoveSourceBranch: &pullOptions.DeleteSourceBranchOnMerge,
+	}
+	if pullOptions.ExpectedHeadCommit != "" {
+		acceptOptions.SHA = &pullOptions.ExpectedHeadCommit
+	}
 	_, resp, err = g.Client.MergeRequests.AcceptMergeRequest(
 		pull.BaseRepo.FullName,
 		int64(pull.Num),
-		&gitlab.AcceptMergeRequestOptions{
-			MergeCommitMessage:       &commitMsg,
-			ShouldRemoveSourceBranch: &pullOptions.DeleteSourceBranchOnMerge,
-		})
+		acceptOptions)
 	if resp != nil {
 		logger.Debug("PUT /projects/%s/merge_requests/%d/merge returned: %d", pull.BaseRepo.FullName, pull.Num, resp.StatusCode)
 	}
 	if err != nil {
+		// GitLab returns a 409 when the head doesn't match the SHA we sent.
+		if pullOptions.ExpectedHeadCommit != "" && resp != nil && resp.StatusCode == http.StatusConflict {
+			return fmt.Errorf("unable to merge merge request: %w: %w", common.ErrHeadCommitChanged, err)
+		}
 		return fmt.Errorf("unable to merge merge request, it may not be in a mergeable state: %w", err)
 	}
 	return nil
