@@ -18,9 +18,11 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/db/mocks"
+	"github.com/runatlantis/atlantis/server/core/runtime"
 	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
 	"github.com/stretchr/testify/assert"
@@ -112,6 +114,11 @@ func TestDurableStorageServer(t *testing.T) {
 			_, ok := s.database.(*sqlstore.Store)
 			Assert(t, ok, "server selected another database")
 			Assert(t, s.LocksController.Durable, "locks controller kept the legacy status update")
+			output, ok := s.ProjectCmdOutputHandler.(*jobs.DurableOutputHandler)
+			Assert(t, ok, "server kept job output in memory")
+			Assert(t, s.jobService != nil && output.Service == s.jobService, "output handler uses another job service")
+			Equals(t, runtime.DefaultPreWorkflowHookRunner{Jobs: s.jobService, OutputHandler: output}, s.PreWorkflowHooksCommandRunner.PreWorkflowHookRunner)
+			Equals(t, runtime.DefaultPostWorkflowHookRunner{Jobs: s.jobService, OutputHandler: output}, s.PostWorkflowHooksCommandRunner.PostWorkflowHookRunner)
 			p := models.PullRequest{Num: 1, BaseRepo: models.Repo{FullName: "owner/repo"}}
 			Ok(t, s.database.(*sqlstore.Store).AcquireClaim(p, "test-owner", "plan"))
 			p.Execution = &models.Execution{ID: "test-owner"}

@@ -18,5 +18,5 @@ This will link to the Atlantis UI which provides real-time logging in addition t
 ![Plan Output](./images/plan_output.png)
 
 ::: warning
-As of now the logs are currently stored in memory and cleared when a given pull request is closed, so this link shouldn't be persisted anywhere.
+By default, Atlantis stores logs in memory and clears them when the PR closes. With [durable storage](./experiments.md#job-logs), logs survive restarts. They are deleted 7 days after the PR closes by default, or 7 days after the job completes for API calls without a PR. The job page then says that the output was deleted. Set `storage.retention.logs` to change the period.
 :::

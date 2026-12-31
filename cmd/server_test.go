@@ -1587,6 +1587,8 @@ func TestDurableStorageExperiments(t *testing.T) {
 		{name: "default"},
 		{name: "unknown storage key", config: "experiments: [durable-storage]\nstorage: {database: {type: sqlite, typoo: x}}", err: "invalid storage configuration"},
 		{name: "invalid database", config: "experiments: [durable-storage]\nstorage: {database: {type: redis}}", err: "storage.database.type"},
+		{name: "invalid log retention", config: "experiments: [durable-storage]\nstorage: {database: {type: sqlite}, retention: {logs: soon}}", err: "storage.retention.logs"},
+		{name: "log retention", config: "experiments: [durable-storage]\nstorage: {database: {type: sqlite}, retention: {logs: 48h}}", want: []string{"durable-storage"}},
 		{name: "legacy share-plan-dir", config: "experiments: [durable-storage]\nstorage: {database: {type: sqlite}}", args: []string{"--share-plan-dir=/tmp/old-plans"}, err: "storage cannot be combined"},
 		{name: "explicit legacy default", config: "experiments: [durable-storage]\nlocking-db-type: boltdb\nstorage: {database: {type: sqlite}}", err: "storage cannot be combined"},
 

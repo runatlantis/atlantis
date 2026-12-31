@@ -9,12 +9,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/go-version"
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/core/runtime"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	tf "github.com/runatlantis/atlantis/server/core/terraform"
 	tfclientmocks "github.com/runatlantis/atlantis/server/core/terraform/tfclient/mocks"
+	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/jobs"
 	jobmocks "github.com/runatlantis/atlantis/server/jobs/mocks"
 	"github.com/runatlantis/atlantis/server/logging"
 	. "github.com/runatlantis/atlantis/testing"
@@ -235,4 +239,41 @@ func TestPreWorkflowHookRunnerSuppressesJobOutput(t *testing.T) {
 
 	Ok(t, err)
 	projectCmdOutputHandler.VerifyWasCalled(Never()).SendWorkflowHook(Any[models.WorkflowHookCommandContext](), Any[string](), Any[bool]())
+}
+
+// setupHookJobs returns a job service whose pull holds an execution claim.
+func setupHookJobs(t *testing.T) (*jobs.Service, command.ProjectContext) {
+	t.Helper()
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { Ok(t, store.Close()) })
+	repo := models.Repo{FullName: "org/infra", VCSHost: models.VCSHost{Hostname: "git.example", Type: models.Gitlab}}
+	execution := &models.Execution{ID: uuid.NewString()}
+	ctx := command.ProjectContext{
+		JobID: uuid.NewString(), CommandName: command.Plan, BaseRepo: repo,
+		Pull:       models.PullRequest{BaseRepo: repo, Num: 7, HeadCommit: "revision", Execution: execution},
+		RepoRelDir: "env/prod", Workspace: "production",
+	}
+	Ok(t, store.AcquireClaim(ctx.Pull, execution.ID, "plan"))
+	service := &jobs.Service{Store: store}
+	// Stop log writers before the store closes.
+	t.Cleanup(func() { _ = service.Close() })
+	return service, ctx
+}
+
+func TestWorkflowHookRecordsJobAndOutput(t *testing.T) {
+	service, ctx := setupHookJobs(t)
+	handler := &jobs.DurableOutputHandler{Service: service}
+	runner := runtime.DefaultPreWorkflowHookRunner{Jobs: service, OutputHandler: handler}
+	hook := models.WorkflowHookCommandContext{HookID: uuid.NewString(), HookStepName: "plan", Pull: ctx.Pull, BaseRepo: ctx.BaseRepo, RepoRelDir: ctx.RepoRelDir, Workspace: ctx.Workspace, Log: logging.NewNoopLogger(t)}
+	_, _, err := runner.Run(hook, "printf hook-output; exit 7", "sh", "-c", t.TempDir())
+	Assert(t, err != nil, "hook failure was ignored")
+	job, err := service.Store.Job(hook.HookID)
+	Ok(t, err)
+	Equals(t, models.WorkflowHookJob, job.Kind)
+	Equals(t, "failed", job.State)
+	Assert(t, !strings.Contains(job.Error, "hook-output"), "hook output was copied into the job record")
+	_, output, err := service.Store.ReadLogJournal(hook.HookID, 0, 1024)
+	Ok(t, err)
+	Assert(t, strings.Contains(string(output), "hook-output"), "hook output was not journaled")
 }

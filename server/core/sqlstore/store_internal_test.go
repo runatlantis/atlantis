@@ -524,3 +524,72 @@ func TestCloseClaimWithoutContentionRunsCleanupAtRelease(t *testing.T) {
 	Ok(t, s.FinishCloseCleanup(p))
 	ErrContains(t, "claim is missing", s.CheckClaim(p))
 }
+
+func TestOpenPullJobsListsVisibleJobsAndHooks(t *testing.T) {
+	store := conformanceStore(t)
+	open := claimed(t, store, claimPull())
+	plan := claimJob(open, uuid.NewString())
+	hook := claimJob(open, uuid.NewString())
+	hook.Kind = models.WorkflowHookJob
+	hook.Steps = "Publish plan summary"
+	private := claimJob(open, uuid.NewString())
+	private.Private = true
+
+	closed := claimPull()
+	closed.Num++
+	closed = claimed(t, store, closed)
+	closedJob := claimJob(closed, uuid.NewString())
+	for _, job := range []models.Job{plan, hook, private, closedJob} {
+		Ok(t, store.StartJob(job))
+		Ok(t, store.FinishJob(job.ID, job.Pull.ExecutionID(), "succeeded", ""))
+	}
+	Ok(t, store.FinishCloseCleanup(closed))
+	Ok(t, store.AcquireClaim(closed, closed.ExecutionID(), "unlock"))
+	Ok(t, store.ReleaseClaim(closed))
+
+	rows, err := store.OpenPullJobs()
+	Ok(t, err)
+	byID := make(map[string]models.JobSummary, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	Equals(t, 2, len(byID))
+	Equals(t, open.Num, byID[plan.ID].PullNumber)
+	Equals(t, open.BaseRepo.FullName, byID[plan.ID].RepoFullName)
+	Equals(t, plan.Workspace, byID[plan.ID].Workspace)
+	Equals(t, open.Num, byID[hook.ID].PullNumber)
+	Equals(t, "", byID[hook.ID].Path)
+	Equals(t, hook.Steps, byID[hook.ID].Description)
+	history, err := store.Job(closedJob.ID)
+	Ok(t, err)
+	Assert(t, history != nil, "closed PR job should still be available by ID")
+
+	// A new command on the closed PR lists its jobs again.
+	_ = claimed(t, store, closed)
+	rows, err = store.OpenPullJobs()
+	Ok(t, err)
+	Equals(t, 3, len(rows))
+}
+
+func TestWorkflowHooksHaveNoProject(t *testing.T) {
+	s := conformanceStore(t)
+	p := claimed(t, s, claimPull())
+	hook := claimJob(p, uuid.NewString())
+	hook.Kind, hook.Command = models.WorkflowHookJob, "pre_workflow_hook"
+	Ok(t, s.StartJob(hook))
+	var count int64
+	Ok(t, s.db.Model(&project{}).Count(&count).Error)
+	Equals(t, int64(0), count)
+	stored, err := s.Job(hook.ID)
+	Ok(t, err)
+	Equals(t, models.Project{}, stored.Project)
+	Equals(t, "", stored.Workspace)
+	command := claimJob(p, uuid.NewString())
+	Ok(t, s.StartJob(command))
+	var row job
+	Ok(t, s.db.Where("id = ?", command.ID).Take(&row).Error)
+	Assert(t, row.ProjectID != nil, "project command lost its project")
+	ErrContains(t, "CHECK constraint failed", s.db.Exec("UPDATE jobs SET project_id=NULL WHERE id=?", command.ID).Error)
+	ErrContains(t, "CHECK constraint failed", s.db.Exec("UPDATE jobs SET project_id=? WHERE id=?", *row.ProjectID, hook.ID).Error)
+	Ok(t, s.FinishJob(hook.ID, p.ExecutionID(), "succeeded", ""))
+}
