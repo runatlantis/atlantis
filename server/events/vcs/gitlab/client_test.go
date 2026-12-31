@@ -2087,10 +2087,10 @@ func TestClient_HideOldComments(t *testing.T) {
 	pullNum := 123
 
 	userCommentIDs := [1]string{"1"}
-	planCommentIDs := [2]string{"3", "5"}
+	planCommentIDs := [8]string{"3", "5", "6", "7", "8", "9", "10", "12"}
 	systemCommentIDs := [1]string{"4"}
 	summaryCommentIDs := [1]string{"2"}
-	planComments := [3]string{"Ran Plan for 2 projects:", "Ran Plan for dir: `stack1` workspace: `default`", "Ran Plan for 2 projects:"}
+	planComments := [8]string{"Ran Plan for 2 projects:", "Ran Plan for dir: `stack1` workspace: `default`", "Ran Plan for 2 projects:", "Ran Plan for project: `projecta` dir: `.` workspace: `default`", "Ran Plan for project: `projectb` dir: `.` workspace: `default`", "Continued Plan from previous comment", "Ran Plan for proyecto: `projecta` dir: `.` workspace: `default`", "Ran Plan for project: `projectc` dir: `.` workspace: `default`"}
 	summaryHeader := fmt.Sprintf("<!--- +-Superseded Command-+ ---><details><summary>Superseded Atlantis %s</summary>",
 		command.Plan.TitleString())
 	summaryFooter := "</details>"
@@ -2106,7 +2106,21 @@ func TestClient_HideOldComments(t *testing.T) {
 		fmt.Sprintf(`{"id":%s,"body":"System comment","author":{"id": %d, "username":"%s", "email":"%s"},"system": true,"project_id": %d}`,
 			systemCommentIDs[0], authorID, authorUserName, authorEmail, pullNum) + "," +
 		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
-			planCommentIDs[1], planComments[1], authorID, authorUserName, authorEmail, pullNum) +
+			planCommentIDs[1], planComments[1], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[2], planComments[3], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[3], planComments[4], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[4], planComments[5], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[5], planComments[6], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[6], planComments[7], authorID, authorUserName, authorEmail, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"looks good, thanks","author":{"id": %d, "username":"someone-else", "email":"someone@example.com"},"system": false,"project_id": %d}`,
+			"11", 2, pullNum) + "," +
+		fmt.Sprintf(`{"id":%s,"body":"%s","author":{"id": %d, "username":"%s", "email":"%s"},"system": false,"project_id": %d}`,
+			planCommentIDs[7], planComments[5], authorID, authorUserName, authorEmail, pullNum) +
 		"]"
 
 	repo := models.Repo{
@@ -2120,25 +2134,78 @@ func TestClient_HideOldComments(t *testing.T) {
 	}
 
 	cases := []struct {
+		name                 string
 		dir                  string
+		project              string
 		processedComments    int
 		processedCommentIds  []string
 		processedPlanComment []string
 	}{
 		{
+			// With no dir or project, notes 3, 5, 6, 7, 8, 9, 10 and 12 are
+			// superseded. 11 is a note from another user and doesn't break
+			// the chain, so 12 is superseded with the plan note 10 it
+			// continues.
+			"no dir or project",
 			"",
-			2,
-			[]string{planCommentIDs[0], planCommentIDs[1]},
-			[]string{planComments[0], planComments[1]},
+			"",
+			8,
+			[]string{planCommentIDs[0], planCommentIDs[1], planCommentIDs[2], planCommentIDs[3], planCommentIDs[4], planCommentIDs[5], planCommentIDs[6], planCommentIDs[7]},
+			[]string{planComments[0], planComments[1], planComments[3], planComments[4], planComments[5], planComments[6], planComments[7], planComments[5]},
 		},
 		{
+			"dir stack1",
 			"stack1",
+			"",
 			1,
 			[]string{planCommentIDs[1]},
 			[]string{planComments[1]},
 		},
 		{
+			"dir stack2",
 			"stack2",
+			"",
+			0,
+			[]string{},
+			[]string{},
+		},
+		{
+			// Only the plan notes left for projecta may be superseded; the
+			// one left for projectb must be left alone. Note 9 names the
+			// project with the Spanish label "proyecto:".
+			"project projecta",
+			"",
+			"projecta",
+			2,
+			[]string{planCommentIDs[2], planCommentIDs[5]},
+			[]string{planComments[3], planComments[6]},
+		},
+		{
+			// Only the plan comment left for projectb and its continuation
+			// may be superseded; the one left for projecta must be left alone.
+			"project projectb",
+			"",
+			"projectb",
+			2,
+			[]string{planCommentIDs[3], planCommentIDs[4]},
+			[]string{planComments[4], planComments[5]},
+		},
+		{
+			// Only the plan note left for projectc and its continuation may
+			// be superseded; note 11 from another user sits between them and
+			// doesn't break the chain.
+			"project projectc",
+			"",
+			"projectc",
+			2,
+			[]string{planCommentIDs[6], planCommentIDs[7]},
+			[]string{planComments[7], planComments[5]},
+		},
+		{
+			// No comment matches both a dir of "stack1" and projecta.
+			"project projecta and dir stack1",
+			"stack1",
+			"projecta",
 			0,
 			[]string{},
 			[]string{},
@@ -2146,7 +2213,7 @@ func TestClient_HideOldComments(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		t.Run(c.dir, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			gitlabClientUnderTest = true
 			defer func() { gitlabClientUnderTest = false }()
 			gotNotePutCalls := make([]notePutCallDetails, 0, 1)
@@ -2199,7 +2266,7 @@ func TestClient_HideOldComments(t *testing.T) {
 				Version: nil,
 			}
 
-			err = client.HidePrevCommandComments(logger, repo, pullNum, command.Plan.TitleString(), c.dir)
+			err = client.HidePrevCommandComments(logger, repo, pullNum, command.Plan.TitleString(), c.dir, c.project)
 			Ok(t, err)
 
 			// Check the correct number of plan comments have been processed
