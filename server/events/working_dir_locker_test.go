@@ -302,3 +302,35 @@ func TestWorkingDirLocker_ProjectLocksStillUseExactWorkspaceDirProjectIdentity(t
 	_, err = locker.TryLock("group/repo/1", 2, "default", "dir", "other", command.Apply, events.WorkingDirLockMetadata{})
 	Ok(t, err)
 }
+
+func TestTryLockCheckoutConflictsWithProjectsInTheSameCheckout(t *testing.T) {
+	locker := events.NewDefaultWorkingDirLocker()
+	metadata := events.WorkingDirLockMetadata{}
+	unlockPlan, err := locker.TryLock(repo, 1, workspace, "infra", "app", command.Plan, metadata)
+	Ok(t, err)
+	_, err = locker.TryLockCheckout(repo, 1, workspace, command.Output, metadata)
+	ErrContains(t, `by "plan"`, err)
+	unlockOtherProject, err := locker.TryLock(repo, 1, workspace, "infra", "other", command.Output, metadata)
+	Ok(t, err)
+	unlockOtherProject()
+	unlockPlan()
+
+	unlockInspection, err := locker.TryLockCheckout(repo, 1, workspace, command.StateList, metadata)
+	Ok(t, err)
+	_, err = locker.TryLockCheckout(repo, 1, workspace, command.StateShow, metadata)
+	ErrContains(t, `by "state_list"`, err)
+	_, err = locker.TryLock(repo, 1, workspace, "infra", "app", command.Apply, metadata)
+	ErrContains(t, `by "state_list"`, err)
+	unlockOther, err := locker.TryLockCheckout(repo, 1, workspace+"-other", command.Output, metadata)
+	Ok(t, err)
+	unlockOther()
+	unlockPull, err := locker.TryLockPull(repo, 1, command.Apply, metadata)
+	Ok(t, err)
+	unlockInspection()
+	_, err = locker.TryLockPull(repo, 1, command.Plan, metadata)
+	ErrContains(t, `by "apply"`, err)
+	unlockPull()
+	unlockApply, err := locker.TryLock(repo, 1, workspace, "infra", "app", command.Apply, metadata)
+	Ok(t, err)
+	unlockApply()
+}

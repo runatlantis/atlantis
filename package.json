@@ -2,13 +2,13 @@
   "license": "Apache-2.0",
   "type": "module",
   "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "@types/node": "26.6.11",
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
     "@vueuse/core": "15.1.0",
     "esbuild": "0.28.2",
     "markdown-it-footnote": "4.0.0",
     "mermaid": "11.17.2",
-    "sitemap-ts": "1.10.1",
+    "sitemap-ts": "2.4.1",
     "vite": "8.4.4",
     "vitepress": "1.6.4",
     "vitepress-plugin-mermaid": "2.0.17",
@@ -16,7 +16,7 @@
   },
   "overrides": {
     "dompurify": "^3.5.1",
-    "katex": "^0.18.2",
+    "katex": "^0.19.0",
     "vitepress": {
       "vite": "^8.3.4"
     }

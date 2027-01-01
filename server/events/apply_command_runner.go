@@ -131,7 +131,7 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 
 	var unlockPullApply func()
 	if a.workingDirLocker != nil {
-		unlockPullApply, err = a.workingDirLocker.TryLockPull(ctx.Pull.BaseRepo.FullName, ctx.Pull.Num, command.Apply, WorkingDirLockMetadataForPull(ctx.Pull))
+		unlockPullApply, err = a.workingDirLocker.TryLockPull(WorkingDirectoryRepoKey(ctx.Pull.BaseRepo), ctx.Pull.Num, command.Apply, WorkingDirLockMetadataForPull(ctx.Pull))
 		if err != nil {
 			ctx.CommandHasErrors = true
 			if statusErr := a.commitStatusUpdater.UpdateCombined(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, models.FailedCommitStatus, cmd.CommandName()); statusErr != nil {
@@ -282,6 +282,11 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 	if result.HasErrors() {
 		return
 	}
+	// Never automerge on the strength of an apply that ran no projects.
+	if len(result.ProjectResults) == 0 {
+		ctx.Log.Info("not automerging because the apply did not run any projects")
+		return
+	}
 	if err := pullStatusFreshnessError(currentPull, pullStatus.Pull, "recorded apply status"); err != nil {
 		ctx.Log.Warn("not automerging because %s", err)
 		return
@@ -298,8 +303,32 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 				return
 			}
 		}
+		if _, durable := a.Database.(db.ExecutionStore); durable {
+			if err := a.checkAutomergeCoverage(ctx, currentPull, pullStatus); err != nil {
+				ctx.Log.Warn("not automerging: %s", err)
+				return
+			}
+		}
 		a.autoMerger.automerge(ctx, pullStatus, a.autoMerger.deleteSourceBranchOnMergeEnabled(projectCmds), cmd.AutoMergeMethod)
 	}
+}
+
+func (a *ApplyCommandRunner) checkAutomergeCoverage(ctx *command.Context, currentPull models.PullRequest, status models.PullStatus) error {
+	coverageCtx := *ctx
+	coverageCtx.Pull = currentPull
+	if err := a.prjCmdBuilder.CheckAutomergeCoverage(&coverageCtx, status); err != nil {
+		return err
+	}
+	// Modified files are fetched during discovery. Check the identity again
+	// before merging so a push during discovery cannot change the required set.
+	live, err := a.refreshLivePullIdentity(&coverageCtx)
+	if err != nil {
+		return err
+	}
+	if live.HeadCommit == "" {
+		return errors.New("live pull request head is unavailable")
+	}
+	return livePullIdentityChangedDuringApply(currentPull, live)
 }
 
 func (a *ApplyCommandRunner) publishDeferredApplyStatuses(projectCmds []command.ProjectContext, result command.Result, status models.CommitStatus) {

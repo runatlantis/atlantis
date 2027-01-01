@@ -43,6 +43,7 @@ func TestDurabilityAndOwnership(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, dir)
 	want := fixture()
+	ensureClaim(t, s, &want.Pull)
 	ok, _, err := s.TryLock(want)
 	Ok(t, err)
 	Assert(t, ok, "lock not acquired")
@@ -66,6 +67,10 @@ func TestDurabilityAndOwnership(t *testing.T) {
 	deleted, err := s.UnlockInRepoIfOwnedByPull(want.Pull.BaseRepo, want.Project, want.Workspace, 43)
 	Ok(t, err)
 	Assert(t, deleted == nil, "another PR unlocked the project")
+	unownedRepo := want.Pull.BaseRepo
+	unownedRepo.Execution = nil
+	_, err = s.UnlockInRepoIfOwnedByPull(unownedRepo, want.Project, want.Workspace, want.Pull.Num)
+	ErrContains(t, "execution claim lost", err)
 	Ok(t, s.UpdateProjectStatus(want.Pull, want.Workspace, want.Project.Path, models.DiscardedPlanStatus))
 	status, err := s.GetPullStatus(want.Pull)
 	Ok(t, err)
@@ -79,6 +84,8 @@ func TestDurabilityAndOwnership(t *testing.T) {
 	Ok(t, err)
 	Assert(t, deleted != nil, "owner could not unlock")
 	want.Pull.Num = 43
+	want.Pull.Execution = nil
+	ensureClaim(t, s, &want.Pull)
 	ok, _, err = s.TryLock(want)
 	Ok(t, err)
 	Assert(t, ok, "next owner could not acquire")
@@ -95,6 +102,7 @@ func TestInstanceIsolationAndLockKeys(t *testing.T) {
 	for _, u := range urls {
 		want := fixture()
 		want.Pull.BaseRepo.CloneURL = u
+		ensureClaim(t, s, &want.Pull)
 		lock, err := client.TryLock(want.Project, want.Workspace, want.Pull, want.User)
 		Ok(t, err)
 		Assert(t, lock.LockAcquired, "instance collision for %s", u)
@@ -111,6 +119,7 @@ func TestInstanceIsolationAndLockKeys(t *testing.T) {
 	Ok(t, err)
 	Equals(t, 4, len(locks))
 	want := fixture()
+	ensureClaim(t, s, &want.Pull)
 	deleted, err := client.UnlockByPull(want.Pull.BaseRepo, want.Pull.Num)
 	Ok(t, err)
 	Equals(t, 1, len(deleted))
@@ -119,7 +128,8 @@ func TestInstanceIsolationAndLockKeys(t *testing.T) {
 		if lock == nil {
 			continue
 		}
-		_, err := client.Unlock(key)
+		ensureClaim(t, s, &lock.Pull)
+		_, err := client.UnlockIfOwnedByPull(lock.Pull.BaseRepo, lock.Project, lock.Workspace, lock.Pull.Num)
 		Ok(t, err)
 	}
 	locks, err = client.List()
@@ -145,6 +155,7 @@ func TestConcurrentLocksAndStatus(t *testing.T) {
 		wg.Go(func() {
 			want := fixture()
 			want.Pull.Num = i + 1
+			ensureClaim(t, store, &want.Pull)
 			ok, _, err := store.TryLock(want)
 			if err != nil {
 				errors <- err
@@ -157,6 +168,7 @@ func TestConcurrentLocksAndStatus(t *testing.T) {
 	close(winners)
 	Equals(t, 1, len(winners))
 	statusPull := fixture().Pull
+	ensureClaim(t, store, &statusPull)
 	for i := range 16 {
 		wg.Go(func() {
 			_, err := store.UpdatePullWithResults(statusPull, []command.ProjectResult{result(fmt.Sprintf("project-%d", i))})
@@ -204,6 +216,7 @@ func TestPlanHashPersistsAndTracksApplicablePlan(t *testing.T) {
 	dir := t.TempDir()
 	s := openStore(t, dir)
 	pull := fixture().Pull
+	ensureClaim(t, s, &pull)
 	planned := result("network")
 	planned.Command = command.Plan
 	planned.PlanSuccess.PlanHash = strings.Repeat("a", 64)
@@ -243,10 +256,49 @@ func TestPlanHashPersistsAndTracksApplicablePlan(t *testing.T) {
 	check("")
 }
 
+func ensureClaim(t *testing.T, s *sqlstore.Store, p *models.PullRequest) {
+	t.Helper()
+	if p.ExecutionID() == "" {
+		p.Execution = &models.Execution{ID: fmt.Sprintf("test:%s:%s:%d", p.BaseRepo.StorageIdentity().Directory(), p.BaseRepo.FullName, p.Num)}
+	}
+	if s.CheckClaim(*p) != nil {
+		Ok(t, s.AcquireClaim(*p, p.ExecutionID(), "plan"))
+	}
+	p.BaseRepo.Execution = p.Execution
+}
 func publicLock(lock models.ProjectLock) models.ProjectLock {
+	lock.Pull.Execution = nil
+	lock.Pull.BaseRepo.Execution = nil
 	u, _ := url.Parse(lock.Pull.BaseRepo.CloneURL)
 	u.User = nil
 	lock.Pull.BaseRepo.CloneURL = u.String()
 	lock.Pull.BaseRepo.SanitizedCloneURL = u.String()
 	return lock
+}
+
+func TestUnlockDiscardsPlansOnlyWhenItRuns(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	pull := fixture().Pull
+	ensureClaim(t, s, &pull)
+	planned := result("network")
+	planned.Command = command.Plan
+	planned.PlanSuccess.PlanHash = strings.Repeat("a", 64)
+	applied := result("database")
+	applied.Command, applied.PlanSuccess, applied.ApplySuccess = command.Apply, nil, "applied"
+	_, err := s.UpdatePullWithResults(pull, []command.ProjectResult{planned, applied})
+	Ok(t, err)
+	Ok(t, s.MarkUncertain(pull))
+	Ok(t, s.AcquireUnlockClaim(pull, "recovery", "operator", true))
+	pull.Execution = &models.Execution{ID: "recovery"}
+	pull.BaseRepo.Execution = pull.Execution
+	status, err := s.GetPullStatus(pull)
+	Ok(t, err)
+	Equals(t, planned.PlanSuccess.PlanHash, status.Projects[0].PlanHash)
+
+	Ok(t, s.DiscardPlans(pull))
+	status, err = s.GetPullStatus(pull)
+	Ok(t, err)
+	Equals(t, models.DiscardedPlanStatus, status.Projects[0].Status)
+	Equals(t, "", status.Projects[0].PlanHash)
+	Equals(t, models.AppliedPlanStatus, status.Projects[1].Status)
 }

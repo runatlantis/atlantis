@@ -113,6 +113,12 @@ func (cb *DefaultProjectCommandContextBuilder) BuildProjectContext(
 		steps = []valid.Step{{
 			StepName: "version",
 		}}
+	case command.Output:
+		steps = prjCfg.Workflow.Output.Steps
+	case command.StateList:
+		steps = prjCfg.Workflow.StateList.Steps
+	case command.StateShow:
+		steps = prjCfg.Workflow.StateShow.Steps
 	case command.Import:
 		steps = prjCfg.Workflow.Import.Steps
 	case command.State:
@@ -326,6 +332,7 @@ func newProjectCommandContext(ctx *command.Context,
 		PullReqStatus:                   pullReqStatus,
 		PullStatus:                      pullStatus,
 		JobID:                           uuid.New().String(),
+		Trigger:                         ctx.Trigger,
 		ExecutionOrderGroup:             projCfg.ExecutionOrderGroup,
 		AbortOnExecutionOrderFail:       abortOnExecutionOrderFail,
 		SilencePRComments:               projCfg.SilencePRComments,

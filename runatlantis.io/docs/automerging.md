@@ -84,6 +84,13 @@ autoplan. Then I will be able to apply both plans.
 If multiple projects/dirs/workspaces are configured to be planned automatically,
 then they should all be applied before Atlantis automatically merges the PR.
 
+### At Least One Project Must Be Applied
+
+Atlantis does not automerge after an `atlantis apply` that applied no projects,
+even when the pull request has no plans. An empty plan record does not prove
+that the pull request changes no Terraform, for example when every modified
+project has `autoplan.enabled: false`. Merge such pull requests manually.
+
 ## Permissions
 
 The Atlantis VCS user must have the ability to merge pull requests.

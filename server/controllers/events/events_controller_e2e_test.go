@@ -23,6 +23,7 @@ import (
 
 	"github.com/runatlantis/atlantis/server"
 	events_controllers "github.com/runatlantis/atlantis/server/controllers/events"
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/boltdb"
 	"github.com/runatlantis/atlantis/server/core/config"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
@@ -1386,10 +1387,11 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		disableApply = false
 	}
 	commentParser := &events.CommentParser{
-		GithubUser:     "github-user",
-		GitlabUser:     "gitlab-user",
-		ExecutableName: "atlantis",
-		AllowCommands:  allowCommands,
+		UnlockRecoveryEnabled: opt.durable != nil,
+		GithubUser:            "github-user",
+		GitlabUser:            "gitlab-user",
+		ExecutableName:        "atlantis",
+		AllowCommands:         allowCommands,
 	}
 
 	mockDownloader := terraform_mocks.NewMockDownloader()
@@ -1398,16 +1400,22 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 	terraformClient, err := tfclient.NewClient(logger, distribution, binDir, cacheDir, "", "", "", "default-tf-version", "https://releases.hashicorp.com", true, false, projectCmdOutputHandler)
 	Ok(t, err)
 	var database db.Database
+	planStore := &runtime.LocalPlanStore{}
+	var durablePlans *artifacts.PlanService
 	if opt.durable != nil {
 		opt.durable.open(t)
 		database = opt.durable.Store
+		durablePlans = &artifacts.PlanService{Records: opt.durable.Store}
 	} else {
 		b, err := boltdb.New(dataDir)
 		Ok(t, err)
 		database = b
 	}
-	lockingClient := locking.NewClient(database)
+	var lockingClient locking.Locker = locking.NewClient(database)
 	noOpLocker := locking.NewNoOpLocker()
+	if userConfig.DisableRepoLocking {
+		lockingClient = noOpLocker
+	}
 	applyLocker = locking.NewApplyClient(database, disableApply, disableGlobalApplyLock)
 	projectLocker := &events.DefaultProjectLocker{
 		Locker:         lockingClient,
@@ -1419,6 +1427,12 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		DataDir:                     dataDir,
 		TestingOverrideHeadCloneURL: "override-me",
 		InstanceScoped:              opt.durable != nil,
+	}
+	var livePullFetcher events.LivePullHeadFetcher
+	if opt.durable != nil {
+		livePullFetcher = &events.DefaultLivePullHeadFetcher{
+			EventParser: eventParser, GithubPullGetter: e2eGithubGetter,
+		}
 	}
 	var preWorkflowHooks []*valid.WorkflowHook
 	if !opt.disablePreWorkflowHooks {
@@ -1446,6 +1460,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 			},
 		},
 		PolicyCheckEnabled: userConfig.EnablePolicyChecksFlag,
+		DurableStorage:     opt.durable != nil,
 	}
 	globalCfg := valid.NewGlobalCfgFromArgs(globalCfgArgs)
 	expCfgPath := filepath.Join(absRepoPath(t, repoDir), "repos.yaml")
@@ -1490,12 +1505,18 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 	}
 	statsScope := metricstest.NewLoggingScope(t, logger, "atlantis")
 
-	projectCommandBuilder := events.NewProjectCommandBuilder(
+	var projectWorkingDir events.WorkingDir = workingDir
+	if opt.durable != nil {
+		// Production GitHub App deployments proxy checkout operations.
+		projectWorkingDir = &events.GithubAppWorkingDir{WorkingDir: workingDir}
+	}
+	projectCommandBuilder := events.NewInstrumentedProjectCommandBuilder(
+		logger,
 		userConfig.EnablePolicyChecksFlag,
 		parser,
 		&events.DefaultProjectFinder{},
 		e2eVCSClient,
-		workingDir,
+		projectWorkingDir,
 		locker,
 		globalCfg,
 		&events.DefaultPendingPlanFinder{},
@@ -1514,7 +1535,9 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		"auto",
 		statsScope,
 		terraformClient,
-		&runtime.LocalPlanStore{},
+		planStore,
+		durablePlans,
+		userConfig.SharePlanDir,
 	)
 
 	showStepRunner, err := runtime.NewShowStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion)
@@ -1535,7 +1558,16 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 
 	Ok(t, err)
 
-	cancellationTracker := events.NewCancellationTracker()
+	var cancellationTracker events.CancellationTracker = events.NewCancellationTracker()
+	if opt.durable != nil {
+		cancellationTracker = &events.DurableCancellationTracker{Store: opt.durable.Store}
+	}
+
+	requirements := &events.DefaultCommandRequirementHandler{WorkingDir: workingDir}
+	if opt.durable != nil {
+		requirements.ProjectImpactResolver = events.NewUndivergedProjectImpactResolver(
+			parser, &events.DefaultProjectFinder{}, globalCfg, "**/*.tf", "**/*.tf", "auto")
+	}
 
 	projectCommandRunner := &events.DefaultProjectCommandRunner{
 		VcsClient:        e2eVCSClient,
@@ -1545,6 +1577,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 			TerraformExecutor:     terraformClient,
 			DefaultTFDistribution: defaultTFDistribution,
 			DefaultTFVersion:      defaultTFVersion,
+			KeepLockOnApply:       opt.durable != nil,
 		},
 		PlanStepRunner: runtime.NewPlanStepRunner(
 			terraformClient,
@@ -1552,33 +1585,39 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 			defaultTFVersion,
 			statusUpdater,
 			asyncTfExec,
-			&runtime.LocalPlanStore{},
+			planStore,
 		),
 		ShowStepRunner:        showStepRunner,
 		PolicyCheckStepRunner: policyCheckRunner,
 		ApplyStepRunner: &runtime.ApplyStepRunner{
-			TerraformExecutor: terraformClient,
-			PlanStore:         &runtime.LocalPlanStore{},
+			DefaultTFDistribution: defaultTFDistribution,
+			DefaultTFVersion:      defaultTFVersion,
+			TerraformExecutor:     terraformClient,
+			PlanStore:             planStore,
 		},
-		ImportStepRunner:  runtime.NewImportStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, &runtime.LocalPlanStore{}),
-		StateRmStepRunner: runtime.NewStateRmStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, &runtime.LocalPlanStore{}),
+		ImportStepRunner:  runtime.NewImportStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, planStore),
+		StateRmStepRunner: runtime.NewStateRmStepRunner(terraformClient, defaultTFDistribution, defaultTFVersion, planStore),
 		RunStepRunner: &runtime.RunStepRunner{
 			TerraformExecutor:       terraformClient,
 			DefaultTFDistribution:   defaultTFDistribution,
 			DefaultTFVersion:        defaultTFVersion,
 			ProjectCmdOutputHandler: projectCmdOutputHandler,
 		},
-		WorkingDir:       workingDir,
-		Webhooks:         &mockWebhookSender{},
-		WorkingDirLocker: locker,
-		CommandRequirementHandler: &events.DefaultCommandRequirementHandler{
-			WorkingDir: workingDir,
-		},
-		CancellationTracker: cancellationTracker,
+		WorkingDir:                workingDir,
+		Webhooks:                  &mockWebhookSender{},
+		WorkingDirLocker:          locker,
+		CommandRequirementHandler: requirements,
+		CancellationTracker:       cancellationTracker,
 		ApplyPlanValidator: &events.DefaultApplyPlanValidator{
 			PullStatusFetcher: database,
 		},
-		PlanStore: &runtime.LocalPlanStore{},
+		PlanStore:    planStore,
+		DurablePlans: durablePlans,
+	}
+	projectCommandRunner.EnvStepRunner = &runtime.EnvStepRunner{RunStepRunner: projectCommandRunner.RunStepRunner.(*runtime.RunStepRunner)}
+	if opt.durable != nil {
+		projectCommandRunner.Jobs = opt.durable.Jobs
+		projectCommandRunner.Execution = opt.durable.Execution
 	}
 
 	dbUpdater := &events.DBUpdater{
@@ -1600,6 +1639,10 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 			false,                            // hideUnchangedPlanComments
 			opt.userConfig.QuietPolicyChecks, // quietPolicyChecks
 		),
+	}
+
+	if opt.durable != nil {
+		pullUpdater.ClaimCheck = opt.durable.Store.CheckClaim
 	}
 
 	autoMerger := &events.AutoMerger{
@@ -1642,6 +1685,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		e2ePullReqStatusFetcher,
 		false,
 	)
+	planCommandRunner.DurablePlans = durablePlans
 
 	applyCommandRunner := events.NewApplyCommandRunner(
 		e2eVCSClient,
@@ -1660,7 +1704,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		false,
 		locker,
 		e2ePullReqStatusFetcher,
-		nil,
+		livePullFetcher,
 		disableAutomergeLabel,
 	)
 
@@ -1675,8 +1719,12 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		e2eVCSClient,
 	)
 
+	var deleteLockCommand events.DeleteLockCommand = mocks.NewMockDeleteLockCommand()
+	if opt.durable != nil {
+		deleteLockCommand = &events.DefaultDeleteLockCommand{Execution: opt.durable.Execution, DeleteSavedPlans: workingDir.DeletePlans, Locker: lockingClient, WorkingDir: workingDir, WorkingDirLocker: locker, Database: database, PlanStore: planStore, DurablePlans: durablePlans}
+	}
 	unlockCommandRunner := events.NewUnlockCommandRunner(
-		mocks.NewMockDeleteLockCommand(),
+		deleteLockCommand,
 		e2eVCSClient,
 		silenceNoProjects,
 		disableUnlockLabel,
@@ -1712,6 +1760,7 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		command.Apply:           applyCommandRunner,
 		command.ApprovePolicies: approvePoliciesCommandRunner,
 		command.Unlock:          unlockCommandRunner,
+		command.Cancel:          events.NewCancelCommandRunner(e2eVCSClient, projectCommandRunner, pullUpdater, locker, silenceNoProjects),
 		command.Version:         versionCommandRunner,
 		command.Import:          importCommandRunner,
 		command.State:           stateCommandRunner,
@@ -1735,21 +1784,31 @@ func setupE2E(t *testing.T, repoDir string, opt setupOption) (events_controllers
 		DisableAutoplan:                opt.disableAutoplan,
 		CommitStatusUpdater:            commitStatusUpdater,
 	}
+	if opt.durable != nil {
+		opt.durable.Execution.Drainer = drainer
+		commandRunner.Execution = opt.durable.Execution
+	}
 
 	repoAllowlistChecker, err := events.NewRepoAllowlistChecker("*")
 	Ok(t, err)
 
+	pullCleaner := &events.PullClosedExecutor{
+		Locker:                   lockingClient,
+		VCSClient:                e2eVCSClient,
+		WorkingDir:               workingDir,
+		Database:                 database,
+		PullClosedTemplate:       &events.PullClosedEventTemplate{},
+		LogStreamResourceCleaner: projectCmdOutputHandler,
+	}
+	if opt.durable != nil {
+		pullCleaner.PlanStore = planStore
+		pullCleaner.Execution = opt.durable.Execution
+		opt.durable.Execution.CloseCleanup = pullCleaner.CleanUpClaimed
+	}
 	ctrl := events_controllers.VCSEventsController{
-		TestingMode:   true,
-		CommandRunner: commandRunner,
-		PullCleaner: &events.PullClosedExecutor{
-			Locker:                   lockingClient,
-			VCSClient:                e2eVCSClient,
-			WorkingDir:               workingDir,
-			Database:                 database,
-			PullClosedTemplate:       &events.PullClosedEventTemplate{},
-			LogStreamResourceCleaner: projectCmdOutputHandler,
-		},
+		TestingMode:                  true,
+		CommandRunner:                commandRunner,
+		PullCleaner:                  pullCleaner,
 		Logger:                       logger,
 		Scope:                        statsScope,
 		Parser:                       eventParser,

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/runatlantis/atlantis/server/core/boltdb"
+	"github.com/runatlantis/atlantis/server/core/locking"
+	"github.com/runatlantis/atlantis/server/core/sqlstore"
 	"github.com/runatlantis/atlantis/server/jobs"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/stretchr/testify/assert"
@@ -49,6 +51,51 @@ func TestCleanUpPullWorkspaceErr(t *testing.T) {
 	When(w.Delete(logger, testdata.GithubRepo, testdata.Pull)).ThenReturn(err)
 	actualErr := pce.CleanUpPull(logger, testdata.GithubRepo, testdata.Pull)
 	Equals(t, "cleaning workspace: err", actualErr.Error())
+}
+
+func TestDurableCleanUpPullWorkspaceErrReleasesLocksAndClearsStatus(t *testing.T) {
+	RegisterMockTestingT(t)
+	logger := logging.NewNoopLogger(t)
+	store, err := sqlstore.OpenServer(t.TempDir())
+	Ok(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	execution := &events.ExecutionCoordinator{Store: store}
+	pull := testdata.Pull
+	pull.BaseRepo = testdata.GithubRepo
+	ctx := &command.Context{Pull: pull, Log: logger}
+	release, err := execution.Acquire(ctx, command.Plan)
+	Ok(t, err)
+	acquired, _, err := store.TryLock(models.ProjectLock{
+		Pull:      ctx.Pull,
+		Project:   models.NewProject(pull.BaseRepo.FullName, ".", ""),
+		Workspace: "default",
+	})
+	Ok(t, err)
+	Assert(t, acquired, "could not acquire project lock")
+	_, err = store.UpdatePullWithResults(ctx.Pull, nil)
+	Ok(t, err)
+	release()
+
+	w := mocks.NewMockWorkingDir()
+	When(w.Delete(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]())).ThenReturn(errors.New("checkout storage unavailable"))
+	pce := events.PullClosedExecutor{
+		Execution:          execution,
+		Locker:             locking.NewClient(store),
+		VCSClient:          vcsmocks.NewMockClient(),
+		WorkingDir:         w,
+		Database:           store,
+		PullClosedTemplate: &events.PullClosedEventTemplate{},
+	}
+	execution.CloseCleanup = pce.CleanUpClaimed
+
+	Ok(t, pce.CleanUpPull(logger, pull.BaseRepo, pull))
+	locks, err := store.List()
+	Ok(t, err)
+	Equals(t, 0, len(locks))
+	status, err := store.GetPullStatus(pull)
+	Ok(t, err)
+	Assert(t, status == nil, "close retained pull status")
 }
 
 func TestCleanUpPullWorkspaceErrStillDeletesExternalPlans(t *testing.T) {

@@ -564,6 +564,36 @@ NOTE:
       terraform plan
     ```
 
+## Output and state inspection stages
+
+The `output`, `state_list`, and `state_show` stages can be customized like
+`import` and `state_rm`. Their defaults are `[init, output]`, `[init, state_list]`,
+and `[init, state_show]`. Defining a stage does not enable its comment command
+or API endpoint; the corresponding allowlist must also permit it.
+
+```yaml
+workflows:
+  myworkflow:
+    output:
+      steps:
+        - init
+        - output
+    state_list:
+      steps:
+        - init
+        - state_list:
+            extra_args: ["-id=vpc-123"]
+    state_show:
+      steps:
+        - init
+        - state_show
+```
+
+Configured steps replace the stage's default sequence. Custom `run` and `env`
+steps are supported, subject to the usual server-side workflow restrictions.
+Custom steps and hooks can mutate infrastructure or disclose secrets; see
+[enabling inspection commands](using-atlantis.md#enabling-inspection-commands).
+
 ## Reference
 
 ### Workflow
@@ -573,14 +603,20 @@ plan:
 apply:
 import:
 state_rm:
+output:
+state_list:
+state_show:
 ```
 
-| Key      | Type            | Default                   | Required | Description                           |
-|----------|-----------------|---------------------------|----------|---------------------------------------|
-| plan     | [Stage](#stage) | `steps: [init, plan]`     | no       | How to plan for this project.         |
-| apply    | [Stage](#stage) | `steps: [apply]`          | no       | How to apply for this project.        |
-| import   | [Stage](#stage) | `steps: [init, import]`   | no       | How to import for this project.       |
-| state_rm | [Stage](#stage) | `steps: [init, state_rm]` | no       | How to run state rm for this project. |
+| Key        | Type            | Default                     | Required | Description                             |
+| ---------- | --------------- | --------------------------- | -------- | --------------------------------------- |
+| plan       | [Stage](#stage) | `steps: [init, plan]`       | no       | How to plan for this project.           |
+| apply      | [Stage](#stage) | `steps: [apply]`            | no       | How to apply for this project.          |
+| import     | [Stage](#stage) | `steps: [init, import]`     | no       | How to import for this project.         |
+| state_rm   | [Stage](#stage) | `steps: [init, state_rm]`   | no       | How to run state rm for this project.   |
+| output     | [Stage](#stage) | `steps: [init, output]`     | no       | How to inspect root module outputs.     |
+| state_list | [Stage](#stage) | `steps: [init, state_list]` | no       | How to list managed resource addresses. |
+| state_show | [Stage](#stage) | `steps: [init, state_show]` | no       | How to inspect a resource in state.     |
 
 ### Stage
 
@@ -610,9 +646,13 @@ Steps can be a single string for a built-in command.
 - state_rm
 ```
 
-| Key                             | Type   | Default | Required | Description                                                                                                                  |
-|---------------------------------|--------|---------|----------|------------------------------------------------------------------------------------------------------------------------------|
-| init/plan/apply/import/state_rm | string | none    | no       | Use a built-in command without additional configuration. Only `init`, `plan`, `apply`, `import` and `state_rm` are supported |
+| Key                                                          | Type   | Default | Required | Description                                                                                                                                                         |
+| ------------------------------------------------------------ | ------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| init/plan/apply/import/state_rm/output/state_list/state_show | string | none    | no       | Use a built-in command without additional configuration. Only `init`, `plan`, `apply`, `import`, `state_rm`, `output`, `state_list`, and `state_show` are supported |
+
+With [durable storage](experiments.md#durable-storage), `init` during apply keeps any existing
+`.terraform.lock.hcl` and doesn't add `-upgrade`. Commit the lock file to
+preserve provider selections across checkouts.
 
 #### Built-In Command With Extra Args
 
@@ -631,9 +671,9 @@ A map from string to `extra_args` for a built-in command with extra arguments.
     extra_args: [arg1, arg2]
 ```
 
-| Key | Type | Default | Required | Description |
-| --- | --- | --- | --- | --- |
-| init/plan/apply/import/state_rm | map\[`extra_args` -> array\[string\]\] | none | no | Use a built-in command and append `extra_args`. Only `init`, `plan`, `apply`, `import` and `state_rm` are supported as keys and only `extra_args` is supported as a value |
+| Key                                                          | Type                                   | Default | Required | Description                                                                                                                                                                                                      |
+| ------------------------------------------------------------ | -------------------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| init/plan/apply/import/state_rm/output/state_list/state_show | map\[`extra_args` -> array\[string\]\] | none    | no       | Use a built-in command and append `extra_args`. Only `init`, `plan`, `apply`, `import`, `state_rm`, `output`, `state_list`, and `state_show` are supported as keys and only `extra_args` is supported as a value |
 
 #### Custom `run` Command
 
@@ -695,6 +735,16 @@ Previously, `output: hide` only hid a `run` step's output when the command succe
       NOTE: if the step is executed before `init` then Atlantis won't have switched to this workspace yet.
   * `ATLANTIS_TERRAFORM_VERSION` - The version of Terraform used for this project, ex. `0.11.0`.
   * `DIR` - Absolute path to the current directory.
+  * `ARTIFACTS_DIR` - With [durable storage](experiments.md#saved-plans), the
+      directory containing `$PLANFILE`. Put files needed by policy checks or
+      apply here during plan, for example `cp lambda.zip "$ARTIFACTS_DIR/"`.
+      Atlantis saves this directory after every successful plan, with or
+      without a `$PLANFILE`.
+      Atlantis reserves `.atlantis-<name>/` under the project directory, where
+      `<name>` is the plan filename without `.tfplan`. Each replan clears it.
+      Atlantis archives regular files and directories only. The archive and
+      extracted contents are each limited to 100 MiB and 4,096 entries.
+      Symbolic links are rejected. Files created after plan are not archived.
   * `PLANFILE` - Absolute path to the location where Atlantis expects the plan to
       either be generated (by plan) or already exist (if running apply). Can be used to
       override the built-in `plan`/`apply` commands, ex. `run: terraform plan -out $PLANFILE`.
@@ -708,7 +758,10 @@ Previously, `output: hide` only hid a `run` step's output when the command succe
       that hash. See [Plan file integrity](#plan-file-integrity).
   * `SHOWFILE` - Absolute path to the location where Atlantis expects the plan in json format to
       either be generated (by show) or already exist (if running policy checks). Can be used to
-      override the built-in `plan`/`apply` commands, ex. `run: terraform show -json $PLANFILE > $SHOWFILE`.
+      override the built-in `show` step, e.g. `run: terraform show -json "$PLANFILE" > "$SHOWFILE"`.
+      With durable storage, `$SHOWFILE` is in `$ARTIFACTS_DIR` when available.
+      Generate it during plan to include it in the archive. A showfile generated
+      during policy checks is replaced by the archived inputs before apply.
   * `POLICYCHECKFILE` - Absolute path to the location of policy check output if Atlantis runs policy checks.
       See [policy checking](policy-checking.md#data-for-custom-run-steps) for information of data structure.
   * `BASE_REPO_NAME` - Name of the repository that the pull request will be merged into, ex. `atlantis`.
@@ -742,14 +795,18 @@ the redirect, the script would block the Atlantis workflow.
 
 When a project's `plan` stage contains the built-in `plan` step, Atlantis hashes the plan
 file at `$PLANFILE` once every `plan` stage step has run, and stores the hash with the
-project's plan status. Before `apply`, Atlantis compares the plan file on disk with that
-hash. A file that does not match is deleted and the apply is refused. `plan` stages made
-only of custom `run` steps record no hash, and their plan files are not checked this way.
+project's plan status. With durable storage, Atlantis first replaces the local
+copy with the archived plan at the start of the apply stage. Before the built-in
+`apply` step, Atlantis compares the plan file on disk with the recorded hash. A
+file that does not match is deleted and the apply is refused. `plan` stages made
+only of custom `run` steps also record a hash when durable storage is enabled and
+the workflow writes `$PLANFILE`. Otherwise they record no hash.
 
 Custom `run` steps in the `plan` stage may still rewrite `$PLANFILE`, because the hash is
-taken after they finish. Anything that moves, replaces or edits `$PLANFILE` after the
-`plan` stage ends, such as a `pre_workflow_hooks` script or an `apply` stage step that runs
-before the built-in `apply`, will make `apply` fail. In the second case the error is
+taken after they finish. Without durable storage, a `pre_workflow_hooks` script that moves,
+replaces or edits `$PLANFILE` after the `plan` stage ends makes `apply` fail. With durable
+storage, those changes are overwritten during restore. Editing `$PLANFILE` in an apply step before the
+built-in `apply` makes the apply fail with
 ``plan file changed for dir "<dir>" workspace "<workspace>" project "<project>"; run `atlantis plan` before apply``.
 A `plan` stage step that moves the plan file away from `$PLANFILE` makes the plan itself fail.
 

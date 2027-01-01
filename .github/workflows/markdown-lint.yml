@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -43,6 +43,7 @@ jobs:
             markdown:
               - '**.md'
               - '.github/workflows/markdown-lint.yml'
+              - '.github/markdown-toc/**'
 
   markdown-toc:
     needs: [changes]
@@ -52,7 +53,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -64,11 +65,12 @@ jobs:
           node-version: 26
 
       - name: Install markdown-toc
-        run: npm install --global markdown-toc@1.2.0
+        # From the lockfile, so every transitive dependency is pinned by hash.
+        run: npm ci --prefix .github/markdown-toc --no-audit --no-fund
 
       - name: Verify markdown TOC
         run: |
-          markdown-toc --bullets "-" -i CONTRIBUTING.md
+          .github/markdown-toc/node_modules/.bin/markdown-toc --bullets "-" -i CONTRIBUTING.md
 
           git diff --exit-code -- CONTRIBUTING.md || {
             echo "markdown table of contents is out of date"
@@ -84,7 +86,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

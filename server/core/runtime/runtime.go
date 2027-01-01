@@ -105,10 +105,19 @@ func GetPlanFilename(workspace string, projName string) string {
 	return fmt.Sprintf("%s-%s.tfplan", projName, workspace)
 }
 
+// ArtifactDir keeps each project's durable files together across workflow stages.
+func ArtifactDir(project, workspace, projectName string) string {
+	name := strings.TrimSuffix(GetPlanFilename(workspace, projectName), ".tfplan")
+	return filepath.Join(project, ".atlantis-"+name)
+}
+
 // GetPlanFileDir returns the directory where Atlantis stores the plan file for ctx.
 // When LocalSharePlanDir is set to data-dir, this must mirror FileWorkspace.cloneDir
 // plus ctx.RepoRelDir so default installs keep the legacy on-disk layout.
 func GetPlanFileDir(ctx command.ProjectContext, projectPath string) string {
+	if ctx.ArtifactsDir != "" {
+		return ctx.ArtifactsDir
+	}
 	if ctx.LocalSharePlanDir == "" {
 		return projectPath
 	}
@@ -117,7 +126,7 @@ func GetPlanFileDir(ctx command.ProjectContext, projectPath string) string {
 
 // EnsurePlanFileDir creates the directory for ctx's generated Terraform plan file.
 func EnsurePlanFileDir(ctx command.ProjectContext, projectPath string) error {
-	if ctx.LocalSharePlanDir == "" {
+	if ctx.ArtifactsDir != "" || ctx.LocalSharePlanDir == "" {
 		return nil
 	}
 	planFileDir := GetPlanFileDir(ctx, projectPath)

@@ -44,6 +44,13 @@ func TestUserConfig_ToAllowCommandNames(t *testing.T) {
 			},
 		},
 		{
+			name:          "all with explicit inspection",
+			allowCommands: "all,output,state_show",
+			want: []command.Name{
+				command.Version, command.Plan, command.Apply, command.Cancel, command.Unlock, command.ApprovePolicies, command.Import, command.State, command.Output, command.StateShow,
+			},
+		},
+		{
 			name:          "empty",
 			allowCommands: "",
 			want:          nil,

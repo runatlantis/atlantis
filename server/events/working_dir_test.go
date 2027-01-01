@@ -713,12 +713,13 @@ func TestClone_CheckoutMergeShallow(t *testing.T) {
 // don't reclone.
 func TestClone_NoReclone(t *testing.T) {
 	repoDir := initRepo(t)
+	head := strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD"))
 	dataDir := t.TempDir()
 
 	runCmd(t, dataDir, "mkdir", "-p", "repos/0/")
 	runCmd(t, dataDir, "mv", repoDir, "repos/0/default")
-	// Create a file that we can use later to check if the repo was recloned.
-	runCmd(t, dataDir, "touch", "repos/0/default/proof")
+	planPath := filepath.Join(dataDir, "repos", "0", "default", "default.tfplan")
+	Ok(t, os.WriteFile(planPath, []byte("saved plan"), 0600))
 
 	logger := logging.NewNoopLogger(t)
 
@@ -728,15 +729,16 @@ func TestClone_NoReclone(t *testing.T) {
 		TestingOverrideHeadCloneURL: fmt.Sprintf("file://%s", repoDir),
 		GpgNoSigningEnabled:         true,
 	}
-	cloneDir, err := wd.Clone(logger, models.Repo{}, models.PullRequest{
+	_, err := wd.Clone(logger, models.Repo{}, models.PullRequest{
 		BaseRepo:   models.Repo{},
 		HeadBranch: "branch",
+		HeadCommit: head,
 	}, "default")
 	Ok(t, err)
 
-	// Check that our proof file is still there.
-	_, err = os.Stat(filepath.Join(cloneDir, "proof"))
+	plan, err := os.ReadFile(planPath)
 	Ok(t, err)
+	Equals(t, "saved plan", string(plan))
 }
 
 // Test that if the repo is already cloned but is at the wrong commit, we
@@ -1268,13 +1270,13 @@ func TestHasDiverged_MasterHasDiverged(t *testing.T) {
 		CheckoutDepth:       50,
 		GpgNoSigningEnabled: true,
 	}
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", nil, models.PullRequest{})
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", nil, models.PullRequest{}, "")
 	Equals(t, hasDiverged, true)
 
 	// Run it again but without the checkout merge strategy. It should return
 	// false.
 	wd.CheckoutMerge = false
-	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", nil, models.PullRequest{})
+	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", nil, models.PullRequest{}, "")
 	Equals(t, hasDiverged, false)
 }
 
@@ -1306,7 +1308,7 @@ func TestHasDiverged_ConcurrentCalls(t *testing.T) {
 		// Each goroutine gets its own logger to avoid data races on the
 		// shared bytes.Buffer backing logger history.
 		logger := logging.NewNoopLogger(t).WithHistory()
-		wd.HasDiverged(logger, clonedRepo, ".", nil, models.PullRequest{})
+		wd.HasDiverged(logger, clonedRepo, ".", nil, models.PullRequest{}, "")
 		if strings.Contains(logger.GetHistory(), "[WARN]") {
 			sawWarn.Store(true)
 		}
@@ -1373,7 +1375,7 @@ func TestHasDiverged_WithPatterns_CheckoutMergeDisabled(t *testing.T) {
 	}
 
 	// Should return false when CheckoutMerge is disabled.
-	hasDiverged := wd.HasDiverged(logger, firstPRDir, ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, firstPRDir, ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -1387,7 +1389,7 @@ func TestGetDivergedFiles_CheckoutMergeDisabled(t *testing.T) {
 
 	files, err := wd.GetDivergedFiles(logging.NewNoopLogger(t), t.TempDir(), models.PullRequest{
 		BaseBranch: "main",
-	})
+	}, "")
 
 	Ok(t, err)
 	Equals(t, []string(nil), files)
@@ -1460,7 +1462,7 @@ func TestHasDiverged_WithEmptyPatterns(t *testing.T) {
 	}
 
 	// With empty patterns, should fall back to regular HasDiverged which should return true.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 }
 
@@ -1508,10 +1510,10 @@ func TestHasDivergedFromPullHead_FreshMergeCheckoutUsesPullHead(t *testing.T) {
 		HeadCommit: headCommit,
 	}
 
-	hasDiverged := wd.HasDiverged(logger, prDir, ".", []string{}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, prDir, ".", []string{}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 
-	hasDiverged = wd.HasDiverged(logger, prDir, ".", []string{"project1/**"}, pullRequest)
+	hasDiverged = wd.HasDiverged(logger, prDir, ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 
 	hasDiverged = wd.HasDivergedFromPullHead(logger, prDir, ".", []string{}, pullRequest)
@@ -1522,6 +1524,54 @@ func TestHasDivergedFromPullHead_FreshMergeCheckoutUsesPullHead(t *testing.T) {
 
 	hasDiverged = wd.HasDivergedFromPullHead(logger, prDir, ".", []string{"project2/**"}, pullRequest)
 	Equals(t, false, hasDiverged)
+
+	// The fresh checkout contains the base change, but the saved plan did not.
+	planBaseCommit := strings.TrimSpace(runCmd(t, prDir, "git", "rev-parse", "HEAD^1^"))
+	Equals(t, true, wd.HasDiverged(logger, prDir, ".", nil, pullRequest, planBaseCommit))
+	Equals(t, true, wd.HasDiverged(logger, prDir, ".", []string{"project1/**"}, pullRequest, planBaseCommit))
+	Equals(t, false, wd.HasDiverged(logger, prDir, ".", []string{"project2/**"}, pullRequest, planBaseCommit))
+	planBaseCommit = strings.Repeat("0", 40)
+	Equals(t, true, wd.HasDiverged(logger, prDir, ".", nil, pullRequest, planBaseCommit))
+	Equals(t, true, wd.HasDiverged(logger, prDir, ".", []string{"project2/**"}, pullRequest, planBaseCommit))
+}
+
+// git log lists no files for a change made only in a merge commit, so a project
+// without patterns must compare commits.
+func TestHasDiverged_PlanBaseDetectsMergeCommitChange(t *testing.T) {
+	repoDir := initRepo(t)
+	planBaseCommit := strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD"))
+	runCmd(t, repoDir, "git", "checkout", "-b", "pr")
+	runCmd(t, repoDir, "git", "commit", "--allow-empty", "-m", "pr")
+	pullRequest := models.PullRequest{
+		BaseBranch: "main",
+		HeadCommit: strings.TrimSpace(runCmd(t, repoDir, "git", "rev-parse", "HEAD")),
+	}
+	runCmd(t, repoDir, "git", "checkout", "main")
+
+	checkout := func() string {
+		dir := t.TempDir()
+		runCmd(t, dir, "git", "clone", repoDir, ".")
+		runCmd(t, dir, "git", "config", "--local", "user.email", "atlantisbot@runatlantis.io")
+		runCmd(t, dir, "git", "config", "--local", "user.name", "atlantisbot")
+		runCmd(t, dir, "git", "config", "--local", "commit.gpgsign", "false")
+		runCmd(t, dir, "git", "merge", "--no-ff", "-m", "atlantis-merge", "origin/pr")
+		return dir
+	}
+	logger := logging.NewNoopLogger(t)
+	wd := &events.FileWorkspace{CheckoutMerge: true}
+	original := checkout()
+	Equals(t, false, wd.HasDiverged(logger, original, ".", nil, pullRequest, planBaseCommit))
+
+	runCmd(t, repoDir, "git", "checkout", "-b", "side")
+	runCmd(t, repoDir, "git", "commit", "--allow-empty", "-m", "side")
+	runCmd(t, repoDir, "git", "checkout", "main")
+	runCmd(t, repoDir, "git", "merge", "--no-ff", "--no-commit", "side")
+	Ok(t, os.WriteFile(filepath.Join(repoDir, "main.tf"), []byte("# merge edit\n"), 0600))
+	runCmd(t, repoDir, "git", "add", "main.tf")
+	runCmd(t, repoDir, "git", "commit", "-m", "merge side")
+
+	Equals(t, true, wd.HasDiverged(logger, original, ".", nil, pullRequest, planBaseCommit))
+	Equals(t, true, wd.HasDiverged(logger, checkout(), ".", nil, pullRequest, planBaseCommit))
 }
 
 func TestHasDiverged_PatternHasDiverged(t *testing.T) {
@@ -1593,7 +1643,7 @@ func TestHasDiverged_PatternHasDiverged(t *testing.T) {
 	}
 
 	// Pattern matches files that have diverged (project1 was modified in first-pr and merged to main).
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 }
 
@@ -1654,7 +1704,7 @@ func TestHasDiverged_PatternHasNotDiverged(t *testing.T) {
 
 	// Pattern matches project1 files. Main's last commit for project1 is in second-pr's history (since it branched from main).
 	// So it has not diverged.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -1715,7 +1765,7 @@ func TestHasDiverged_MultiplePatterns(t *testing.T) {
 
 	// Both patterns match files. Main's commits for these patterns are in feature-pr's history.
 	// So neither has diverged.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project2/**", "project3/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project2/**", "project3/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -1759,7 +1809,7 @@ func TestHasDiverged_PatternMatchesNothing(t *testing.T) {
 	}
 
 	// Pattern matches no files (project2 doesn't exist), should not be considered diverged.
-	hasDiverged := wd.HasDiverged(logger, firstPRDir, ".", []string{"project2/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, firstPRDir, ".", []string{"project2/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -1807,7 +1857,7 @@ func TestHasDiverged_BrandNewFiles(t *testing.T) {
 
 	// Pattern matches brand new files that main has never touched.
 	// Main hasn't "diverged" - we're just adding new content.
-	hasDiverged := wd.HasDiverged(logger, prDir, ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, prDir, ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -1870,7 +1920,7 @@ func TestHasDiverged_FilesDeletedFromMain(t *testing.T) {
 
 	// Pattern matches project1 which has been deleted from main.
 	// This IS divergence - main has moved forward by deleting the files.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 }
 
@@ -1940,11 +1990,11 @@ func TestHasDiverged_MixedPatternsOneDiverged(t *testing.T) {
 
 	// Check with both patterns: project1 (diverged) and project2 (not diverged).
 	// Should return true because at least one pattern has diverged.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**", "project2/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**", "project2/**"}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 
 	// Check with only project2 pattern (not diverged).
-	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project2/**"}, pullRequest)
+	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project2/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -2015,7 +2065,7 @@ func TestHasDiverged_PRDidNotTouchPattern(t *testing.T) {
 	// first-pr never touched project1, but main has moved forward on it.
 	// This IS considered diverged - the pattern is in autoplanWhenModified,
 	// and we want to ensure plans stay current with main's changes.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 }
 
@@ -2092,12 +2142,12 @@ func TestHasDiverged_WithStaleOriginMain(t *testing.T) {
 	// Test 1: Pattern matching project1 should detect divergence.
 	// Even though HEAD has a merge commit, origin/main has a new commit touching project1/**
 	// that isn't in HEAD. The fetch should pick this up.
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project1/**"}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 
 	// Test 2: Pattern matching project2 should NOT detect divergence.
 	// Main has no new commits touching project2/**, so it hasn't diverged for this pattern.
-	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project2/**"}, pullRequest)
+	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{"project2/**"}, pullRequest, "")
 	Equals(t, false, hasDiverged)
 }
 
@@ -2179,17 +2229,17 @@ func TestHasDiverged_ProjectInSubdirectory(t *testing.T) {
 	// When adjusted, it should become "modules/**/*.tf" relative to repo root.
 	projectPath := "deployments/staging/app"
 	pattern := "../../../modules/**/*.tf" // 3 levels up from deployments/staging/app
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", projectPath, []string{pattern}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", projectPath, []string{pattern}, pullRequest, "")
 	Equals(t, true, hasDiverged) // Should detect that modules/database/main.tf changed
 
 	// Test 2: Pattern that matches files within the project directory itself
 	projectPattern := "*.tf"
-	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", projectPath, []string{projectPattern}, pullRequest)
+	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", projectPath, []string{projectPattern}, pullRequest, "")
 	Equals(t, false, hasDiverged) // No .tf files changed in the project directory in divergent commits
 
 	// Test 3: Pattern at repo root should also work
 	absolutePattern := "modules/**/*.tf"
-	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{absolutePattern}, pullRequest)
+	hasDiverged = wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", []string{absolutePattern}, pullRequest, "")
 	Equals(t, true, hasDiverged)
 }
 
@@ -2266,7 +2316,7 @@ func TestHasDiverged_DeepProjectPath(t *testing.T) {
 	projectPath := deepPath
 
 	whenModifiedPattern := "../../../../../../../config/**"
-	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", projectPath, []string{whenModifiedPattern}, pullRequest)
+	hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", projectPath, []string{whenModifiedPattern}, pullRequest, "")
 	Equals(t, true, hasDiverged) // Should detect that config/settings.yaml changed
 }
 
@@ -2387,7 +2437,7 @@ func TestHasDiverged_PatternMatching(t *testing.T) {
 				HeadCommit: prHeadCommit,
 			}
 
-			hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", tt.patterns, pullRequest)
+			hasDiverged := wd.HasDiverged(logger, repoDir+"/repos/0/default", ".", tt.patterns, pullRequest, "")
 			if hasDiverged != tt.expectDivergence {
 				t.Errorf("expected divergence=%v, got=%v for patterns=%v and changedFiles=%v",
 					tt.expectDivergence, hasDiverged, tt.patterns, tt.changedFiles)

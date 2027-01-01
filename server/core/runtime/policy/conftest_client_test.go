@@ -187,15 +187,17 @@ func TestRun(t *testing.T) {
 		Log:         log,
 	}
 
-	t.Run("success", func(t *testing.T) {
+	t.Run("success with archived showfile", func(t *testing.T) {
+		ctx := ctx
+		ctx.ArtifactsDir = filepath.Join(workdir, ".atlantis-plan")
 		var extraArgs []string
 
 		expectedOutput := "Success"
 		h := models.HashPolicyItem("Success")
 		expectedResult := fmt.Sprintf(`[{"PolicySetName":"policy1","PolicyOutput":"Success","Passed":true,"ReqApprovalCount":0,"Approvals":null,"Hashes":["%s"],"PolicyItemRegex":"(?s).+"},{"PolicySetName":"policy2","PolicyOutput":"Success","Passed":true,"ReqApprovalCount":0,"Approvals":null,"Hashes":["%s"],"PolicyItemRegex":"(?s).+"}]`, h, h)
 
-		expectedArgsPolicy1 := []string{executablePath, "test", "-p", localPolicySetPath1, filepath.Join(workdir, "testproj-default.json"), "--no-color"}
-		expectedArgsPolicy2 := []string{executablePath, "test", "-p", localPolicySetPath2, filepath.Join(workdir, "testproj-default.json"), "--no-color"}
+		expectedArgsPolicy1 := []string{executablePath, "test", "-p", localPolicySetPath1, filepath.Join(ctx.ArtifactsDir, "testproj-default.json"), "--no-color"}
+		expectedArgsPolicy2 := []string{executablePath, "test", "-p", localPolicySetPath2, filepath.Join(ctx.ArtifactsDir, "testproj-default.json"), "--no-color"}
 
 		When(mockResolver.Resolve(policySet1)).ThenReturn(localPolicySetPath1, nil)
 		When(mockResolver.Resolve(policySet2)).ThenReturn(localPolicySetPath2, nil)

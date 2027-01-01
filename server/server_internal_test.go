@@ -6,6 +6,8 @@ package server
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/db/mocks"
 	"github.com/runatlantis/atlantis/server/core/sqlstore"
@@ -110,6 +113,9 @@ func TestDurableStorageServer(t *testing.T) {
 			Assert(t, ok, "server selected another database")
 			Assert(t, s.LocksController.Durable, "locks controller kept the legacy status update")
 			p := models.PullRequest{Num: 1, BaseRepo: models.Repo{FullName: "owner/repo"}}
+			Ok(t, s.database.(*sqlstore.Store).AcquireClaim(p, "test-owner", "plan"))
+			p.Execution = &models.Execution{ID: "test-owner"}
+			p.BaseRepo.Execution = p.Execution
 			_, err = s.Locker.TryLock(models.NewProject("owner/repo", ".", ""), "default", p, models.User{})
 			Ok(t, err)
 			locks, err := s.database.List()
@@ -165,4 +171,67 @@ func TestLegacyServerWarnsAndIgnoresDurableDataDirectory(t *testing.T) {
 	logged, err := os.ReadFile(captured.Name())
 	Ok(t, err)
 	Assert(t, strings.Contains(string(logged), ignoredDurableDataWarning), "warning was not logged: %s", logged)
+}
+
+func TestDurableStorageStartupBlocksPreviousExecution(t *testing.T) {
+	dir := t.TempDir()
+	previous, err := sqlstore.OpenServer(dir)
+	Ok(t, err)
+	pull := models.PullRequest{Num: 1, BaseRepo: models.Repo{FullName: "owner/repo"}, Execution: &models.Execution{ID: "previous-owner"}}
+	Ok(t, previous.AcquireClaim(pull, pull.ExecutionID(), "plan"))
+	Ok(t, previous.Close())
+	s, err := NewServer(UserConfig{Experiments: []string{"durable-storage"}, Storage: &StorageConfig{Database: StorageDatabaseConfig{Type: "sqlite"}}, DataDir: dir,
+		AllowCommands: "plan,apply", AtlantisURL: "http://example.com", GithubHostname: "github.com", GithubUser: "user"}, Config{AtlantisVersion: "test"})
+	Ok(t, err)
+	t.Cleanup(func() { Ok(t, s.closeDatabase(time.Second)); Ok(t, s.StatsCloser.Close()) })
+	store := s.database.(*sqlstore.Store)
+	Assert(t, store.CheckClaim(pull) != nil, "startup accepted a previous execution owner")
+	Assert(t, store.AcquireClaim(pull, "replacement", "plan") != nil, "startup silently took over unfinished work")
+	pull.Num++
+	Ok(t, store.AcquireClaim(pull, "unrelated", "plan"))
+	Assert(t, s.Drainer != nil, "server did not wire execution draining")
+}
+
+func TestDurableRecoveryRouteUsesProductionGate(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "durable"}[durable], func(t *testing.T) {
+			config := UserConfig{Experiments: []string{"api"}, APISecret: "secret", DataDir: t.TempDir(), AllowCommands: "plan,apply", AtlantisURL: "http://example.com", GithubHostname: "github.com", GithubUser: "user"}
+			if durable {
+				config.Experiments = append(config.Experiments, "durable-storage")
+				config.Storage = &StorageConfig{Database: StorageDatabaseConfig{Type: "sqlite"}}
+			}
+			s, err := NewServer(config, Config{AtlantisVersion: "test"})
+			Ok(t, err)
+			t.Cleanup(func() { Ok(t, s.closeDatabase(time.Second)); Ok(t, s.StatsCloser.Close()) })
+			s.SetupRoutes()
+			request := httptest.NewRequest(http.MethodPost, "/api/jobs/00000000-0000-0000-0000-000000000001/unlock", nil)
+			var matched mux.RouteMatch
+			Equals(t, durable, s.Router.Match(request, &matched))
+			if durable {
+				response := httptest.NewRecorder()
+				s.Router.ServeHTTP(response, request)
+				Equals(t, http.StatusUnauthorized, response.Code)
+			}
+		})
+	}
+}
+
+func TestServerUnlockRecoveryParserGate(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "durable"}[durable], func(t *testing.T) {
+			config := UserConfig{ExecutableName: "atlantis", DataDir: t.TempDir(), AllowCommands: "plan,apply,unlock", AtlantisURL: "http://example.com", GithubHostname: "github.com", GithubUser: "user"}
+			if durable {
+				config.Experiments = []string{"durable-storage"}
+				config.Storage = &StorageConfig{Database: StorageDatabaseConfig{Type: "sqlite"}}
+			}
+			s, err := NewServer(config, Config{AtlantisVersion: "test"})
+			Ok(t, err)
+			t.Cleanup(func() { Ok(t, s.closeDatabase(time.Second)); Ok(t, s.StatsCloser.Close()) })
+			parser := s.VCSEventsController.CommentParser
+			parsed := parser.Parse("atlantis unlock --confirm-stopped", models.Github)
+			Equals(t, durable, parsed.Command != nil)
+			help := parser.Parse("atlantis unlock --help", models.Github)
+			Equals(t, durable, strings.Contains(help.CommentResponse, "--confirm-stopped"))
+		})
+	}
 }

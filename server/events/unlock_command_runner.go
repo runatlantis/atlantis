@@ -62,6 +62,9 @@ func (u *UnlockCommandRunner) Run(ctx *command.Context, _ *CommentCommand) {
 		numLocks, err = u.deleteLockCommand.DeleteLocksByPull(ctx.Log, baseRepo, pullNum)
 		if err != nil {
 			vcsMessage = "Failed to delete PR locks"
+			if ctx.Pull.Execution != nil {
+				vcsMessage = "Atlantis could not finish unlocking this pull request: " + err.Error()
+			}
 			ctx.Log.Err("failed to delete locks by pull %s", err.Error())
 		}
 	}

@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/bradleyfalzon/ghinstallation/v2 v2.19.0
 	github.com/google/go-github/v93 v93.0.0
-	gitlab.com/gitlab-org/api/client-go/v3 v3.62.0
+	gitlab.com/gitlab-org/api/client-go/v3 v3.64.0
 )
 
 require (

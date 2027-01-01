@@ -15,6 +15,7 @@ import (
 
 	version "github.com/hashicorp/go-version"
 	. "github.com/petergtz/pegomock/v4"
+	"github.com/runatlantis/atlantis/server/core/artifacts"
 	"github.com/runatlantis/atlantis/server/core/runtime"
 	runtimemocks "github.com/runatlantis/atlantis/server/core/runtime/mocks"
 	runtimemodels "github.com/runatlantis/atlantis/server/core/runtime/models"
@@ -513,6 +514,44 @@ Apply complete! Resources: 0 added, 0 changed, 1 destroyed.
 	Equals(t, runURL, remoteApplyRunURL)
 	updater.VerifyWasCalledOnce().UpdateProject(ctx, command.Apply, models.PendingCommitStatus, runURL, nil)
 	updater.VerifyWasCalled(Never()).UpdateProject(ctx, command.Apply, models.SuccessCommitStatus, runURL, nil)
+}
+
+type remotePlanRecords struct {
+	artifacts.PlanRecords
+	saved artifacts.PlanArtifact
+}
+
+func (r *remotePlanRecords) SavePlanArtifact(_ models.PullRequest, _ models.Project, _ string, plan artifacts.PlanArtifact) error {
+	r.saved = plan
+	return nil
+}
+
+func TestDurableRemoteApplyRejectsChangedPlanAfterRestore(t *testing.T) {
+	RegisterMockTestingT(t)
+	records := &remotePlanRecords{}
+	service := &artifacts.PlanService{Records: records}
+	ctx := command.ProjectContext{Workspace: "default", Log: logging.NewNoopLogger(t)}
+	original := t.TempDir()
+	path := runtime.GetPlanFilePath(ctx, original)
+	Ok(t, os.WriteFile(path, []byte("Atlantis: this plan was created by remote ops\nreviewed plan"), 0600))
+	ctx.ExpectedPlanHash = expectedPlanHash(t, path)
+	Ok(t, service.Save(ctx, path, ctx.ExpectedPlanHash))
+	Ok(t, os.RemoveAll(original))
+	clone := t.TempDir()
+	ctx.ArtifactsDir = runtime.ArtifactDir(clone, ctx.Workspace, "")
+	Ok(t, artifacts.RestorePlan(ctx, &records.saved, runtime.GetPlanFilePath(ctx, clone)))
+	tfExec := &remoteApplyMock{
+		LinesToSend: fmt.Sprintf(preConfirmOutFmt, "different plan") + noConfirmationOut,
+		Err:         errors.New("exit status 1"), DoneCh: make(chan bool),
+	}
+	runner := runtime.ApplyStepRunner{
+		AsyncTFExec: tfExec, CommitStatusUpdater: runtimemocks.NewMockStatusUpdater(),
+		PlanStore: &runtime.LocalPlanStore{}, DefaultTFVersion: version.Must(version.NewVersion("1.15.0")),
+	}
+	_, err := runner.Run(ctx, nil, clone, nil)
+	ErrContains(t, "did not match", err)
+	<-tfExec.DoneCh
+	Equals(t, "no\n", tfExec.PassedInput)
 }
 
 // Test that if the plan is different, we error out.
