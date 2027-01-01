@@ -43,19 +43,6 @@ const dismiss = () => {
 .banner-dismissed {
   --vp-layout-top-height: 0px !important;
 }
-html {
-  --vp-layout-top-height: 88px;
-}
-@media (min-width: 375px) {
-  html {
-    --vp-layout-top-height: 64px;
-  }
-}
-@media (min-width: 768px) {
-  html {
-    --vp-layout-top-height: 40px;
-  }
-}
 </style>
 
 <style scoped>
