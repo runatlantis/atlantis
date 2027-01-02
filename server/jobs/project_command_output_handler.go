@@ -80,8 +80,9 @@ type ProjectCommandOutputHandler interface {
 	SendWorkflowHook(ctx models.WorkflowHookCommandContext, msg string, operationComplete bool)
 
 	// Register registers a channel and blocks until it is caught up. Callers should call this asynchronously when attempting
-	// to read the channel in the same goroutine
-	Register(jobID string, receiver chan string)
+	// to read the channel in the same goroutine. Closing done abandons the backfill and skips registration once the
+	// receiver stops reading; a nil done never fires.
+	Register(jobID string, receiver chan string, done <-chan struct{})
 
 	// Deregister removes a channel from successive updates and closes it.
 	Deregister(jobID string, receiver chan string)
@@ -179,8 +180,8 @@ func (p *AsyncProjectCommandOutputHandler) SendWorkflowHook(ctx models.WorkflowH
 	}
 }
 
-func (p *AsyncProjectCommandOutputHandler) Register(jobID string, receiver chan string) {
-	p.addChan(receiver, jobID)
+func (p *AsyncProjectCommandOutputHandler) Register(jobID string, receiver chan string, done <-chan struct{}) {
+	p.addChan(receiver, jobID, done)
 }
 
 func (p *AsyncProjectCommandOutputHandler) Handle() {
@@ -231,55 +232,93 @@ func (p *AsyncProjectCommandOutputHandler) completeJob(jobID string) {
 
 }
 
-func (p *AsyncProjectCommandOutputHandler) addChan(ch chan string, jobID string) {
-	p.projectOutputBuffersLock.RLock()
-	outputBuffer := p.projectOutputBuffers[jobID]
-	p.projectOutputBuffersLock.RUnlock()
+// addChan backfills ch with the buffered output, then registers it for new
+// lines. Lines keep arriving while the backfill blocks on a slow receiver, so
+// it backfills until it has caught up with the buffer, and only then, under
+// the locks writeLogLine and completeJob hold, registers ch or closes it if
+// the job has finished. No line is skipped or sent out of order, and no send
+// that can block happens under a lock. Closing done stops it: the receiver
+// has gone, so a blocked backfill send would otherwise leak this goroutine.
+func (p *AsyncProjectCommandOutputHandler) addChan(ch chan string, jobID string, done <-chan struct{}) {
+	sent := 0
+	for {
+		p.projectOutputBuffersLock.RLock()
+		lines := p.projectOutputBuffers[jobID].Buffer
+		p.projectOutputBuffersLock.RUnlock()
 
-	for _, line := range outputBuffer.Buffer {
-		ch <- line
+		for ; sent < len(lines); sent++ {
+			select {
+			case ch <- lines[sent]:
+			case <-done:
+				return
+			}
+		}
+
+		if p.registerIfCaughtUp(ch, jobID, sent, done) {
+			return
+		}
 	}
+}
 
-	// No need register receiver since all the logs have been streamed
+// registerIfCaughtUp registers ch, or closes it if the job has finished, as
+// long as ch has been sent every buffered line. It reports false if lines
+// arrived since, which the caller must send first. It takes the locks in the
+// order completeJob does.
+func (p *AsyncProjectCommandOutputHandler) registerIfCaughtUp(ch chan string, jobID string, sent int, done <-chan struct{}) bool {
+	p.projectOutputBuffersLock.RLock()
+	defer p.projectOutputBuffersLock.RUnlock()
+	p.receiverBuffersLock.Lock()
+	defer p.receiverBuffersLock.Unlock()
+
+	outputBuffer := p.projectOutputBuffers[jobID]
+	if len(outputBuffer.Buffer) > sent {
+		return false
+	}
+	// Checked under the lock that Deregister takes, so a receiver that left
+	// is either skipped here or removed by its Deregister afterwards.
+	select {
+	case <-done:
+		return true
+	default:
+	}
 	if outputBuffer.OperationComplete {
 		close(ch)
-		return
+		return true
 	}
-
-	// add the channel to our registry after we backfill the contents of the buffer,
-	// to prevent new messages coming in interleaving with this backfill.
-	p.receiverBuffersLock.Lock()
 	if p.receiverBuffers[jobID] == nil {
 		p.receiverBuffers[jobID] = map[chan string]bool{}
 	}
 	p.receiverBuffers[jobID][ch] = true
-	p.receiverBuffersLock.Unlock()
+	return true
 }
 
-// Add log line to buffer and send to all current channels
+// writeLogLine appends line to the buffer and sends it to every registered
+// receiver, in one critical section so that addChan sees each line either in
+// the buffer it backfills from or through registration, never neither. It
+// takes the locks in the order completeJob does, and its sends never block.
 func (p *AsyncProjectCommandOutputHandler) writeLogLine(jobID string, line string) {
+	p.projectOutputBuffersLock.Lock()
+	defer p.projectOutputBuffersLock.Unlock()
 	p.receiverBuffersLock.Lock()
+	defer p.receiverBuffersLock.Unlock()
+
 	for ch := range p.receiverBuffers[jobID] {
 		select {
 		case ch <- line:
 		default:
-			// Delete buffered channel if it's blocking.
+			// Drop a receiver whose buffer is full rather than block every
+			// other job's output on it. Close it as well: nothing else will,
+			// so its Writer would otherwise wait forever for lines that never
+			// come instead of ending the websocket.
 			delete(p.receiverBuffers[jobID], ch)
+			close(ch)
+			p.logger.Warn("dropped a job log receiver for job %q because its buffer is full", jobID)
 		}
 	}
-	p.receiverBuffersLock.Unlock()
 
-	p.projectOutputBuffersLock.Lock()
-	if _, ok := p.projectOutputBuffers[jobID]; !ok {
-		p.projectOutputBuffers[jobID] = OutputBuffer{
-			Buffer: []string{},
-		}
-	}
 	outputBuffer := p.projectOutputBuffers[jobID]
 	outputBuffer.Buffer = append(outputBuffer.Buffer, line)
 	p.projectOutputBuffers[jobID] = outputBuffer
-
-	p.projectOutputBuffersLock.Unlock()
 }
 
 // Remove channel, so client no longer receives Terraform output
@@ -343,7 +382,7 @@ func (p *NoopProjectOutputHandler) Send(_ command.ProjectContext, _ string, _ bo
 func (p *NoopProjectOutputHandler) SendWorkflowHook(_ models.WorkflowHookCommandContext, _ string, _ bool) {
 }
 
-func (p *NoopProjectOutputHandler) Register(_ string, _ chan string) {}
+func (p *NoopProjectOutputHandler) Register(_ string, _ chan string, _ <-chan struct{}) {}
 
 func (p *NoopProjectOutputHandler) Deregister(_ string, _ chan string) {}
 

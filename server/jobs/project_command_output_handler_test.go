@@ -76,7 +76,7 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 		// Note: We call this synchronously because otherwise
 		// there could be a race where we are unable to register the channel
 		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
+		projectOutputHandler.Register(ctx.JobID, ch, nil)
 
 		wg.Add(1)
 
@@ -125,7 +125,7 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 		// Note: We call this synchronously because otherwise
 		// there could be a race where we are unable to register the channel
 		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
+		projectOutputHandler.Register(ctx.JobID, ch, nil)
 
 		projectOutputHandler.Send(ctx, Msg, false)
 		wg.Wait()
@@ -148,7 +148,7 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 		// Note: We call this synchronously because otherwise
 		// there could be a race where we are unable to register the channel
 		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
+		projectOutputHandler.Register(ctx.JobID, ch, nil)
 
 		wg.Add(1)
 
@@ -193,7 +193,7 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 		// Note: We call this synchronously because otherwise
 		// there could be a race where we are unable to register the channel
 		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
+		projectOutputHandler.Register(ctx.JobID, ch, nil)
 
 		// read from channel
 		go func() {
@@ -227,7 +227,7 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 		// Note: We call this synchronously because otherwise
 		// there could be a race where we are unable to register the channel
 		// before sending messages due to the way we lock our buffer memory cache
-		projectOutputHandler.Register(ctx.JobID, ch)
+		projectOutputHandler.Register(ctx.JobID, ch, nil)
 
 		// read from channel
 		go func() {
@@ -251,7 +251,7 @@ func TestProjectCommandOutputHandler(t *testing.T) {
 			opComplete <- true
 		}()
 
-		projectOutputHandler.Register(ctx.JobID, ch2)
+		projectOutputHandler.Register(ctx.JobID, ch2, nil)
 
 		assert.True(t, <-opComplete)
 	})
@@ -421,4 +421,187 @@ func TestHighConcurrencyStress(t *testing.T) {
 
 	wg.Wait()
 	close(prjCmdOutputChan)
+}
+
+// newAsyncHandlerWithLines returns a handler whose running job has n buffered lines.
+func newAsyncHandlerWithLines(t *testing.T, ctx command.ProjectContext, n int) *jobs.AsyncProjectCommandOutputHandler {
+	t.Helper()
+	h := createProjectCommandOutputHandler(t).(*jobs.AsyncProjectCommandOutputHandler)
+	for range n {
+		h.Send(ctx, "line", false)
+	}
+	// Send returns once Handle receives a line, before it is appended.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.GetProjectOutputBuffer(ctx.JobID).Buffer) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("buffer never reached %d lines", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return h
+}
+
+// A receiver too slow to keep up is dropped; closing its channel lets the
+// Writer end the websocket instead of waiting forever for lines that will
+// never come.
+func TestSlowReceiverIsClosedWhenDropped(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	h := createProjectCommandOutputHandler(t).(*jobs.AsyncProjectCommandOutputHandler)
+	ch := make(chan string, 1) // full after one line; nobody reads it
+	h.Register(ctx.JobID, ch, nil)
+
+	h.Send(ctx, "first", false)
+	h.Send(ctx, "second", false) // finds ch full, so ch is dropped
+	// writeLogLine appends to the buffer after forwarding to receivers.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.GetProjectOutputBuffer(ctx.JobID).Buffer) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("buffer never reached 2 lines")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+	Assert(t, !registered, "a full receiver must be dropped")
+	Equals(t, "first", <-ch)
+	select {
+	case _, ok := <-ch:
+		Assert(t, !ok, "a dropped receiver must not get more lines")
+	case <-time.After(5 * time.Second):
+		t.Fatal("a dropped receiver's channel was never closed")
+	}
+}
+
+// registerBlockedInBackfill starts Register for a receiver that can hold one
+// line, and returns once the backfill is blocked on the next one: the window
+// between the backfill's start and the receiver's registration.
+func registerBlockedInBackfill(t *testing.T, h *jobs.AsyncProjectCommandOutputHandler, jobID string) (chan string, <-chan struct{}) {
+	t.Helper()
+	ch := make(chan string, 1)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		h.Register(jobID, ch, nil)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(ch) < cap(ch) {
+		if time.Now().After(deadline) {
+			t.Fatal("backfill never filled the receiver")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return ch, returned
+}
+
+// receiveN reads n lines from ch, failing if they do not all arrive.
+func receiveN(t *testing.T, ch chan string, n int) []string {
+	t.Helper()
+	got := make([]string, 0, n)
+	for range n {
+		select {
+		case line, ok := <-ch:
+			if !ok {
+				t.Fatalf("channel closed after %v", got)
+			}
+			got = append(got, line)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("received only %v", got)
+		}
+	}
+	return got
+}
+
+func TestLinesWrittenDuringBackfillReachTheReceiver(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	h := newAsyncHandlerWithLines(t, ctx, 3)
+	ch, returned := registerBlockedInBackfill(t, h, ctx.JobID)
+
+	h.Send(ctx, "new", false)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.GetProjectOutputBuffer(ctx.JobID).Buffer) < 4 {
+		if time.Now().After(deadline) {
+			t.Fatal("buffer never reached 4 lines")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	Equals(t, []string{"line", "line", "line", "new"}, receiveN(t, ch, 4))
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Register never returned")
+	}
+	_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+	Assert(t, registered, "a receiver of a running job must be registered")
+}
+
+func TestJobCompletingDuringBackfillClosesTheReceiver(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+	h := newAsyncHandlerWithLines(t, ctx, 3)
+	ch, returned := registerBlockedInBackfill(t, h, ctx.JobID)
+
+	h.Send(ctx, "", true)
+	deadline := time.Now().Add(5 * time.Second)
+	for !h.GetProjectOutputBuffer(ctx.JobID).OperationComplete {
+		if time.Now().After(deadline) {
+			t.Fatal("job never completed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	Equals(t, []string{"line", "line", "line"}, receiveN(t, ch, 3))
+	select {
+	case _, ok := <-ch:
+		Assert(t, !ok, "a completed job must not send more lines")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the receiver of a completed job was never closed")
+	}
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Register never returned")
+	}
+	_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+	Assert(t, !registered, "a receiver of a completed job must not be registered")
+}
+
+func TestRegisterStopsWhenReceiverIsDone(t *testing.T) {
+	ctx := createTestProjectCmdContext(t)
+
+	t.Run("during backfill", func(t *testing.T) {
+		h := newAsyncHandlerWithLines(t, ctx, 3)
+		ch := make(chan string, 1) // full after one line; nobody reads it
+		done := make(chan struct{})
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			h.Register(ctx.JobID, ch, done)
+		}()
+		deadline := time.Now().Add(5 * time.Second)
+		for len(ch) < cap(ch) {
+			if time.Now().After(deadline) {
+				t.Fatal("backfill never filled the receiver")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		close(done) // the receiver leaves while Register is blocked on line 2
+
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Register stayed blocked after the receiver left")
+		}
+		_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+		Assert(t, !registered, "a departed receiver must not be registered")
+	})
+
+	t.Run("before registration", func(t *testing.T) {
+		h := newAsyncHandlerWithLines(t, ctx, 1)
+		ch := make(chan string, 10) // room for the whole backfill
+		done := make(chan struct{})
+		close(done)
+		h.Register(ctx.JobID, ch, done)
+		_, registered := h.GetReceiverBufferForPull(ctx.JobID)[ch]
+		Assert(t, !registered, "registering after the receiver left would outlive its Deregister")
+	})
 }

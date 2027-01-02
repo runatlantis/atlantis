@@ -78,7 +78,7 @@
       window.addEventListener("unload", function(event) {
         websocket.close();
       })
-      var attachAddon = new AttachAddon.AttachAddon(socket);
+      var attachAddon = new AttachAddon.AttachAddon(socket, {bidirectional: false});
       var fitAddon = new FitAddon.FitAddon();
       var searchAddon = new SearchAddon.SearchAddon();
       var searchBarAddon = new SearchBarAddon.SearchBarAddon({searchAddon});
