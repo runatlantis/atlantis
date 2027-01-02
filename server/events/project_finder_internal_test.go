@@ -107,3 +107,29 @@ func TestGetProjectDirFromFs_ModuleParentTerragrunt(t *testing.T) {
 	result := getProjectDirFromFs(fs.FS(files), "project/modules/foo/main.tf")
 	Equals(t, "project", result)
 }
+
+func TestGetProjectDirFromFs_NonIndicatorFileUnderTerragruntProject(t *testing.T) {
+	files := fstest.MapFS{
+		"live/prod/terragrunt.hcl":         &fstest.MapFile{},
+		"live/prod/main.tf":                &fstest.MapFile{},
+		"live/prod/policies/iam.json":      &fstest.MapFile{},
+		"live/prod/policies/nested/a.yaml": &fstest.MapFile{},
+	}
+	Equals(t, "live/prod", getProjectDirFromFs(fs.FS(files), "live/prod/policies/iam.json"))
+	Equals(t, "live/prod", getProjectDirFromFs(fs.FS(files), "live/prod/policies/nested/a.yaml"))
+}
+
+func TestGetProjectDirFromFs_NonIndicatorFileUnderTerraformProject(t *testing.T) {
+	files := fstest.MapFS{
+		"project/main.tf":          &fstest.MapFile{},
+		"project/subdir/file.yaml": &fstest.MapFile{},
+	}
+	Equals(t, "project", getProjectDirFromFs(fs.FS(files), "project/subdir/file.yaml"))
+}
+
+func TestGetProjectDirFromFs_NonIndicatorFileWithoutProjectIndicator(t *testing.T) {
+	files := fstest.MapFS{
+		"loose/subdir/file.yaml": &fstest.MapFile{},
+	}
+	Equals(t, "loose/subdir", getProjectDirFromFs(fs.FS(files), "loose/subdir/file.yaml"))
+}
