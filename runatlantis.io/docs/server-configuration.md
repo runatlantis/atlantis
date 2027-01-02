@@ -1584,6 +1584,16 @@ ATLANTIS_SHARE_PLAN_DIR="path/to/local/plan/dir"
 
 Directory where Atlantis will store local Terraform plan files. If unset, this defaults to the resolved `--data-dir` value so existing installations keep the same on-disk layout. When set to a different directory, checked out repositories remain under `--data-dir` and generated `.tfplan` files use the same repo, pull request, workspace, and project path layout under `--share-plan-dir`.
 
+### `--show-execution-time`
+
+```bash
+atlantis server --show-execution-time
+# or
+ATLANTIS_SHOW_EXECUTION_TIME=true
+```
+
+Show elapsed execution time in pull request comments for `plan` and `apply` workflows. Defaults to `false`.
+
 ### `--silence-allowlist-errors`
 
 ```bash

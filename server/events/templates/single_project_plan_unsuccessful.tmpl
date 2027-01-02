@@ -1,6 +1,6 @@
 {{ define "singleProjectPlanUnsuccessful" -}}
 {{ $result := index .Results 0 -}}
-Ran {{ .Command }} for dir: `{{ $result.RepoRelDir }}` workspace: `{{ $result.Workspace }}`
+Ran {{ .Command }} for dir: `{{ $result.RepoRelDir }}` workspace: `{{ $result.Workspace }}`{{ if and .ShowExecutionTime $result.ExecutionTime }} ({{ $result.ExecutionTime }}){{ end }}
 
 {{ $result.Rendered }}
 {{ template "log" . -}}

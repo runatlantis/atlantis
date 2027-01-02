@@ -667,3 +667,66 @@ func TestRunProjectCmdsWithCancellationTracker_UpdatesPullStatusBetweenGroups(t 
 	// Verify both projects ran
 	Assert(t, len(result.ProjectResults) == 2, "expected 2 project results, got %d", len(result.ProjectResults))
 }
+
+func TestRunOneProjectCmd_RecordsExecutionTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runner := func(_ command.ProjectContext) command.ProjectCommandOutput {
+			time.Sleep(3 * time.Second)
+			return command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}
+		}
+
+		res := RunOneProjectCmd(runner, makeProjectContext("p1"))
+
+		Equals(t, 3*time.Second, res.ExecutionTime)
+	})
+}
+
+func TestRunProjectCmdsWithCancellationTracker_RecordsExecutionTime(t *testing.T) {
+	t.Run("parallel projects record per-project and wall-clock duration", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			durations := map[string]time.Duration{
+				"p1": 2 * time.Second,
+				"p2": 5 * time.Second,
+			}
+			runner := func(ctx command.ProjectContext) command.ProjectCommandOutput {
+				time.Sleep(durations[ctx.ProjectName])
+				return command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}
+			}
+
+			ctx := &command.Context{Log: logging.NewNoopLogger(t)}
+			cmds := []command.ProjectContext{makeProjectContext("p1"), makeProjectContext("p2")}
+			result := runProjectCmdsWithCancellationTracker(ctx, cmds, nil, 2, true, runner)
+
+			Equals(t, 5*time.Second, result.ExecutionTime)
+			require.Len(t, result.ProjectResults, 2)
+			byName := map[string]time.Duration{}
+			for _, pr := range result.ProjectResults {
+				byName[pr.ProjectName] = pr.ExecutionTime
+			}
+			Equals(t, 2*time.Second, byName["p1"])
+			Equals(t, 5*time.Second, byName["p2"])
+		})
+	})
+
+	t.Run("empty commands leave ExecutionTime zero", func(t *testing.T) {
+		ctx := &command.Context{Log: logging.NewNoopLogger(t)}
+		result := runProjectCmdsWithCancellationTracker(ctx, nil, nil, 2, false, successRunner)
+		Equals(t, time.Duration(0), result.ExecutionTime)
+	})
+
+	t.Run("cancelled projects leave ExecutionTime zero", func(t *testing.T) {
+		tracker := NewCancellationTracker()
+		pull := models.PullRequest{Num: 42}
+		tracker.Cancel(pull)
+
+		ctx := &command.Context{Log: logging.NewNoopLogger(t), Pull: pull}
+		cmds := []command.ProjectContext{makeProjectContext("p1"), makeProjectContext("p2")}
+		result := runProjectCmdsWithCancellationTracker(ctx, cmds, tracker, 2, true, successRunner)
+
+		Equals(t, time.Duration(0), result.ExecutionTime)
+		require.Len(t, result.ProjectResults, 2)
+		for _, pr := range result.ProjectResults {
+			Equals(t, time.Duration(0), pr.ExecutionTime)
+		}
+	})
+}

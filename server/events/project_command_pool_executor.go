@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -20,7 +21,9 @@ func RunOneProjectCmd(
 	runnerFunc prjCmdRunnerFunc,
 	cmd command.ProjectContext,
 ) command.ProjectResult {
+	start := time.Now()
 	projectCommandOutput := runnerFunc(cmd)
+	elapsed := time.Since(start)
 
 	return command.ProjectResult{
 		ProjectCommandOutput: projectCommandOutput,
@@ -30,6 +33,7 @@ func RunOneProjectCmd(
 		Workspace:            cmd.Workspace,
 		ProjectName:          cmd.ProjectName,
 		SilencePRComments:    cmd.SilencePRComments,
+		ExecutionTime:        elapsed,
 	}
 }
 
@@ -40,6 +44,7 @@ func runProjectCmdsParallel(
 	cancellationTracker CancellationTracker,
 	pull models.PullRequest,
 ) command.Result {
+	start := time.Now()
 	var results []command.ProjectResult
 	mux := &sync.Mutex{}
 
@@ -98,7 +103,11 @@ func runProjectCmdsParallel(
 		}
 	}
 
-	return command.Result{ProjectResults: results}
+	var elapsed time.Duration
+	if len(cmds) > 0 && cancelledAt != 0 {
+		elapsed = time.Since(start)
+	}
+	return command.Result{ProjectResults: results, ExecutionTime: elapsed}
 }
 
 // RunProjectCmdsParallelInOrder runs up to poolSize cmds at once. A cmd starts
@@ -115,6 +124,7 @@ func RunProjectCmdsParallelInOrder(
 	runnerFunc prjCmdRunnerFunc,
 	poolSize int,
 ) command.Result {
+	start := time.Now()
 	results := make([]command.ProjectResult, len(cmds))
 	if poolSize <= 0 {
 		poolSize = len(cmds)
@@ -153,7 +163,11 @@ func RunProjectCmdsParallelInOrder(
 		}()
 	}
 	wg.Wait()
-	return command.Result{ProjectResults: results}
+	var elapsed time.Duration
+	if len(cmds) > 0 {
+		elapsed = time.Since(start)
+	}
+	return command.Result{ProjectResults: results, ExecutionTime: elapsed}
 }
 
 func errorProjectResult(cmd command.ProjectContext, err error) command.ProjectResult {
@@ -172,13 +186,18 @@ func runProjectCmds(
 	cmds []command.ProjectContext,
 	runnerFunc prjCmdRunnerFunc,
 ) command.Result {
+	start := time.Now()
 	var results []command.ProjectResult
 	for _, pCmd := range cmds {
 		res := RunOneProjectCmd(runnerFunc, pCmd)
 
 		results = append(results, res)
 	}
-	return command.Result{ProjectResults: results}
+	var elapsed time.Duration
+	if len(cmds) > 0 {
+		elapsed = time.Since(start)
+	}
+	return command.Result{ProjectResults: results, ExecutionTime: elapsed}
 }
 
 func splitByExecutionOrderGroup(cmds []command.ProjectContext) [][]command.ProjectContext {
@@ -207,10 +226,15 @@ func runProjectCmdsParallelGroups(
 	poolSize int,
 	cancellationTracker CancellationTracker,
 ) command.Result {
+	start := time.Now()
 	var results []command.ProjectResult
+	ranAny := false
 	groups := splitByExecutionOrderGroup(cmds)
 	for _, group := range groups {
 		res := runProjectCmdsParallel(group, runnerFunc, poolSize, cancellationTracker, ctx.Pull)
+		if res.ExecutionTime > 0 {
+			ranAny = true
+		}
 		results = append(results, res.ProjectResults...)
 		if res.HasErrors() && group[0].AbortOnExecutionOrderFail {
 			ctx.Log.Info("abort on execution order when failed")
@@ -218,7 +242,11 @@ func runProjectCmdsParallelGroups(
 		}
 	}
 
-	return command.Result{ProjectResults: results}
+	var elapsed time.Duration
+	if ranAny {
+		elapsed = time.Since(start)
+	}
+	return command.Result{ProjectResults: results, ExecutionTime: elapsed}
 }
 
 func runProjectCmdsWithCancellationTracker(
@@ -238,7 +266,9 @@ func runProjectCmdsWithCancellationTracker(
 		defer cancellationTracker.Clear(ctx.Pull)
 	}
 
+	start := time.Now()
 	var results []command.ProjectResult
+	ranAny := false
 	for i, group := range groups {
 		if i > 0 && cancellationTracker != nil && cancellationTracker.IsCancelled(ctx.Pull) {
 			ctx.Log.Info("Skipping execution order group %d and all subsequent groups due to cancellation", group[0].ExecutionOrderGroup)
@@ -251,6 +281,9 @@ func runProjectCmdsWithCancellationTracker(
 			groupResult = runProjectCmdsParallel(group, runnerFunc, parallelPoolSize, cancellationTracker, ctx.Pull)
 		} else {
 			groupResult = runProjectCmds(group, runnerFunc)
+		}
+		if groupResult.ExecutionTime > 0 {
+			ranAny = true
 		}
 		results = append(results, groupResult.ProjectResults...)
 
@@ -273,7 +306,11 @@ func runProjectCmdsWithCancellationTracker(
 		}
 	}
 
-	return command.Result{ProjectResults: results}
+	var elapsed time.Duration
+	if ranAny {
+		elapsed = time.Since(start)
+	}
+	return command.Result{ProjectResults: results, ExecutionTime: elapsed}
 }
 
 func prepareExecutionGroups(

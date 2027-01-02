@@ -3,7 +3,11 @@
 
 package command
 
-import "github.com/runatlantis/atlantis/server/events/models"
+import (
+	"time"
+
+	"github.com/runatlantis/atlantis/server/events/models"
+)
 
 // ProjectResult is the result of executing a plan/policy_check/apply for a specific project.
 type ProjectResult struct {
@@ -14,6 +18,7 @@ type ProjectResult struct {
 	Workspace         string
 	ProjectName       string
 	SilencePRComments []string
+	ExecutionTime     time.Duration `json:"-"`
 }
 
 // ProjectCommandOutput is the output of a plan/policy_check/apply for a specific project.

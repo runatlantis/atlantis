@@ -1,8 +1,9 @@
 {{ define "multiProjectHeader" -}}
-Se ejecutó {{.Command}} para {{ len .Results }} proyectos:
+{{ $showExecutionTime := .ShowExecutionTime -}}
+Se ejecutó {{.Command}} para {{ len .Results }} proyectos{{ if and $showExecutionTime .ExecutionTime }} ({{ .ExecutionTime }}){{ end }}:
 
 {{ range $result := .Results -}}
-1. {{ if $result.ProjectName }}proyecto: `{{ $result.ProjectName }}` {{ end }}directorio: `{{ $result.RepoRelDir }}` espacio de trabajo: `{{ $result.Workspace }}`
+1. {{ if $result.ProjectName }}proyecto: `{{ $result.ProjectName }}` {{ end }}directorio: `{{ $result.RepoRelDir }}` espacio de trabajo: `{{ $result.Workspace }}`{{ if and $showExecutionTime $result.ExecutionTime }} ({{ $result.ExecutionTime }}){{ end }}
 {{ end -}}
 {{ if (gt (len .Results) 0) -}}
 ---
