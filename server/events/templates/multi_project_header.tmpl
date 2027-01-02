@@ -1,8 +1,9 @@
 {{ define "multiProjectHeader" -}}
-Ran {{.Command}} for {{ len .Results }} projects:
+{{ $showExecutionTime := .ShowExecutionTime -}}
+Ran {{.Command}} for {{ len .Results }} projects{{ if and $showExecutionTime .ExecutionTime }} ({{ .ExecutionTime }}){{ end }}:
 
 {{ range $result := .Results -}}
-1. {{ if $result.ProjectName }}project: `{{ $result.ProjectName }}` {{ end }}dir: `{{ $result.RepoRelDir }}` workspace: `{{ $result.Workspace }}`
+1. {{ if $result.ProjectName }}project: `{{ $result.ProjectName }}` {{ end }}dir: `{{ $result.RepoRelDir }}` workspace: `{{ $result.Workspace }}`{{ if and $showExecutionTime $result.ExecutionTime }} ({{ $result.ExecutionTime }}){{ end }}
 {{ end -}}
 {{ if (gt (len .Results) 0) -}}
 ---

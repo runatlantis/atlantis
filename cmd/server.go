@@ -141,6 +141,7 @@ const (
 	RepoConfigFlag                   = "repo-config"
 	RepoConfigJSONFlag               = "repo-config-json"
 	RepoAllowlistFlag                = "repo-allowlist"
+	ShowExecutionTimeFlag            = "show-execution-time"
 	SilenceNoProjectsFlag            = "silence-no-projects"
 	SilenceForkPRErrorsFlag          = "silence-fork-pr-errors"
 	SilenceVCSStatusNoPlans          = "silence-vcs-status-no-plans"
@@ -671,6 +672,10 @@ var boolFlags = map[string]boolFlag{
 	RedisInsecureSkipVerify: {
 		description:  "Controls whether the Redis client verifies the Redis server's certificate chain and host name. If true, accepts any certificate presented by the server and any host name in that certificate.",
 		defaultValue: DefaultRedisInsecureSkipVerify,
+	},
+	ShowExecutionTimeFlag: {
+		description:  "Show elapsed execution time in pull request comments for plan and apply workflows.",
+		defaultValue: false,
 	},
 	SilenceNoProjectsFlag: {
 		description:  "Silences Atlants from responding to PRs when it finds no projects.",

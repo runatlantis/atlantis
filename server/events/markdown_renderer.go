@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/Masterminds/sprig/v3"
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -50,6 +51,7 @@ type MarkdownRenderer struct {
 	executableName            string
 	hideUnchangedPlanComments bool
 	quietPolicyChecks         bool
+	showExecutionTime         bool
 	translator                *i18n.Translator
 }
 
@@ -68,6 +70,8 @@ type commonData struct {
 	ExecutableName            string
 	HideUnchangedPlanComments bool
 	QuietPolicyChecks         bool
+	ShowExecutionTime         bool
+	ExecutionTime             string
 	VcsRequestType            string
 }
 
@@ -131,12 +135,13 @@ type policyCheckResultsData struct {
 }
 
 type projectResultTmplData struct {
-	Workspace    string
-	RepoRelDir   string
-	ProjectName  string
-	Rendered     string
-	NoChanges    bool
-	IsSuccessful bool
+	Workspace     string
+	RepoRelDir    string
+	ProjectName   string
+	Rendered      string
+	NoChanges     bool
+	IsSuccessful  bool
+	ExecutionTime string
 }
 
 // Initialize templates
@@ -195,6 +200,24 @@ func NewMarkdownRenderer(
 	}
 }
 
+// WithShowExecutionTime configures whether built-in plan and apply templates
+// include elapsed execution time.
+func (m *MarkdownRenderer) WithShowExecutionTime(show bool) *MarkdownRenderer {
+	m.showExecutionTime = show
+	return m
+}
+
+func formatExecutionTime(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	rounded := d.Round(time.Second)
+	if rounded < time.Second {
+		return "<1s"
+	}
+	return rounded.String()
+}
+
 // Render formats the data into a markdown string.
 // nolint: interfacer
 func (m *MarkdownRenderer) Render(ctx *command.Context, res command.Result, cmd PullCommand) string {
@@ -221,6 +244,8 @@ func (m *MarkdownRenderer) Render(ctx *command.Context, res command.Result, cmd 
 		ExecutableName:            m.executableName,
 		HideUnchangedPlanComments: m.hideUnchangedPlanComments,
 		QuietPolicyChecks:         m.quietPolicyChecks,
+		ShowExecutionTime:         m.showExecutionTime && (commandNameStr == planCommandTitle || commandNameStr == applyCommandTitle),
+		ExecutionTime:             formatExecutionTime(res.ExecutionTime),
 		VcsRequestType:            vcsRequestType,
 	}
 
@@ -253,10 +278,11 @@ func (m *MarkdownRenderer) renderProjectResults(ctx *command.Context, results []
 
 	for _, result := range results {
 		resultData := projectResultTmplData{
-			Workspace:    result.Workspace,
-			RepoRelDir:   result.RepoRelDir,
-			ProjectName:  result.ProjectName,
-			IsSuccessful: result.IsSuccessful(),
+			Workspace:     result.Workspace,
+			RepoRelDir:    result.RepoRelDir,
+			ProjectName:   result.ProjectName,
+			IsSuccessful:  result.IsSuccessful(),
+			ExecutionTime: formatExecutionTime(result.ExecutionTime),
 		}
 		if result.PlanSuccess != nil {
 			result.PlanSuccess.TerraformOutput = strings.TrimSpace(result.PlanSuccess.TerraformOutput)

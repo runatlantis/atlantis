@@ -3,6 +3,8 @@
 
 package command
 
+import "time"
+
 // Result is the result of running a Command.
 type Result struct {
 	Error          error
@@ -11,7 +13,8 @@ type Result struct {
 	// PlansDeleted is true if all plans created during this command were
 	// deleted. This happens if automerging is enabled and one project has an
 	// error since automerging requires all plans to succeed.
-	PlansDeleted bool
+	PlansDeleted  bool
+	ExecutionTime time.Duration `json:"-"`
 }
 
 // HasErrors returns true if there were any errors during the execution,

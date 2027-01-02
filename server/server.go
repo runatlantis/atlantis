@@ -517,7 +517,7 @@ func NewServer(userConfig UserConfig, config Config) (*Server, error) {
 			LanguageCode: userConfig.Language,
 			CatalogPath:  userConfig.LanguageConfigFile,
 		},
-	)
+	).WithShowExecutionTime(userConfig.ShowExecutionTime)
 
 	var lockingClient locking.Locker
 	var applyLockingClient locking.ApplyLocker

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
@@ -5242,4 +5243,278 @@ func TestStateShowRenderingShowsFailures(t *testing.T) {
 	out := renderer.Render(ctx, result, events.CommentCommand{Name: command.StateShow})
 	Assert(t, strings.Contains(out, "backend unavailable"), "missing error: %s", out)
 	Assert(t, !strings.Contains(out, "No results."), "failure rendered as empty success: %s", out)
+}
+
+func TestRenderExecutionTime(t *testing.T) {
+	newCtx := func() *command.Context {
+		return &command.Context{
+			Log: logging.NewNoopLogger(t).WithHistory(),
+			Pull: models.PullRequest{
+				BaseRepo: models.Repo{
+					VCSHost: models.VCSHost{Type: models.Github},
+				},
+			},
+		}
+	}
+
+	t.Run("disabled by default even when ExecutionTime is populated", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false)
+		res := command.Result{
+			ExecutionTime: 12 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:       command.Plan,
+					RepoRelDir:    "infra",
+					Workspace:     "default",
+					ExecutionTime: 12 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						PlanSuccess: &models.PlanSuccess{
+							TerraformOutput: "No changes.",
+							LockURL:         "lock-url",
+							RePlanCmd:       "atlantis plan -d infra",
+							ApplyCmd:        "atlantis apply -d infra",
+						},
+					},
+				},
+			},
+		}
+		out := r.Render(newCtx(), res, &events.CommentCommand{Name: command.Plan})
+		Assert(t, strings.HasPrefix(out, "Ran Plan for dir: `infra` workspace: `default`\n"), "unexpected header: %s", out)
+		Assert(t, !strings.Contains(out, "(12s)"), "execution time should not render when disabled: %s", out)
+	})
+
+	t.Run("single project plan success and sub-second rounding", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false).WithShowExecutionTime(true)
+		cases := []struct {
+			name        string
+			projectName string
+			duration    time.Duration
+			wantHeader  string
+		}{
+			{
+				name:       "seconds",
+				duration:   12400 * time.Millisecond,
+				wantHeader: "Ran Plan for dir: `infra` workspace: `default` (12s)\n",
+			},
+			{
+				name:        "with project name and minutes",
+				projectName: "app",
+				duration:    65 * time.Second,
+				wantHeader:  "Ran Plan for project: `app` dir: `infra` workspace: `default` (1m5s)\n",
+			},
+			{
+				name:       "sub-second rounds to <1s",
+				duration:   250 * time.Millisecond,
+				wantHeader: "Ran Plan for dir: `infra` workspace: `default` (<1s)\n",
+			},
+			{
+				name:       "500ms rounds to 1s",
+				duration:   500 * time.Millisecond,
+				wantHeader: "Ran Plan for dir: `infra` workspace: `default` (1s)\n",
+			},
+			{
+				name:       "zero duration omitted",
+				duration:   0,
+				wantHeader: "Ran Plan for dir: `infra` workspace: `default`\n",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				res := command.Result{
+					ExecutionTime: tc.duration,
+					ProjectResults: []command.ProjectResult{
+						{
+							Command:       command.Plan,
+							ProjectName:   tc.projectName,
+							RepoRelDir:    "infra",
+							Workspace:     "default",
+							ExecutionTime: tc.duration,
+							ProjectCommandOutput: command.ProjectCommandOutput{
+								PlanSuccess: &models.PlanSuccess{
+									TerraformOutput: "No changes.",
+									LockURL:         "lock-url",
+									RePlanCmd:       "atlantis plan -d infra",
+									ApplyCmd:        "atlantis apply -d infra",
+								},
+							},
+						},
+					},
+				}
+				out := r.Render(newCtx(), res, &events.CommentCommand{Name: command.Plan})
+				Assert(t, strings.HasPrefix(out, tc.wantHeader), "got:\n%s\nwant prefix:\n%s", out, tc.wantHeader)
+			})
+		}
+	})
+
+	t.Run("single project plan unsuccessful", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false).WithShowExecutionTime(true)
+		res := command.Result{
+			ExecutionTime: 7 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:       command.Plan,
+					RepoRelDir:    "infra",
+					Workspace:     "default",
+					ExecutionTime: 7 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						Error: errors.New("plan failed"),
+					},
+				},
+			},
+		}
+		out := r.Render(newCtx(), res, &events.CommentCommand{Name: command.Plan})
+		Assert(t, strings.HasPrefix(out, "Ran Plan for dir: `infra` workspace: `default` (7s)\n"), "unexpected output:\n%s", out)
+	})
+
+	t.Run("single project apply", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false).WithShowExecutionTime(true)
+		res := command.Result{
+			ExecutionTime: 92 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:       command.Apply,
+					ProjectName:   "prod",
+					RepoRelDir:    "env/prod",
+					Workspace:     "default",
+					ExecutionTime: 92 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						ApplySuccess: "Apply complete!",
+					},
+				},
+			},
+		}
+		out := r.Render(newCtx(), res, &events.CommentCommand{Name: command.Apply})
+		Assert(t, strings.HasPrefix(out, "Ran Apply for project: `prod` dir: `env/prod` workspace: `default` (1m32s)\n"), "unexpected output:\n%s", out)
+	})
+
+	t.Run("multi project plan and apply", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false).WithShowExecutionTime(true)
+		planRes := command.Result{
+			ExecutionTime: 45 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:       command.Plan,
+					ProjectName:   "fast",
+					RepoRelDir:    "fast",
+					Workspace:     "default",
+					ExecutionTime: 3 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						PlanSuccess: &models.PlanSuccess{TerraformOutput: "Plan: 1 to add, 0 to change, 0 to destroy.", LockURL: "u", RePlanCmd: "p", ApplyCmd: "a"},
+					},
+				},
+				{
+					Command:       command.Plan,
+					RepoRelDir:    "slow",
+					Workspace:     "prod",
+					ExecutionTime: 45 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						PlanSuccess: &models.PlanSuccess{TerraformOutput: "Plan: 2 to add, 0 to change, 0 to destroy.", LockURL: "u", RePlanCmd: "p", ApplyCmd: "a"},
+					},
+				},
+				{
+					Command:       command.Plan,
+					RepoRelDir:    "cancelled",
+					Workspace:     "default",
+					ExecutionTime: 0,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						Error: errors.New("cancelled"),
+					},
+				},
+			},
+		}
+		planOut := r.Render(newCtx(), planRes, &events.CommentCommand{Name: command.Plan})
+		Assert(t, strings.Contains(planOut, "Ran Plan for 3 projects (45s):"), "missing total plan duration:\n%s", planOut)
+		Assert(t, strings.Contains(planOut, "1. project: `fast` dir: `fast` workspace: `default` (3s)"), "missing fast TOC duration:\n%s", planOut)
+		Assert(t, strings.Contains(planOut, "1. dir: `slow` workspace: `prod` (45s)"), "missing slow TOC duration:\n%s", planOut)
+		Assert(t, strings.Contains(planOut, "1. dir: `cancelled` workspace: `default`\n"), "cancelled project should not show duration:\n%s", planOut)
+		Assert(t, strings.Contains(planOut, "### 1. project: `fast` dir: `fast` workspace: `default` (3s)"), "missing fast heading duration:\n%s", planOut)
+		Assert(t, strings.Contains(planOut, "### 2. dir: `slow` workspace: `prod` (45s)"), "missing slow heading duration:\n%s", planOut)
+		Assert(t, strings.Contains(planOut, "### 3. dir: `cancelled` workspace: `default`\n"), "cancelled heading should not show duration:\n%s", planOut)
+
+		applyRes := command.Result{
+			ExecutionTime: 2 * time.Minute,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:              command.Apply,
+					RepoRelDir:           "dir1",
+					Workspace:            "default",
+					ExecutionTime:        15 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{ApplySuccess: "Apply complete!"},
+				},
+				{
+					Command:              command.Apply,
+					RepoRelDir:           "dir2",
+					Workspace:            "default",
+					ExecutionTime:        2 * time.Minute,
+					ProjectCommandOutput: command.ProjectCommandOutput{ApplySuccess: "Apply complete!"},
+				},
+			},
+		}
+		applyOut := r.Render(newCtx(), applyRes, &events.CommentCommand{Name: command.Apply})
+		Assert(t, strings.Contains(applyOut, "Ran Apply for 2 projects (2m0s):"), "missing total apply duration:\n%s", applyOut)
+		Assert(t, strings.Contains(applyOut, "### 1. dir: `dir1` workspace: `default` (15s)"), "missing dir1 apply heading duration:\n%s", applyOut)
+		Assert(t, strings.Contains(applyOut, "### 2. dir: `dir2` workspace: `default` (2m0s)"), "missing dir2 apply heading duration:\n%s", applyOut)
+	})
+
+	t.Run("non-plan non-apply commands do not render execution time", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false).WithShowExecutionTime(true)
+		policyRes := command.Result{
+			ExecutionTime: 8 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:       command.PolicyCheck,
+					RepoRelDir:    "infra",
+					Workspace:     "default",
+					ExecutionTime: 8 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{
+						PolicyCheckResults: &models.PolicyCheckResults{
+							PolicySetResults: []models.PolicySetResult{{PolicySetName: "p1", Passed: true}},
+						},
+					},
+				},
+			},
+		}
+		out := r.Render(newCtx(), policyRes, &events.CommentCommand{Name: command.PolicyCheck})
+		Assert(t, !strings.Contains(out, "(8s)"), "policy check should not render execution time:\n%s", out)
+	})
+
+	t.Run("spanish localization renders execution time", func(t *testing.T) {
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, "", "atlantis", false, false, i18n.TranslatorConfig{LanguageCode: "es"}).WithShowExecutionTime(true)
+		res := command.Result{
+			ExecutionTime: 18 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:              command.Apply,
+					RepoRelDir:           "infra",
+					Workspace:            "default",
+					ExecutionTime:        18 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{ApplySuccess: "ok"},
+				},
+			},
+		}
+		out := r.Render(newCtx(), res, &events.CommentCommand{Name: command.Apply})
+		Assert(t, strings.HasPrefix(out, "Se ejecutó Aplicar para directorio: `infra` espacio de trabajo: `default` (18s)\n"), "unexpected es output:\n%s", out)
+	})
+
+	t.Run("custom markdown template can access ExecutionTime directly", func(t *testing.T) {
+		dir := t.TempDir()
+		tmpl := `{{ define "singleProjectApply" }}{{ $result := index .Results 0 }}custom total={{ .ExecutionTime }} proj={{ $result.ExecutionTime }}{{ end }}`
+		Ok(t, os.WriteFile(filepath.Join(dir, "single_project_apply.tmpl"), []byte(tmpl), 0600))
+
+		r := events.NewMarkdownRenderer(false, false, false, false, false, false, dir, "atlantis", false, false)
+		res := command.Result{
+			ExecutionTime: 11 * time.Second,
+			ProjectResults: []command.ProjectResult{
+				{
+					Command:              command.Apply,
+					RepoRelDir:           ".",
+					Workspace:            "default",
+					ExecutionTime:        9 * time.Second,
+					ProjectCommandOutput: command.ProjectCommandOutput{ApplySuccess: "ok"},
+				},
+			},
+		}
+		out := r.Render(newCtx(), res, &events.CommentCommand{Name: command.Apply})
+		Equals(t, "custom total=11s proj=9s", out)
+	})
 }
