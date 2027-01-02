@@ -407,9 +407,37 @@ func getProjectDirFromFs(files fs.FS, modifiedFilePath string) string {
 		return path.Clean(modulesParent)
 	}
 
-	// If it wasn't a modules directory, we assume we're in a project and return
-	// this directory.
+	// If the modified file itself is a project indicator, this directory is the
+	// project root. Otherwise, walk up to the nearest project root so files in
+	// subdirectories of a Terraform/Terragrunt project (for example policy JSON
+	// files matched by a custom autoplan file list) trigger that project instead
+	// of a non-project subdirectory.
+	if raw.IsProjectIndicatorFile(path.Base(modifiedFilePath)) {
+		return dir
+	}
+	if projectDir := nearestProjectDir(files, dir); projectDir != "" {
+		return projectDir
+	}
 	return dir
+}
+
+// nearestProjectDir returns dir or its nearest ancestor containing a
+// Terraform/OpenTofu/Terragrunt project indicator file, or "" if none exists.
+func nearestProjectDir(files fs.FS, dir string) string {
+	for {
+		dir = path.Clean(dir)
+		if hasProjectIndicator(files, dir) {
+			return dir
+		}
+		if dir == "." || dir == "/" || dir == "" {
+			return ""
+		}
+		parent := path.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 func isModule(dir string) bool {

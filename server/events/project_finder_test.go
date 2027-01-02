@@ -488,6 +488,35 @@ func TestDetermineProjects(t *testing.T) {
 	}
 }
 
+func TestDetermineProjects_SubdirectoryFilesUnderTerragrunt(t *testing.T) {
+	noopLogger := logging.NewNoopLogger(t)
+	repoDir := t.TempDir()
+	for _, f := range []string{
+		"live/prod/terragrunt.hcl",
+		"live/prod/main.tf",
+		"live/prod/policies/iam.json",
+		"live/staging/terragrunt.hcl",
+		"live/staging/main.tf",
+		"live/staging/policies/iam.json",
+	} {
+		full := filepath.Join(repoDir, f)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m := &events.DefaultProjectFinder{}
+	projects := m.DetermineProjects(noopLogger, []string{"live/prod/policies/iam.json"}, modifiedRepo, repoDir, "**/policies/*.json", nil)
+	var paths []string
+	for _, project := range projects {
+		paths = append(paths, project.Path)
+	}
+	Equals(t, []string{"live/prod"}, paths)
+}
+
 func TestDefaultProjectFinder_DetermineProjectsViaConfig(t *testing.T) {
 	// Create dir structure:
 	// main.tf
